@@ -10,7 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <b>简体中文</b> · <a href="README.zh-TW.md">繁體中文</a>
+  <a href="README.en.md">English</a> · <a href="README.md">简体中文（ASUS 主文档）</a> ·
+  <b>简体中文（上游 Yoga 参考）</b> · <a href="README.zh-TW.md">繁體中文</a>
 </p>
 
 <p align="center">
@@ -22,6 +23,9 @@
 </p>
 
 ---
+
+> [!IMPORTANT]
+> 本文件是从联想上游同步的 Yoga Slim 7x 中文说明，作为上游参考保留。本 fork 的默认目标是 **ASUS Vivobook S 15 S5507QAD**，当前硬件状态与不需要 Apple Silicon Mac 的完整 Linux-only 工作流请以 [ASUS 主文档](README.md) 和 [ASUS 移植与 Linux-only 工作流](docs/zh-CN/asus-vivobook-s15.md) 为准。
 
 > [!WARNING]
 > 这是实验性软件，按现状提供。安装可能导致设备无法启动或数据丢失，请先备份，只在备用机上尝试。本项目由社区独立开展，开源、非营利，与 Apple、高通、联想均无隶属关系。项目**不分发**任何 Apple 系统文件和高通、联想固件。
