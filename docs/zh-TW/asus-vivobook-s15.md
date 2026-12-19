@@ -32,6 +32,7 @@
 | USB-C×2 / USB-A×2 / TF | 已建置 | ASUS DWC3 拓撲已實作；完整周邊回歸未完成 |
 | ASUS 風扇/EC | 未移植 | 已停用 Yoga EC，未讀取 ASUS 風扇 |
 | 隱私管理、定位、螢幕錄製權限 | ASUS 實測 | 移除對 `/usr/libexec/dasd` 的錯誤禁用後，隱私與安全性頁面可直接開啟，定位/螢幕錄製等權限可管理 |
+| Apple 帳號本機啟用服務與登入 | ASUS 實測 | 原版 `mobileactivationd` 讀取 SEP BootPolicy/OIC 後會 trap；現由帶 CMS 的獨立 ad-hoc 簽章 `arm64e` 本機橋接接手。launchd 作業持續執行且不再崩潰，橋接日誌記錄 `listener ready` 與 `getUCRTDEPEnrollmentState -> local Unenrolled`，系統設定中的 Apple 帳號登入已於 2026-12-19 實機成功。本機橋接只負責狀態查詢，帳號認證仍走 Apple 正常伺服器路徑 |
 | WorkBuddy、天氣等 App | 部分處理 | Photos 與桌布已通過；其餘第三方/系統 App 待逐項回歸 |
 | 藍牙、睡眠/喚醒、外接顯示 | 待驗 | 不在目前確認主路徑內 |
 
@@ -39,6 +40,10 @@
 > `radio request failed: -19` 是系統第一次要求開啟無線電時 `en0` 尚未註冊的競態；驅動之後仍會到 `radio on applied` 與 stage 4，不是 Wi-Fi 硬體失敗。
 
 2026-12-19 的關鍵開機修正：`timesync_local=0` 已讓 `IOTimeSyncClockManager` 完成註冊，但 `MacBookPro17,1` 的 `target-type=J293` 被 Apple `IOgPTPPlugin` 對應到不存在的 `PMU tdev7` HID 溫度感測器，導致 `IOTimeSyncgPTPManager::start` 中止。建置時清除此機型的 `TemperatureSensor` 對應後，gPTP/clocksyncd 可正常註冊並進入桌面；連網後 macOS 會校正日期、時區與狀態列時間。目前 `ArmDTPlatform` 仍採固定啟動基準，PMK8350 RTC/UEFI `RTCInfo` 的冷開機持久讀取尚未接入。
+
+Apple 帳號本機阻塞定位：第一次進桌面的崩潰報告確認早期橋接是普通 `arm64` 執行檔；macOS 27 的 Foundation 只位於 `arm64e` dyld shared cache，行程因此在 dyld 階段以 `Library not loaded: Foundation` 終止。Linux 建置鏈改以 cctools ld 與 TAPI 連結樁產生真正的 `arm64e` 後，第二次實機仍被 dyld 拒絕；進一步確認簽章器讀錯 `LC_SEGMENT_64` 欄位，把 `__LINKEDIT vmsize` 寫成 `0x100000001`（約 4 GiB），令 shared cache 無法映射。修正 `vmsize/fileoff/filesize` 偏移並加入合法性檢查後，橋接檔案的 `__LINKEDIT vmsize` 為正常 `0x4000`。另從 p19 原版 daemon 的 arm64e 切片核對 XPC 方法與回傳鍵，修正 `ActivationState`。最終實機的 `mobileactivationd` launchd 作業一次啟動並保持 `state=running / never exited`，橋接日誌出現 `listener ready` 與 `getUCRTDEPEnrollmentState -> local Unenrolled`，系統設定 Apple 帳號登入成功。
+
+間歇開機卡死定位：失敗日誌曾停在 `[x1e-gpu] cmd-db ... VALID`，未出現 `NativeAdrenoGpuPublished`，而 `IOResources` 一直維持未 Matched 且 ConfigRunning/Busy 未清除；因此 `X1ENVMeBlock` 的 `waitForMatchingService(resourceMatching("IOBSD"))` 收不到通知，APFS 根卷沒有開始掛載。根因是 `X1EAdrenoProbe::start()` 在 `IOResources` 匹配上下文中同步執行整段 GPU 上電與 GMU bring-up。最終修正把 GPU probe/bring-up 移到獨立核心執行緒並立即返回，NVMe 則保留完整 IOResources/IOBSD 匹配屏障以避免搶跑發布；另以 `patches/xnu-x1e/0048-x1e-iokit-ioresources-start-trace.patch` 記錄各子驅動的 `start begin/end`。修正後已在 ASUS 上連續完成進桌面與 Apple 帳號登入回歸。
 
 ## 2. 與上游 Yoga 的硬體差異
 
@@ -282,3 +287,9 @@ NOP、填充陣列或日誌長度調整。
 2. 完成 BLE、睡眠/喚醒、USB-C×2、USB-A×2、TF、風扇/EC 回歸，並建立 ASUS 自己的效能與流暢度基準。
 3. 接入 PMK8350 RTC/UEFI `RTCInfo`，補齊無網路冷開機時的持久硬體時間。
 4. 繼續排查 WorkBuddy、天氣等剩餘 App 的啟動異常，並補做 Photo Booth/FaceTime 的 CMIO 回歸。
+5. **USB-C DP 4K 輸出（待辦，尚未實作）**，依序推進：
+   - **第一階段：4K60 鏡像輸出。** 目標改為真正的 `3840×2160@60`，而不是目前自動降檔的 `1920×1080`。EDID 已讀到該模式，HBR2 4-lane 鏈路也能承載；需要解除 `desktopMirrorFits()` 與 `dp0MirrorCtl()` 的 `2560×1840` 軟體上限，啟用 wide bus、dual fetch、LM2+LM3 split/merge，並允許內部 `2880×1620` 幀緩衝縮放到 `3840×2160`。同時修正目前鏡像源高度 `2880×1615` 與活動高度 `2880×1620` 不一致的問題。此階段只保證顯示器收到完整畫面的 4K60 訊號，畫面仍由內部 2880×1620 放大，不應當成真正的 4K 渲染細節。
+   - **第二階段：真正的 4K 渲染。** 讓 WindowServer/IOMFB 產生 `3840×2160` 渲染表面，外接 DP 1:1 輸出，內部 2880×1620 螢幕由 DPU 下採樣顯示。需要單獨驗證 4K 表面的 GPU/DPU 頻寬、QSEED3 縮放、MDP/INTF 時序、更新節奏與欠載計數。
+   - **獨立延伸螢幕不是鏡像的等價替代。** 目前通用外接螢幕走鏡像通路，只有特定 CYS 可攜螢幕才啟用第二 IOMFB head。若要把 4K 顯示器作為獨立延伸桌面，需要把通用第二 head 從固定 `2560×1600` 擴展為 4K，並完成獨立 framebuffer、HPD、游標、顯示排列與重開恢復回歸。
+   - **暫不以 4K120 為目標。** 目前 HBR2 4-lane、無 DSC 的方案以穩定 4K60 為邊界；4K120 需要重新評估 DSC 或更高鏈路能力。
+   - 驗收至少包含：完整桌面不裁切、穩定 60 Hz、無 DPU underrun/SMMU fault、HPD 不反覆重連、預設 1440×810 與 1600×900 內部模式不退化，以及 USB-C 重新插拔與冷開機後能恢復。

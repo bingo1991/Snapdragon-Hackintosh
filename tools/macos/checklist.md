@@ -86,6 +86,23 @@ sysctl debug.x1e_dp0_status debug.x1e_dp0_port debug.x1e_dp0_changes debug.x1e_d
 tail -n 100 /var/log/x1e-dp0.log
 ```
 
+### 4.1 USB-C DP 4K 输出（待办，尚未实现）
+
+- [ ] 第一阶段：输出稳定的 `3840×2160@60` 镜像信号
+  - [ ] EDID 首选 4K60 模式能被选中，不再自动降为 1920×1080
+  - [ ] HBR2 4-lane、wide bus、LM2+LM3 split/merge 正常
+  - [ ] 内部 `2880×1620` 完整帧缓冲缩放后铺满 4K，不裁切、不黑边
+  - [ ] 明确记录：这是内部画面放大，不是真正的 4K 渲染细节
+- [ ] 第二阶段：真正的 4K 渲染
+  - [ ] WindowServer/IOMFB 分配并渲染 `3840×2160` 表面
+  - [ ] 外接 DP 1:1 输出 4K，内部屏由 DPU 下采样到 2880×1620
+  - [ ] 验证 GPU/DPU 带宽、QSEED3 缩放、温升、帧率和欠载计数
+- [ ] 独立 4K 扩展屏（单独项目）
+  - [ ] 把通用第二 IOMFB head 从固定 2560×1600 扩展到 4K
+  - [ ] 验证 HPD、光标、显示排列、重新插拔和冷启动恢复
+
+当前路线先以稳定 4K60 为边界，暂不把 4K120 列入本轮目标。上述项目尚未实现，不能勾选为已通过。
+
 ## 5. 蓝牙
 
 - [ ] 打开系统设置中的蓝牙，开关不会自动跳回关闭
@@ -149,7 +166,16 @@ killall Dock Finder iconservicesagent
   - [ ] Adreno GMU 有效上限为预期档位
   - [ ] GPU compute boost 会升到目标 OPP
 
-Apple ID 当前仍受 SEP/OIC 限制，属于已知阻塞，不作为本次硬件回归的失败项；但仍建议保留验证报告中的 Apple Account 部分。
+Apple 账户验证请分两层记录：
+
+- [x] 确认 `/usr/local/libexec/x1e-absentd` 是 `arm64e`，且最终签名修复后没有新的 `x1e-absentd-*.ips` dyld 崩溃报告
+- [x] `/private/var/tmp/x1e-mobileactivationd-bridge.log` 中出现 `listener ready` 和 `getUCRTDEPEnrollmentState -> local Unenrolled`
+- [x] `launchctl print system/com.apple.mobileactivationd` 显示 `state = running`、`last exit code = (never exited)`
+- [x] 等 Wi-Fi 联网稳定后，在系统设置中完成 Apple 账户登录（2026-12-19 ASUS 实机通过）
+- 本地 `mobileactivationd` 应已由签名桥接接替；系统设置不应再因 SEP/OIC 崩溃循环而卡死。
+- 账号认证仍走 Apple 正常服务端路径。请只手动输入凭据，不把验证码、密码或令牌发到仓库或聊天中；可用桌面的 `x1e-apple-account-check.command` 留取本地回归日志。
+
+若仍失败，请保留 `x1e-apple-account-*.txt` 和系统设置显示的错误文字或截图；这些日志只用于继续定位，不代表账号认证已经通过。
 
 ## 最终交付
 

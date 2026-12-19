@@ -17,6 +17,7 @@
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOService.h>
+#include <kern/thread.h>
 #include <libkern/libkern.h>
 #include <mach/kmod.h>
 #include <pexpert/pexpert.h>
@@ -153,6 +154,7 @@ struct MmioMap {
 
 static void probeCmdDb()
 {
+    IOLog("[x1e-gpu] cmd-db mapping begin\n");
     IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(kCmdDbPhys, kCmdDbBytes, kIODirectionIn);
     if (!md) {
         IOLog("[x1e-gpu] cmd-db: descriptor failed\n");
@@ -165,6 +167,7 @@ static void probeCmdDb()
         return;
     }
     const uint8_t *data = reinterpret_cast<const uint8_t *>(map->getVirtualAddress());
+    IOLog("[x1e-gpu] cmd-db mapped at %p\n", data);
     uint32_t ver = u32le(data + 0);
     uint32_t magic = u32le(data + 4);
     IOLog("[x1e-gpu] cmd-db @ %#llx: ver=%#x magic=%#x (%s)\n",
@@ -208,6 +211,7 @@ static void probeCmdDb()
             }
         }
     }
+    IOLog("[x1e-gpu] cmd-db scan complete\n");
     map->release();
 }
 
@@ -312,12 +316,15 @@ static bool setRcg2(volatile uint32_t *cc, uint32_t rcgr, uint32_t sel, uint32_t
 
 static void probeGpuHardware(uint32_t powerMode)
 {
+    IOLog("[x1e-gpu] hardware probe begin (power=%u)\n", powerMode);
     MmioMap gccVote, gccGpu, gpucc;
+    IOLog("[x1e-gpu] mapping GCC 0x%llx\n", (unsigned long long)kGccGpuPhys);
     if (!gccGpu.open(kGccGpuPhys, kGccGpuBytes, powerMode >= 2)) {
         IOLog("[x1e-gpu] GCC(0x171000) map failed\n");
         return;
     }
     gccVote.open(kGccVotePhys, kGccVoteBytes, powerMode >= 2);
+    IOLog("[x1e-gpu] GCC mapped, reading clocks\n");
 
     uint32_t gccAhb    = rd32(gccGpu.va, kGccCfgAhbOff);
     uint32_t gccMemnoc = rd32(gccGpu.va, kGccMemnocGfxOff);
@@ -332,10 +339,12 @@ static void probeGpuHardware(uint32_t powerMode)
         return;
     }
 
+    IOLog("[x1e-gpu] mapping GPUCC 0x%llx\n", (unsigned long long)kGpuccPhys);
     if (!gpucc.open(kGpuccPhys, kGpuccBytes, powerMode >= 1)) {
         IOLog("[x1e-gpu] GPUCC(0x3d90000) map failed\n");
         return;
     }
+    IOLog("[x1e-gpu] GPUCC mapped, reading state\n");
 
     uint32_t cxGdscr   = rd32(gpucc.va, kCcCxGdscr);
     uint32_t cxHwCtrl  = rd32(gpucc.va, kCcCxGdsHwCtrl);
@@ -510,6 +519,12 @@ class X1EAdrenoProbe : public IOService {
     OSDeclareDefaultStructors(X1EAdrenoProbe)
 public:
     bool start(IOService *provider) override;
+
+private:
+    uint32_t enable_probe_ = 1;
+    uint32_t power_mode_ = 3;
+
+    static void bringupThread(void *arg, wait_result_t);
 };
 OSDefineMetaClassAndStructors(X1EAdrenoProbe, IOService)
 
@@ -517,17 +532,34 @@ bool X1EAdrenoProbe::start(IOService *provider)
 {
     if (!IOService::start(provider))
         return false;
-    uint32_t enableProbe = 1;
-    uint32_t powerMode = 3;
-    PE_parse_boot_argn("x1e-gpu-probe", &enableProbe, sizeof(enableProbe));
-    PE_parse_boot_argn("x1e-gpu-power", &powerMode, sizeof(powerMode));
-    IOLog("[x1e-gpu] X1EAdrenoProbe starting (probe=%u power=%u)\n", enableProbe, powerMode);
-    if (enableProbe) {
-        probeCmdDb();
-        probeGpuHardware(powerMode);
-    }
+    PE_parse_boot_argn("x1e-gpu-probe", &enable_probe_, sizeof(enable_probe_));
+    PE_parse_boot_argn("x1e-gpu-power", &power_mode_, sizeof(power_mode_));
+    IOLog("[x1e-gpu] X1EAdrenoProbe starting (probe=%u power=%u), scheduling async bring-up\n",
+          enable_probe_, power_mode_);
     registerService();
+
+    thread_t thread = nullptr;
+    retain();
+    if (kernel_thread_start(&X1EAdrenoProbe::bringupThread, this, &thread) == KERN_SUCCESS) {
+        thread_deallocate(thread);
+    } else {
+        release();
+        IOLog("[x1e-gpu] async bring-up thread start failed\n");
+    }
     return true;
+}
+
+void X1EAdrenoProbe::bringupThread(void *arg, wait_result_t)
+{
+    auto *self = static_cast<X1EAdrenoProbe *>(arg);
+    IOLog("[x1e-gpu] async bring-up thread running\n");
+    if (self->enable_probe_) {
+        probeCmdDb();
+        probeGpuHardware(self->power_mode_);
+    }
+    IOLog("[x1e-gpu] async bring-up thread complete\n");
+    self->release();
+    thread_terminate(current_thread());
 }
 
 extern "C" {

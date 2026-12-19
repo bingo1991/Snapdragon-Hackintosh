@@ -1,0 +1,42 @@
+--- a/iokit/Kernel/IOService.cpp
++++ b/iokit/Kernel/IOService.cpp
+@@ -5114,5 +5114,23 @@
+ 	bool recordTime = (kIOLogStart & gIOKitDebug) != 0;
+ 
++#if defined(BCM2837)
++	/*
++	 * IOResources is a global startup barrier: while one child is inside
++	 * start(), IOBSD/IOFindBSDRoot and later resource children remain
++	 * queued.  The stock kIOLogStart path uses kprintf(), which is not
++	 * captured by the X1E log-ring.  Trace the resource starts with IOLog
++	 * so a stalled child is identifiable by the last unmatched begin.
++	 */
++	bool traceResourceStart = (this == gIOResources);
++	if (traceResourceStart) {
++		const char *className = service->getMetaClass()->getClassName();
++		const char *serviceName = service->getName();
++		IOLog("[x1e-iokit] start begin %s[0x%llx] name=%s provider=%s busy=%u\n",
++		    className ? className : "?", (unsigned long long)service->getRegistryEntryID(),
++		    serviceName ? serviceName : "?", getName(), this->getBusyState());
++	}
++#endif
++
+ 	if (recordTime) {
+ 		clock_get_uptime(&startTime);
+ 	}
+@@ -5123,6 +5141,15 @@
+ 
+ 	ok = service->start(this);
+ 
++#if defined(BCM2837)
++	if (traceResourceStart) {
++		const char *className = service->getMetaClass()->getClassName();
++		IOLog("[x1e-iokit] start end   %s[0x%llx] ok=%d provider=%s busy=%u\n",
++		    className ? className : "?", (unsigned long long)service->getRegistryEntryID(),
++		    ok ? 1 : 0, getName(), this->getBusyState());
++	}
++#endif
++
+ 	if (recordTime) {
+ 		clock_get_uptime(&endTime);
+ 
