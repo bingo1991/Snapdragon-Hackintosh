@@ -6415,16 +6415,54 @@ void XnuDisplay::cursorKnobChanged()
 // One-line cursor state for ioreg: both position sources, the placement, and the DPU registers read back.
 void XnuDisplay::publishCursorDiag()
 {
-    char buf[256];
-    if (gX1ECursorRegs == 1)
-        gX1ECursorRegs = 0;
+    char buf[768];
+    static uint32_t r[12] = {};   // DMA words (0-5) keep the last one-shot read
+    if (fDpuMdp && fDpuCursorReady) {
+        if (gX1ECursorRegs == 1) {
+            gX1ECursorRegs = 0;
+            IOLog("XnuDisplay: R1 reading DMA_0/DMA_1 registers...\n");
+            r[0] = fDpuMdp[(0x24000u + 0x00u) / 4u];   // DMA_0 SRC_SIZE
+            r[1] = fDpuMdp[(0x24000u + 0x10u) / 4u];   // DMA_0 OUT_XY
+            r[2] = fDpuMdp[(0x24000u + 0x14u) / 4u];   // DMA_0 SRC0_ADDR
+            r[3] = fDpuMdp[(0x24000u + 0x30u) / 4u];   // DMA_0 SRC_FORMAT
+            r[4] = fDpuMdp[(0x26000u + 0x00u) / 4u];   // DMA_1 SRC_SIZE
+            r[5] = fDpuMdp[(0x26000u + 0x10u) / 4u];   // DMA_1 OUT_XY
+            IOLog("XnuDisplay: R1 DMA_0 size=%#x xy=%#x addr=%#x fmt=%#x DMA_1 size=%#x xy=%#x\n",
+                  r[0], r[1], r[2], r[3], r[4], r[5]);
+            static constexpr uint32_t kCmp[] = {0x34u, 0x38u, 0x48u, 0x60u, 0x64u, 0x68u, 0x6Cu, 0x70u,
+                                                0x108u, 0x134u, 0x170u, 0x330u, 0x334u};
+            for (uint32_t off : kCmp)
+                IOLog("XnuDisplay: R1 sspp+%#05x VIG_0=%#010x DMA_0=%#010x DMA_1=%#010x VIG_2=%#010x\n", off,
+                      fDpuMdp[(0x4000u + off) / 4u], fDpuMdp[(0x24000u + off) / 4u],
+                      fDpuMdp[(0x26000u + off) / 4u], fDpuMdp[(0x8000u + off) / 4u]);
+            if (volatile uint32_t *v = dpuVbif()) {
+                static constexpr uint32_t kVbif[] = {
+                    0x000u, 0x008u, 0x00Cu, 0x0B0u, 0x0B4u, 0x0B8u, 0x0D0u, 0x160u, 0x164u,
+                    0x190u, 0x194u, 0x200u, 0x204u, 0x550u, 0x554u, 0x590u, 0x594u
+                };
+                for (uint32_t off : kVbif)
+                    IOLog("XnuDisplay: R1 vbif+%#05x = %#010x\n", off, v[off / 4u]);
+            }
+        }
+        r[6] = fDpuMdp[(0x15000u + 0x00u) / 4u];   // CTL_0 LAYER(LM_0)
+        r[7] = fDpuMdp[(0x15000u + 0x04u) / 4u];   // CTL_0 LAYER(LM_1)
+        r[8] = fDpuMdp[(0x15000u + 0xFCu) / 4u];   // CTL_0 FETCH_PIPE_ACTIVE
+        r[9] = fDpuMdp[(0x15000u + 0x18u) / 4u];   // CTL_0 FLUSH (pending bits)
+        r[10] = fDpuMdp[(0x44000u + 0x80u) / 4u];  // LM_0 BLEND4_OP
+        r[11] = fDpuMdp[(0x45000u + 0x80u) / 4u];  // LM_1 BLEND4_OP
+    }
     snprintf(buf, sizeof(buf),
-             "model=%d test=%d vis=%d src=%s param=%d,%d swap=%d,%d crop=%u,%u glyph=%ux%u "
-             "placed=%d,%d L=%d R=%d scaled=%ux%u",
-             gX1ECursorModel, gX1ECursorTest, fCursorVisible ? 1 : 0, fCursorLastSrc ? "param" : "swap",
-             fCursorX, fCursorY, fCursorOffsetX, fCursorOffsetY, fCursorCropX, fCursorCropY,
-             fSwCursorW, fSwCursorH, fCursorLastCx, fCursorLastCy,
-             fDpuCursorLeftOn ? 1 : 0, fDpuCursorRightOn ? 1 : 0, fDpuScaledW, fDpuScaledH);
+             "model=%d test=%d regs=%d fix=%d pipe=%d vis=%d src=%s param=%d,%d n=%llu swap=%d,%d n=%llu "
+             "delta=%d,%d%s crop=%u,%u glyph=%ux%u placed=%d,%d L=%d R=%d scaled=%ux%u | "
+             "dma0 size=%#x xy=%#x addr=%#x fmt=%#x dma1 size=%#x xy=%#x ctl l0=%#x l1=%#x "
+             "fetch=%#x flush=%#x lm0b4=%#x lm1b4=%#x ctlfl=%u",
+             gX1ECursorModel, gX1ECursorTest, gX1ECursorRegs, gX1ECursorFix, gX1ECursorPipe,
+             fCursorVisible ? 1 : 0, fCursorLastSrc ? "param" : "swap",
+             fCursorX, fCursorY, fCursorParamCount, fCursorOffsetX, fCursorOffsetY, fCursorSwapPosCount,
+             fCursorDeltaX, fCursorDeltaY, fCursorDeltaValid ? "" : "(none)",
+             fCursorCropX, fCursorCropY, fSwCursorW, fSwCursorH, fCursorLastCx, fCursorLastCy,
+             fDpuCursorLeftOn ? 1 : 0, fDpuCursorRightOn ? 1 : 0, fDpuScaledW, fDpuScaledH,
+             r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], fDpuCtlFlushes);
     setProperty("X1ECursorDiag", buf);
     setProperty("X1ECursorSwapRaw", fCursorSwapRaw, sizeof(fCursorSwapRaw));
     setProperty("X1ECursorSurfSize", (static_cast<uint64_t>(fCursorSurfW) << 32) | fCursorSurfH, 64);
@@ -10895,28 +10933,8 @@ bool XnuDisplay::are_timings_enabled() const {return false;}
 extern "C" {
 kern_return_t x1e_gop_display_start(kmod_info_t *, void *)
 {
-    // Keep this kext's __TEXT_EXEC at the known-good 0x83eb0-byte layout.
-    // The KC builder has a boot-sensitive regression when later native kexts
-    // shift by the code delta.  The original 52 NOPs (0xd0 bytes) preserved the
-    // proven layout; the ASUS audio branch removes another 0x28c bytes (163
-    // additional NOPs), while the ASUS native-timing branch adds 0x80 bytes
-    // (31 fewer NOPs). AppleSMC type-0 support, the internal DPU scaler,
-    // trimmed diagnostics and the ASUS 60 fps scaled-mode VBL divider net out
-    // to 23 NOPs, restoring the exact
-    // 0x83ea8-byte __text
-    // section and its 0x83eb0-byte __TEXT_EXEC segment.  After any edit here,
-    // compare GopDisplay and every later kext against
-    // build/stable-gpu-native-20261218 before deploying.
-    __asm__ volatile(".rept 23\nnop\n.endr\n" ::: "memory");
     return KERN_SUCCESS;
 }
 
-#if X1E_MACHINE_ASUS_VIVOBOOK_S15
-// Keep GopDisplay.__TEXT at the known-good 0xf530-byte layout after trimming
-// verbose cursor-register diagnostics. This is read-only padding; it carries
-// no runtime state.
-__attribute__((used, section("__TEXT,__const")))
-static const uint8_t kAsusGopDisplayTextLayoutPad[0x190] = {1};
-#endif
 kern_return_t x1e_gop_display_stop(kmod_info_t *, void *) { return KERN_SUCCESS; }
 }

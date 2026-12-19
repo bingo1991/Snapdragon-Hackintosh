@@ -205,9 +205,9 @@ ASUS 的 aarch64 Ubuntu 主機使用 DVM 原生 `toolchains/linux-aarch64`；EDK
 ### 音訊、Wi-Fi 與相機
 
 - **上游同步基準**：參考 `sqlsec/Snapdragon-Hackintosh` 的 `5057ceb`。本 fork 直接沿用其 HID 鎖序修復、Metal 前端提交/回呼修復、Adreno CP 修復與電池/SMC 腳本；音訊、顯示與相機保留上游實作，並把 ASUS 硬體差異隔離在機型巨集中，不另外維護一套分叉協定堆疊。
-- **已按 ASUS 適配並納入 KC 的模組**：`X1ECamera` 使用 OV02C10、CSIPHY4、完整 CSID0→IFE0 路徑與單一 2.8 V 供電軌，並移除 Yoga 的機械快門/LED 假設；ASUS 模組相對 Yoga 旋轉 180°，驅動在感測器內同時啟用 HFLIP/VFLIP（`XWin=2/YWin=2/0x3820=0xB0`），因此預覽、CMIO 與 AVFoundation 共用正確方向且 Bayer 相位不變。宿主測試在 Yoga 與 ASUS 設定下均為 `30/30 passed`。相機作為第 106 個、也是最後一個 fileset 追加，前 105 個 fileset 的位址與大小保持不變；預設 GPU 開機項啟用 `x1e-camera=3`，CPU 回退項不啟用相機，保留安全復原入口。
+- **已按 ASUS 適配並納入 KC 的模組**：`X1ECamera` 使用 OV02C10、CSIPHY4、完整 CSID0→IFE0 路徑與單一 2.8 V 供電軌，並移除 Yoga 的機械快門/LED 假設；ASUS 模組相對 Yoga 旋轉 180°，驅動在感測器內同時啟用 HFLIP/VFLIP（`XWin=2/YWin=2/0x3820=0xB0`），因此預覽、CMIO 與 AVFoundation 共用正確方向且 Bayer 相位不變。宿主測試在 Yoga 與 ASUS 設定下均為 `30/30 passed`。相機是最後一個 native fileset；位址由確定性槽位配置，不再要求與歷史建置逐位址一致。預設 GPU 開機項啟用 `x1e-camera=3`，CPU 回退項不啟用相機，保留安全復原入口。
 - **已移植的 Photos/桌布相容層**：上游 Photos Color XR 修補已依目前 ASUS 前端調整並在 Linux 重建為獨立 GPU bundle；目前 `26B8125` 與上游 `26C60` 會啟用受限 XR 路徑，其他系統版本自動維持原路徑。
-- **暫緩引入的上游項目**：Hexagon NPU/CDSP、26C60 實驗核心設定，以及只適用於 Yoga 面板的 Dynamic Island/90 Hz 程式碼。
+- **暫緩引入的上游項目**：Hexagon NPU/CDSP 僅在上游 `26C60`/27.3 建置中啟用，目前 `26B8125` 不適用；26C60 實驗核心設定與只適用於 Yoga 面板的 Dynamic Island/90 Hz 程式碼也暫緩。上游 `0047-dev-no-assertions` 在 ASUS 上兩次停在 launchd 階段，補丁保留在倉庫中但預設不啟用，需單獨回歸後再決定。
 - `tools/stage5-wifi/build-supplicant-macos.sh`：Linux 交叉編譯 macOS arm64 `wpa_supplicant`，隨 addon 離線安裝。
 - `tools/stage1-kc/native-audio/hal/build-hal-linux.sh`：在 Linux 建置 universal `arm64 + arm64e` 的 `X1EAudio.driver`，並產生含 `Info.plist`/`CodeResources` 專用槽的 ad-hoc CodeDirectory。
 - `tools/stage5-camera/build-macos.sh` 與 `cmio/build.sh`：在 Linux 交叉編譯相機工具、檢視器與 CMIO。
@@ -215,29 +215,26 @@ ASUS 的 aarch64 Ubuntu 主機使用 DVM 原生 `toolchains/linux-aarch64`；EDK
 
 音訊 HAL 的 Linux 交叉建置已補上 `arm64e` slice，並修正尾頁雜湊規則：XNU 與 Apple `codesign` 對最後一個不足一頁的頁面只校驗 `codeLimit` 內的實際位元組，不會先補零。真機已確認揚聲器、相機本機取流與 180° 方向校正；Photos 與桌布相容層也已在 `26B8125` 上通過驗證。
 
-## KC 佈局防回歸
+## KC 佈局與結構校驗
 
-新增相機 kext 或改動 `X1EAudioEngine.h` 造成程式大小改變後，後續 kext 位址偏移可能使 GPU Native 無法啟動。目前以 `X1EGopDisplay.cpp` 215 條 NOP 維持：
+macOS 不要求 `com.x1e.driver.*` 固定在某一組歷史位址。firmware、XNU fileset
+載入器與 `OSKext` 都讀取每個 `LC_FILESET_ENTRY`、子 Mach-O 與 `kmod_info`
+的實際位址；舊位址只能視為可開機快照指紋，不能當作原始碼 ABI。
 
-- `GopDisplay.__TEXT = 0xf530`
-- `GopDisplay.__TEXT_EXEC = 0x83eb0`
-- `GopDisplay.__text = 0x83ea8`
+無 Mac 建置鏈在 `tools/stage1-kc/kc_build_x1e.py` 使用確定性槽位：程式碼
+`__TEXT_EXEC` 採 256 KiB 配置桶，標頭 `__TEXT` 採 16 KiB 配置桶，資料段按實際
+大小配置。桶內的普通編譯變化不會推動後續 native kext；跨桶時由打包器自動重排。
+不要再以 NOP、填充陣列或日誌字串長度湊歷史位址。
 
-每次修改或新增 kext 後：
+每次建置會自動執行 `tools/stage1-kc/verify_fileset_layout.py`，檢查 fileset
+段包含/重疊、檔案映射、`kmod_info`、預連結位址、native start/stop 指標與所有
+chained fixup 目標。只有通過檢查的 KC 才可寫入 ESP；Linux 上保留上一份可開機
+備份僅用於回滾，不以位址逐位相同作為條件。
 
-1. 保留最後一份可進 GPU Native 桌面的 KC/ADT/trustcache。
-2. 比對 `kc-x1e.natives.json`/符號表，所有既有 kext header 位址必須相同。
-3. 新 kext 只能位於全部舊 kext 之後。
-4. 核對三個區段大小。
-5. 通過後才替換 ESP；備份放 Linux 檔案系統。
-
-2026-12-18 穩定 GPU Native 備份雜湊：
-
-- KC：`57f02958ac2610133c45ae9e24e57524401fd73d801c1ec5982f066b8a7c5f7a`
-- ADT：`6f6a7adb698212f0cb86e5d1effc63b68ba00759a473c83c207fafbb1d8cca50`
-- trustcache：`e12db1f110a2187510057b003dd229df1c94620c6d1528b22c73e80ce31fb74d`
-
-加入 ASUS 音訊/相機後的建置仍保持全部舊 kext 位址，只在末尾新增 `com.x1e.driver.Camera`。
+2026-12-19 的實際回歸兩度改變 `X1EGopDisplay` 程式體積：診斷探針使 `__TEXT`
+由 `0xf3c0` 增至 `0xf3e0`，恢復完整 R1 診斷後再增至 `0xf5a0`、`__TEXT_EXEC`
+增至 `0x848f0`；兩次對照中其餘 11 個 native kext 的入口位址均不變，且沒有新增
+NOP、填充陣列或日誌長度調整。
 
 ## 安全邊界與備份
 

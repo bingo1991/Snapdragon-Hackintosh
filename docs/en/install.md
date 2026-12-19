@@ -199,7 +199,7 @@ tools/stage1-kc/build-kc-x1e.sh
 - `X1E_CAMERA_LINUX` is read only for ASUS device-tree and register specifications; no Linux driver code is copied into Darwin.
 - On the local aarch64 ASUS Ubuntu host, `build-kc-x1e.sh` uses the native `linux-aarch64` toolchain.
 - Outputs include `kc-x1e.macho`, `.adt`, `.trustcache`, `.gpuaddon`, `UniXNU.efi` and `DarwinBoot.efi`.
-- Before changing code, keep a backup of a KC known to reach the GPU Native desktop. After editing `X1EAudioEngine.h` or `X1EGopDisplay.cpp`, compare every existing kext header address and the `GopDisplay` `__TEXT` / `__TEXT_EXEC` / `__text` sizes. The known-good ASUS layout is `0xf530` / `0x83eb0` / `0x83ea8`; do not remove layout NOPs without rechecking.
+- The build automatically runs `verify_fileset_layout.py` to check fileset containment/overlap, prelink metadata, `kmod_info`, and chained fixups. Do not preserve a historical address with NOPs, padding arrays, or log-string lengths; keep the previous bootable KC only as a rollback backup.
 
 ## 8. Build userland on Linux and install offline
 

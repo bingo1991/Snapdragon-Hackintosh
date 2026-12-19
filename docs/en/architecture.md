@@ -92,4 +92,4 @@ No Mac host is required. Inside the target macOS, its built-in `codesign` is use
 - Test boots use one-shot `BootNext` and preserve Ubuntu/Windows entries and files.
 - Offline write tools (`qemu-apfs-install-files.py`, `qemu-apfs-gpu-install.sh`, and the seed scripts) refuse mounted partitions and verify results. Run `tools/apfs-repair-cloneinfo.py --repair` after offline Data-volume changes.
 - `config/machine.env` is git-ignored; each machine must generate independent identity and disk ranges.
-- Editing `X1EAudioEngine.h` or `X1EGopDisplay.cpp` affects KC layout. Before release, compare existing kext header addresses and `GopDisplay` section sizes against the last known-good build.
+- Native kexts use deterministic allocation slots in the KC. `verify_fileset_layout.py` enforces structural invariants at build time; historical absolute addresses are not an ABI.

@@ -205,9 +205,9 @@ The ASUS aarch64 Ubuntu host uses DVM's native `toolchains/linux-aarch64`; EDK2 
 ### Audio, Wi-Fi and camera
 
 - **Upstream sync baseline**: `sqlsec/Snapdragon-Hackintosh` at `5057ceb`. This fork directly carries its HID lock-order fix, Metal frontend submission/callback fixes, Adreno CP fix, and battery/SMC scripts. Audio, display and camera keep the upstream implementations while isolating ASUS hardware differences behind the machine macro instead of maintaining a separate protocol stack.
-- **Adapted for ASUS and included in the KC**: `X1ECamera` uses OV02C10, CSIPHY4, the full CSID0→IFE0 path and one 2.8 V supply rail, with the Yoga shutter/LED assumptions removed. The ASUS module is rotated 180° relative to the Yoga reference, so the driver enables HFLIP and VFLIP in the sensor (`XWin=2/YWin=2/0x3820=0xB0`); preview, CMIO and AVFoundation therefore share the correct orientation without changing the Bayer phase. The host test passes `30/30` for both Yoga and ASUS configurations. The camera is appended as the 106th and final fileset while all 105 existing fileset addresses and sizes stay unchanged. The default GPU entry enables `x1e-camera=3`; the CPU fallback leaves the camera disabled as a safe recovery path.
+- **Adapted for ASUS and included in the KC**: `X1ECamera` uses OV02C10, CSIPHY4, the full CSID0→IFE0 path and one 2.8 V supply rail, with the Yoga shutter/LED assumptions removed. The ASUS module is rotated 180° relative to the Yoga reference, so the driver enables HFLIP and VFLIP in the sensor (`XWin=2/YWin=2/0x3820=0xB0`); preview, CMIO and AVFoundation therefore share the correct orientation without changing the Bayer phase. The host test passes `30/30` for both Yoga and ASUS configurations. The camera is the final native fileset; deterministic slots choose its address and no historical address equality is required. The default GPU entry enables `x1e-camera=3`; the CPU fallback leaves the camera disabled as a safe recovery path.
 - **Portable Photos/wallpaper compatibility**: the upstream Photos Color XR patch is adapted to the current ASUS frontend and rebuilt on Linux as a separate GPU bundle. The restricted XR path is enabled for current `26B8125` and upstream `26C60`; other OS builds automatically keep the original path.
-- **Deferred upstream work**: Hexagon NPU/CDSP, the experimental 26C60 kernel profile, and Yoga-panel-only Dynamic Island/90 Hz code.
+- **Deferred upstream work**: Hexagon NPU/CDSP is enabled only by the upstream `26C60`/27.3 build and does not apply to the current `26B8125`. The experimental 26C60 kernel profile and Yoga-panel-only Dynamic Island/90 Hz code remain deferred. Upstream `0047-dev-no-assertions` stalled after launchd twice on ASUS and stays disabled by default; the patch remains in-tree for an isolated retest.
 - `tools/stage5-wifi/build-supplicant-macos.sh` cross-builds macOS arm64 `wpa_supplicant` on Linux and packages its offline installer.
 - `tools/stage1-kc/native-audio/hal/build-hal-linux.sh` builds a universal `arm64 + arm64e` `X1EAudio.driver` with an ad-hoc CodeDirectory containing the `Info.plist`/`CodeResources` special slots.
 - `tools/stage5-camera/build-macos.sh` and `cmio/build.sh` cross-build camera tools, viewer and CMIO extension on Linux.
@@ -215,29 +215,37 @@ The ASUS aarch64 Ubuntu host uses DVM's native `toolchains/linux-aarch64`; EDK2 
 
 The Linux HAL builder now emits the `arm64e` slice and follows XNU's exact tail-page rule: like Apple's `codesign`, the final page hashes only the bytes within `codeLimit` and never zero-pads first. Hardware testing confirmed speaker audio, local camera capture and the 180° orientation correction; Photos and wallpaper changes also pass on `26B8125`.
 
-## KC layout regression guard
+## KC layout and structural validation
 
-On ASUS, adding the camera kext or changing code size in `X1EAudioEngine.h` can shift later kexts and break the GPU Native boot. The known-good layout is maintained by 215 NOPs in `X1EGopDisplay.cpp`:
+macOS does not require `com.x1e.driver.*` to remain at one historical set of
+addresses. Firmware, the XNU fileset loader, and `OSKext` use the actual
+`LC_FILESET_ENTRY`, child Mach-O, and `kmod_info` addresses. An old address map
+is a bootable snapshot fingerprint, not a source-code ABI.
 
-- `GopDisplay.__TEXT = 0xf530`
-- `GopDisplay.__TEXT_EXEC = 0x83eb0`
-- `GopDisplay.__text = 0x83ea8`
+The Mac-free build uses deterministic slots in
+`tools/stage1-kc/kc_build_x1e.py`:
 
-After every audio/display change or new kext:
+- `__TEXT_EXEC` uses 256 KiB allocation bins for code-size changes;
+- `__TEXT` uses 16 KiB bins; data segments use live sizes;
+- ordinary changes within a bin do not move later native kexts; crossing a bin
+  boundary triggers automatic relayout;
+- do not restore layout with NOPs, padding arrays, or log-string length tricks.
 
-1. Keep the last KC/ADT/trustcache that reaches the GPU Native desktop.
-2. Compare `kc-x1e.natives.json`/symbol maps: every existing kext header address must be identical.
-3. Only new kexts may appear after all old kexts.
-4. Check the three section sizes above.
-5. Replace the ESP only after the check; store backups on Linux because ESP space is tight.
+Every build runs `tools/stage1-kc/verify_fileset_layout.py` and verifies child
+containment/non-overlap, flat file mappings, `kmod_info` and prelink load
+addresses, native start/stop pointers, chained-fixup targets, and the absence of
+unchained absolute collection pointers in writable data. Only a passing KC may
+be installed on the ESP.
 
-Known-good GPU Native backup hashes from 2026-12-18:
+The 2026-12-19 regression test changed `X1EGopDisplay` through two real code
+size steps: a diagnostic probe grew `__TEXT` from `0xf3c0` to `0xf3e0`, and
+restoring the full R1 diagnostics grew it to `0xf5a0` with `__TEXT_EXEC` at
+`0x848f0`. In both comparisons the entry addresses of the other 11 native
+kexts remained unchanged, with no new NOPs, padding arrays, or log-length
+adjustments.
 
-- KC: `57f02958ac2610133c45ae9e24e57524401fd73d801c1ec5982f066b8a7c5f7a`
-- ADT: `6f6a7adb698212f0cb86e5d1effc63b68ba00759a473c83c207fafbb1d8cca50`
-- trustcache: `e12db1f110a2187510057b003dd229df1c94620c6d1528b22c73e80ce31fb74d`
-
-The build including ASUS audio/camera kept every old kext address and appended only `com.x1e.driver.Camera`.
+Keep the previous bootable KC/ADT/trustcache on Linux for rollback. That backup
+is a recovery aid, not a requirement that addresses stay byte-identical.
 
 ## Safety boundaries and backups
 

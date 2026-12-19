@@ -92,4 +92,4 @@ UniXNU 選單保留：
 - 測試開機只用一次性 `BootNext`，保留 Ubuntu/Windows 項目與檔案。
 - 離線寫入工具（`qemu-apfs-install-files.py`、`qemu-apfs-gpu-install.sh`、seed 腳本）拒絕已掛載分割區並驗證結果；離線修改 Data 卷後執行 `tools/apfs-repair-cloneinfo.py --repair`。
 - `config/machine.env` 已被 `.gitignore` 排除；每台機器必須獨立產生身分與磁碟區間。
-- 修改 `X1EAudioEngine.h` 或 `X1EGopDisplay.cpp` 會影響 KC 佈局；發布前應與最近穩定版比較既有 kext header 位址與 `GopDisplay` 區段大小。
+- native kext 使用確定性配置槽位；發佈前的結構約束由 `verify_fileset_layout.py` 自動校驗，不把歷史絕對位址當作 ABI。

@@ -199,7 +199,7 @@ tools/stage1-kc/build-kc-x1e.sh
 - `X1E_CAMERA_LINUX` 僅作 ASUS 裝置樹與暫存器規格參考，不把 Linux 驅動程式碼複製進 Darwin。
 - 本機 ASUS aarch64 Ubuntu 使用原生 `linux-aarch64` 工具鏈。
 - 產物包括 `kc-x1e.macho`、`.adt`、`.trustcache`、`.gpuaddon`、`UniXNU.efi`、`DarwinBoot.efi`。
-- 修改前應保留能進 GPU Native 桌面的 KC 備份。修改 `X1EAudioEngine.h` 或 `X1EGopDisplay.cpp` 後，必須比較所有既有 kext header 位址與 `GopDisplay` 的 `__TEXT` / `__TEXT_EXEC` / `__text` 大小；ASUS 已知可開機佈局為 `0xf530` / `0x83eb0` / `0x83ea8`。
+- 建置會自動執行 `verify_fileset_layout.py`，檢查 fileset 段包含/重疊、預連結資料、`kmod_info` 與 chained fixups。不要用 NOP、填充陣列或日誌長度維持歷史位址；前一份可開機 KC 僅作回滾備份。
 
 ## 8. 在 Linux 建置使用者空間並離線安裝
 

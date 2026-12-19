@@ -199,7 +199,7 @@ tools/stage1-kc/build-kc-x1e.sh
 - `X1E_CAMERA_LINUX` 只读取 Linux 源码中的 ASUS 设备树与寄存器规格；不是把 Linux 代码复制进内核。
 - 在本机 ASUS aarch64 Ubuntu 上，`build-kc-x1e.sh` 使用原生 `linux-aarch64` 工具链。
 - 产物包括 `kc-x1e.macho`、`.adt`、`.trustcache`、`.gpuaddon`、`UniXNU.efi`、`DarwinBoot.efi`。
-- 构建前记录一个已能进入 GPU Native 桌面的稳定 KC 备份。以后修改 `X1EAudioEngine.h` 或 `X1EGopDisplay.cpp` 后，必须比较所有已有 kext 的 header 地址，以及 `GopDisplay` 的 `__TEXT` / `__TEXT_EXEC` / `__text` 大小；当前 ASUS 稳定布局为 `0xf530` / `0x83eb0` / `0x83ea8`，不要凭感觉删减布局 NOP。
+- 构建会自动运行 `verify_fileset_layout.py`，检查 fileset 段包含/重叠、预链接地址、`kmod_info` 和 chained fixups。不要通过 NOP、填充数组或日志长度维持某个历史地址；只需保留上一份可启动 KC 作为回滚备份。
 
 ## 8. 在 Linux 上构建用户态并离线安装
 

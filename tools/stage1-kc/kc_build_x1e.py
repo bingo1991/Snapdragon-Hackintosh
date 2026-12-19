@@ -8,6 +8,8 @@ import struct
 import sys
 from pathlib import Path
 
+from native_layout import native_segment_reservation
+
 ROOT = Path(__file__).resolve().parents[2]
 DVM = Path(os.environ.get("DVM_DIR", str(Path.home() / "Documents/Github/xnulinux-dvm")))
 SEGADDRS_JSON = Path(os.environ.get("SEGADDRS_JSON", str(ROOT / "build/xnu-x1e/segaddrs.json")))
@@ -51,8 +53,22 @@ natives = {}
 orig_link = module.kc_native.link
 
 
-def recording_link(*args, **kwargs):
-    linked = orig_link(*args, **kwargs)
+def recording_link(objects, resolve, allocate, *rest, **kwargs):
+    reservations = {}
+
+    def stable_allocate(segment, size, align):
+        reservation = native_segment_reservation(segment, size)
+        reservation_align = max(align, module.PAGE) if segment in ("__TEXT", "__TEXT_EXEC") else align
+        try:
+            base = allocate(segment, reservation, reservation_align)
+        except SystemExit:
+            print(f"native layout: {segment} live={size:#x} reserved={reservation:#x}", file=sys.stderr)
+            raise
+        reservations[(segment, base)] = reservation
+        return base
+
+    linked = orig_link(objects, resolve, stable_allocate, *rest, **kwargs)
+    linked["reservations"] = reservations
     natives.update(linked["symbols"])
     return linked
 

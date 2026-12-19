@@ -92,4 +92,4 @@ Mac 不再是必需主机。目标 macOS 仅在进入桌面后使用系统自带
 - 测试启动使用一次性 `BootNext`，保留 Ubuntu/Windows 启动项和文件。
 - 离线写入工具（`qemu-apfs-install-files.py`、`qemu-apfs-gpu-install.sh`、seed 脚本）拒绝写入已挂载分区并校验结果；离线写 Data 卷后运行 `tools/apfs-repair-cloneinfo.py --repair`。
 - `config/machine.env` 被 `.gitignore` 排除；每台机器必须独立生成身份与磁盘区间。
-- 修改 `X1EAudioEngine.h` 或 `X1EGopDisplay.cpp` 会影响 KC 布局；发布前须和最近稳定版比较 kext header 地址与 `GopDisplay` 段大小。
+- native kext 在 KC 内使用确定性预留槽位；发布前的结构约束由 `verify_fileset_layout.py` 自动校验，不把历史绝对地址作为 ABI。
