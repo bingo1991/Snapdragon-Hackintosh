@@ -2,7 +2,7 @@
 
 [简体中文](../zh-CN/benchmarks.md) · [繁體中文](../zh-TW/benchmarks.md) · **English**
 
-This page preserves upstream **Lenovo Yoga Slim 7x** measurements and the test method as a regression reference for the ASUS Vivobook S 15 port. The historical scores here are **not ASUS measurements**; ASUS does not yet have a stable 60 Hz GPU Native baseline. New ASUS PRs must be measured on ASUS and include before/after results (see [CONTRIBUTING.en.md](../../CONTRIBUTING.en.md)).
+This page preserves upstream **Lenovo Yoga Slim 7x** measurements and the test method as a regression reference for the ASUS Vivobook S 15 port. The historical scores here are **not ASUS measurements**. The ASUS 1600×900 60 fps path works, but no ASUS GPU benchmark series has been published yet; Yoga's 90 Hz scores must not be substituted. New ASUS PRs must be measured on ASUS and include before/after results (see [CONTRIBUTING.en.md](../../CONTRIBUTING.en.md)).
 
 ## Best results to date (as of 2026-12-14, macOS 27.3 26C60)
 

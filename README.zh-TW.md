@@ -66,19 +66,19 @@ macOS 位於內建 NVMe 上獨立的 APFS/iSC 分割區。既有 Ubuntu、Window
 | Oryon CPU、3 叢集 12 核 | 實測 | 已進入 macOS 使用者空間與 WindowServer |
 | Adreno X1-85 GPU Native | 實測 | 預設第 1 項已可穩定進桌面，圖形加速可用 |
 | 32 GB 記憶體 | 實測 | 系統資訊顯示 32 GB |
-| 2880×1620 OLED 與顯示模式 | 部分實測 | 面板與 120 Hz 已實測；新的專用 ProductID、預設 1920×1080 與 16:9 HiDPI Override 已實作並部署，待重開驗證 |
-| 可見裝置名稱與 CPU 品牌 | 部分實測 | 「關於本機」大標題與系統資訊「晶片」已顯示 ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100；相容性「名稱」仍顯示 MacBook Pro，內部身分保留 MacBookPro17,1 |
+| 2880×1620 OLED 與顯示模式 | 實測 | 物理面板 2880×1620@120；預設 1600×900 HiDPI（3200×1800 backing、60 fps 節拍），另保留 1440×810 原生 120 Hz 與 1366×768/1280×720/1152×648/1024×576；1920×1080、2K、4K 邏輯解析度已移除 |
+| 可見裝置名稱與 CPU 品牌 | 實測 | 「關於本機」大標題與系統資訊「晶片」已顯示 ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100；相容性機型為無瀏海的 MacBookPro17,1 |
 | 鍵盤與指標基本輸入 | 實測 | 修正 GENI I²C 串流後，ASUS 0B05:4543 鍵盤與指標可用；Fn/多媒體鍵、亮度/音量與鍵盤背光仍待修 |
 | 內建 NVMe APFS/iSC 啟動 | 實測 | p19 根卷、p20 iSC/日誌環；p1–p18 不改動 |
-| TimeSync / clocksyncd | 實測 | 設定 `timesync_local=0` 並清除不存在的 Apple PMU 溫度感測器映射後，WindowServer 可完成初始化；硬體 RTC 持久時間仍待接入 |
+| TimeSync / clocksyncd | 實測 | WindowServer/TimeSync 已正常初始化，連網後日期、時區與狀態列時間正確；硬體 RTC 冷開機持久寫入仍未接入 |
 | Wi-Fi（WCN7850） | 實測 | 可掃描並關聯 5 GHz 網路；首次開機偶有 `en0`/radio 競態，重新啟動後可恢復 |
-| 音訊（2× WSA884x） | 尚不可用 | 單 WSA 匯流排、左右聲道與共用重設 GPIO12 已適配，但 macOS 仍無實際聲音輸出，列為下一階段優先項 |
-| OV02C10 前鏡頭 | 尚不可用 | CSIPHY4 → 完整 CSID0 → IFE0 路徑已適配並經宿主模擬；穩定 KC 尚未完成實機取流與 CMIO 啟用 |
+| 音訊（2× WSA884x） | 實測 | 單 WSA 匯流排、2 聲道與共用重設 GPIO12 已生效；CoreAudio 預設輸入/輸出可見（2 聲道、48 kHz），實機揚聲器有聲，DMIC 自測通過 |
+| OV02C10 前鏡頭 | 實測 | 完整 CSID0 → IFE0 路徑已啟用，感測器 HFLIP/VFLIP 校正 180°；實機取流與本機預覽可用 |
+| Photos / 桌布設定 | 實測 | 上游 Photos Color XR 相容層已依 ASUS 路徑在 Linux 重建；macOS 27.2 `26B8125` 下瀏覽照片與更換桌布已通過 |
 | USB-C×2、USB-A×2、TF | 建置/模擬 | ASUS DWC3 拓撲已實作；完整周邊回歸待驗 |
-| 多檔 16:9 顯示模式 | 待驗證 | 預設邏輯 1920×1080，並提供 1024×576 到 2880×1620 的常用 16:9 HiDPI 檔位；待系統設定頁實測 |
 | ASUS 風扇/EC 遙測 | 未移植 | ASUS 建置已停用 Yoga EC，避免存取錯誤 I²C 位址 |
-| 隱私管理、定位、螢幕錄製權限 | 尚不可用（已定位） | SecurityPrivacyExtension 啟動後同步等待 `com.apple.communicationtrustd.service`，主執行緒卡在 `mach_msg2_trap`；TCC 資料庫與 `tccd` 運作正常 |
-| WorkBuddy、天氣等 App | 尚未排查完 | 啟動時仍會崩潰，已保留系統日誌待桌面穩定後逐項處理 |
+| 隱私管理、定位、螢幕錄製權限 | 實測 | 移除對 `/usr/libexec/dasd` 的錯誤禁用後，隱私與安全性頁面可直接開啟，定位/螢幕錄製等權限可管理 |
+| WorkBuddy、天氣等 App | 待回歸 | Photos 與桌布鏈路已通過；其餘第三方/系統 App 需逐項複核 |
 | 藍牙、睡眠/喚醒、外接顯示 | 待驗 | 不在目前確認的主路徑中 |
 
 > [!NOTE]
@@ -112,7 +112,8 @@ tools/check-asus-env.sh
 | [tools/qemu-apfs-*.sh](tools/) | Linux 上經 QEMU 離線讀寫 APFS 的工具 |
 | [tools/apfs-repair-cloneinfo.py](tools/apfs-repair-cloneinfo.py) | 修復離線寫入後的 Data 卷 `cloneinfo_xid` |
 | [tools/build-xnucpu-metal-linux.py](tools/build-xnucpu-metal-linux.py) | 在 Linux 建置 `XnuCpuMetal.bundle` 的 arm64/arm64e slice |
-| [tools/stage4-native-metal/link-bundle-linux.py](tools/stage4-native-metal/link-bundle-linux.py) | 以 cctools 與連結樁在 Linux 建置原生 Adreno Metal 外掛 |
+| [tools/stage4-native-metal/build-bundle-linux.py](tools/stage4-native-metal/build-bundle-linux.py) | 在 Linux 重建 Metal 前端，並可選用啟用 Photos Color XR |
+| [tools/stage4-native-metal/link-bundle-linux.py](tools/stage4-native-metal/link-bundle-linux.py) | 以 cctools 在 Linux 連結並簽署原生 Adreno Metal 外掛 |
 | [patches/](patches/) | XNU、驅動與 GPU 修補 |
 
 ## 貢獻與上游對照

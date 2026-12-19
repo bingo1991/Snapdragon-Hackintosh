@@ -52,14 +52,14 @@ UniXNU 選單保留：
 | 目錄 | 驅動程式 | ASUS 狀態 |
 | --- | --- | --- |
 | `native-nvme/` | X1ENVMeBlock | 實測：p19 APFS、p20 iSC、寫入白名單與日誌環 |
-| `native-display/` | X1EGopDisplay | 實測：已移除瀏海並能進桌面；專用 `a550` ProductID 與多檔 16:9 HiDPI 已實作，待重開驗證 |
-| `native-gpu/` | X1EAdreno* + NativeAdrenoMetalV2 | 實測：GPU Native 桌面與圖形加速 |
+| `native-display/` | X1EGopDisplay | 實測：無瀏海並進入桌面；預設 1600×900 HiDPI（60 fps 節拍）與 1440×810 原生 120 Hz 已通過 |
+| `native-gpu/` | X1EAdreno* + NativeAdrenoMetalV2 | 實測：GPU Native 桌面與圖形加速；Linux 重建的 Photos Color XR bundle 支援照片與 WindowServer |
 | `native-input/` | X1EI2CHID | 實測：ASUS 基本鍵盤/指標可用；Fn/多媒體鍵、亮度/音量與鍵盤背光仍待修 |
 | `native-usb/` | X1EUsbXhci | ASUS 拓撲已實作，完整周邊回歸待驗 |
 | `native-wifi/` | X1EWifi | 實測：可掃描與關聯 5 GHz；首次開機偶有 `en0`/radio 競態 |
 | `native-bt/` | X1EBluetooth | 保留啟動參數，實際使用待驗 |
-| `native-audio/` | X1EAudio + CoreAudio HAL | ASUS 單匯流排/雙揚聲器程式與 HAL 已建置；macOS 實機仍無音訊輸出 |
-| `native-camera/` | X1ECamera + CMIO | ASUS 完整 CSID0/IFE0 路徑已適配，宿主模擬通過；穩定 KC 尚未啟用實機取流 |
+| `native-audio/` | X1EAudio + CoreAudio HAL | 實測：ASUS 單匯流排/雙聲道、universal HAL、CoreAudio 輸入輸出與揚聲器播放正常 |
+| `native-camera/` | X1ECamera + CMIO | 實測：ASUS 完整 CSID0/IFE0 取流正常；HFLIP/VFLIP 在感測器內校正 180° |
 | `native-video/` | X1EVpu33 | 韌體路徑按 ASUS 編譯；不改變目前主開機鏈 |
 | `native-cdsp/` | X1ECdspNpu | 保留為上游實驗路徑 |
 | `native-aes/` | X1ESoftwareAES、X1EEAN | 平台替代元件 |

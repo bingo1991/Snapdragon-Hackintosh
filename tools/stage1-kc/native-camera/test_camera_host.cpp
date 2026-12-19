@@ -721,7 +721,14 @@ static void testFrameColourBars()
     assert(x.ops.kept.size() == kFrameBytes);
     assert(strstr(x.lad.rep.text, "c3 bands row546: 16/18 48/50"));      /* the model's bars: 0x10 + 0x20 per band */
     assert(b.ov[kOvRegTestPattern] == 0x80u && b.ov[0x0100] == 0u);       /* bars on; stream stopped */
-    assert((b.ov[kOvRegRotate] & 0x18u) == 0x08u);
+    if constexpr (kOvRotate180) {
+        assert((b.ov[kOvRegRotate] & 0x18u) == 0x10u);
+        assert(b.ov[kOvRegXWin] == 0u && b.ov[kOvRegXWin + 1u] == 2u);
+        assert(b.ov[kOvRegYWin] == 0u && b.ov[kOvRegYWin + 1u] == 2u);
+    } else {
+        assert((b.ov[kOvRegRotate] & 0x18u) == 0x08u);
+        assert(b.ov[kOvRegXWin + 1u] == 1u && b.ov[kOvRegYWin + 1u] == 1u);
+    }
     for (const RailSpec &s : kCsiphyRails) assert(b.rails[s.cmdDb].mv == s.mv);
     expectC3Restored(b, before, "c3-bars");
 }

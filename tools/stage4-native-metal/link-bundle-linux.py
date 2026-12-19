@@ -191,6 +191,16 @@ LIBRARIES = [
         "System/Library/Frameworks/Foundation.framework/Foundation.tbd",
     ),
     (
+        "CoreGraphics",
+        "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+        "System/Library/Frameworks/CoreGraphics.framework/CoreGraphics.tbd",
+    ),
+    (
+        "CoreVideo",
+        "/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo",
+        "System/Library/Frameworks/CoreVideo.framework/CoreVideo.tbd",
+    ),
+    (
         "IOSurface",
         "/System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface",
         "System/Library/Frameworks/IOSurface.framework/IOSurface.tbd",
@@ -263,6 +273,12 @@ def parse_tbd(path: Path) -> tuple[str, set[str]]:
     symbols = set(
         re.findall(r"(?<![A-Za-z0-9_$])(_[A-Za-z0-9_.$]+)(?![A-Za-z0-9_$])", text)
     )
+    # TAPI stores ObjC exception type descriptors outside `symbols`.
+    # LLVM ld translates `objc-eh-types: [ NSException ]` into
+    # `_OBJC_EHTYPE_$_NSException`; mirror that for cctools link stubs.
+    for group in re.findall(r"objc-eh-types:\s*\[([^\]]*)\]", text, re.S):
+        for class_name in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", group):
+            symbols.add(f"_OBJC_EHTYPE_$_{class_name}")
     return match.group(1), symbols
 
 
@@ -462,8 +478,10 @@ def refresh_adhoc_bundle_signature(
         begin = page_index * page
         end = min(begin + page, code_limit)
         chunk = bytes(data[begin:end])
-        if len(chunk) < page:
-            chunk += b"\0" * (page - len(chunk))
+        # XNU's cs_validate_hash() hashes only the bytes up to codeLimit for
+        # the final partial page (matching macOS codesign).  Zero-padding that
+        # page here makes the signature self-check pass while AMFI rejects the
+        # page at load time.  Keep this exact for both 4 KiB and 16 KiB pages.
         code_hashes += hashlib.sha256(chunk).digest()
 
     struct.pack_into(">I", header, 4, new_length)
@@ -621,7 +639,7 @@ def verify_adhoc_bundle_signature(
     for index in range(n_code):
         begin = index * page
         end = min(begin + page, code_limit)
-        chunk = data[begin:end] + b"\0" * (page - (end - begin))
+        chunk = data[begin:end]
         if hashlib.sha256(chunk).digest() != cd[
             hash_offset + index * hash_size : hash_offset + (index + 1) * hash_size
         ]:

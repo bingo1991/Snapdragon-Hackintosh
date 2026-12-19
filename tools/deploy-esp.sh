@@ -2,13 +2,14 @@
 # Copy UniXNU + DarwinBoot + the kernel collection onto the ESP from Linux on the Yoga, and arm a one-shot BootNext.
 # It never touches BootOrder, firmware partitions, or files outside <ESP>/EFI/UniXNU/ (which it backs up first).
 #
-#   sudo tools/deploy-esp.sh [--esp /boot] [--no-bootnext] [--kc-profile legacy|26C60|26C60-control]
+#   sudo tools/deploy-esp.sh [--esp /boot] [--no-bootnext] [--kc-profile legacy|26C60|26C60-control] [--config FILE]
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 EFI_OUT="$ROOT/build/efi"
 KC_OUT="$EFI_OUT"
 ESP=""
 BOOTNEXT=1
+TOML_OVERRIDE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --kc-profile)
@@ -19,6 +20,7 @@ while [ $# -gt 0 ]; do
       esac
       shift 2 ;;
     --esp) ESP="$2"; shift 2 ;;
+    --config) TOML_OVERRIDE="$2"; shift 2 ;;
     --no-bootnext) BOOTNEXT=0; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
@@ -61,9 +63,11 @@ if [ -z "$MACHINE" ] && [ -f "$ROOT/config/machine.env" ]; then
 fi
 MACHINE="${MACHINE:-asus-vivobook-s15}"
 case "$MACHINE" in
-  asus-vivobook-s15) TOML="$ROOT/config/unixnu-asus-vivobook-s15.toml" ;;
+  asus-vivobook-s15) TOML="${X1E_UNIXNU_TOML:-$ROOT/config/unixnu-asus-vivobook-s15-nvme.toml}" ;;
   *) TOML="$ROOT/config/unixnu.toml" ;;
 esac
+[ -z "$TOML_OVERRIDE" ] || TOML="$TOML_OVERRIDE"
+[ -s "$TOML" ] || { echo "missing menu config: $TOML" >&2; exit 1; }
 echo "machine $MACHINE: installing $(basename "$TOML")"
 install -m 644 "$TOML" "$DST/unixnu.toml"
 sync

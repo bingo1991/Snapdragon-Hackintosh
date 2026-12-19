@@ -20,31 +20,31 @@
 | --- | :---: | --- |
 | GPU Native 進桌面 | ASUS 實測 | 預設第 1 項可進桌面，圖形加速正常 |
 | 32 GB 記憶體 | ASUS 實測 | 系統資訊顯示 32 GB |
-| 2880×1620 OLED 與顯示模式 | 部分實測 | 面板與 120 Hz 已實測；新的專用 ProductID、預設 1920×1080 與 16:9 HiDPI Override 已實作並部署，待重開驗證 |
-| 可見裝置名稱與 CPU 品牌 | 部分實測 | 「關於本機」大標題與系統資訊「晶片」已顯示 ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100；相容性「名稱」仍顯示 MacBook Pro，內部身分保留 MacBookPro17,1 |
+| 2880×1620 OLED 與顯示模式 | ASUS 實測 | 物理面板 2880×1620@120；預設 1600×900 HiDPI（3200×1800 backing、60 fps 節拍），另保留 1440×810 原生 120 Hz 與 1366×768/1280×720/1152×648/1024×576；1920×1080、2K、4K 邏輯解析度已移除 |
+| 可見裝置名稱與 CPU 品牌 | ASUS 實測 | 「關於本機」大標題與系統資訊「晶片」已顯示 ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100；相容性機型為無瀏海的 MacBookPro17,1 |
 | 內建 NVMe p19/p20 | ASUS 實測 | p19 APFS 根卷、p20 iSC；p1–p18 未移動 |
 | 鍵盤與指標 | ASUS 實測 | 修正 GENI I²C 串流後，基本鍵盤與指標可用；Fn/多媒體鍵、亮度與音量鍵、鍵盤背光仍待修 |
-| TimeSync / clocksyncd | ASUS 實測 | 設定 `timesync_local=0` 並清除不存在的 Apple PMU 溫度感測器映射後，WindowServer 正常初始化；硬體 RTC 持久時間未接入 |
+| TimeSync / clocksyncd | ASUS 實測 | WindowServer/TimeSync 正常初始化；連網後日期、時區與狀態列時間正確。硬體 RTC 冷開機持久時間仍未接入 |
 | Wi-Fi | ASUS 實測 | 可掃描並關聯 5 GHz 網路；首次開機偶有 `en0`/radio 競態，重新啟動後恢復 |
-| 音訊 | 尚不可用 | 單 WSA 匯流排、2× WSA884x、共用 GPIO12 與 2 聲道已適配；macOS 實機仍無音訊輸出 |
-| 相機 | 尚不可用 | OV02C10 → CSIPHY4 → 完整 CSID0 → IFE0 已適配並經宿主模擬；穩定 KC 尚未啟用實機取流與 CMIO |
+| 音訊 | ASUS 實測 | 單 WSA 匯流排、2× WSA884x、GPIO12 重設與 2 聲道已生效；CoreAudio 預設輸入/輸出可見（2 聲道、48 kHz），揚聲器實機有聲，DMIC 自測通過 |
+| 相機 | ASUS 實測 | OV02C10 → CSIPHY4 → CSID0 → IFE0 實機取流正常；感測器 HFLIP/VFLIP 將畫面校正 180°，本機預覽正向 |
+| Photos / 桌布設定 | ASUS 實測 | 上游 Photos Color XR 相容層已在 Linux 按 ASUS 路徑重建；macOS 27.2 `26B8125` 下照片瀏覽與更換桌布已通過 |
 | USB-C×2 / USB-A×2 / TF | 已建置 | ASUS DWC3 拓撲已實作；完整周邊回歸未完成 |
-| 多檔 16:9 顯示模式 | 待驗證 | 預設邏輯 1920×1080，並提供 1024×576 到 2880×1620 的常用 16:9 HiDPI 檔位；待系統設定頁實測 |
 | ASUS 風扇/EC | 未移植 | 已停用 Yoga EC，未讀取 ASUS 風扇 |
-| 隱私管理、定位、螢幕錄製權限 | 尚不可用（已定位） | SecurityPrivacyExtension 啟動後同步等待 `com.apple.communicationtrustd.service`，主執行緒卡在 `mach_msg2_trap`；TCC 資料庫與 `tccd` 運作正常 |
-| WorkBuddy、天氣等 App | 尚未排查完 | 仍有啟動崩潰，已保留日誌待後續處理 |
+| 隱私管理、定位、螢幕錄製權限 | ASUS 實測 | 移除對 `/usr/libexec/dasd` 的錯誤禁用後，隱私與安全性頁面可直接開啟，定位/螢幕錄製等權限可管理 |
+| WorkBuddy、天氣等 App | 部分處理 | Photos 與桌布已通過；其餘第三方/系統 App 待逐項回歸 |
 | 藍牙、睡眠/喚醒、外接顯示 | 待驗 | 不在目前確認主路徑內 |
 
 > [!NOTE]
 > `radio request failed: -19` 是系統第一次要求開啟無線電時 `en0` 尚未註冊的競態；驅動之後仍會到 `radio on applied` 與 stage 4，不是 Wi-Fi 硬體失敗。
 
-2026-12-19 的關鍵開機修正：`timesync_local=0` 已讓 `IOTimeSyncClockManager` 完成註冊，但 `MacBookPro17,1` 的 `target-type=J293` 被 Apple `IOgPTPPlugin` 對應到不存在的 `PMU tdev7` HID 溫度感測器，導致 `IOTimeSyncgPTPManager::start` 中止。建置時清除此機型的 `TemperatureSensor` 對應後，gPTP/clocksyncd 可正常註冊，GPU Native 預設項成功進桌面。目前仍使用固定時間種子，PMK8350 RTC 與 UEFI `RTCInfo` offset 的持久時間修正尚未接入。
+2026-12-19 的關鍵開機修正：`timesync_local=0` 已讓 `IOTimeSyncClockManager` 完成註冊，但 `MacBookPro17,1` 的 `target-type=J293` 被 Apple `IOgPTPPlugin` 對應到不存在的 `PMU tdev7` HID 溫度感測器，導致 `IOTimeSyncgPTPManager::start` 中止。建置時清除此機型的 `TemperatureSensor` 對應後，gPTP/clocksyncd 可正常註冊並進入桌面；連網後 macOS 會校正日期、時區與狀態列時間。目前 `ArmDTPlatform` 仍採固定啟動基準，PMK8350 RTC/UEFI `RTCInfo` 的冷開機持久讀取尚未接入。
 
 ## 2. 與上游 Yoga 的硬體差異
 
 | 子系統 | ASUS S5507QAD | 上游 Yoga Slim 7x |
 | --- | --- | --- |
-| 面板 | 2880×1620，340×190 mm，無瀏海/觸控；多檔 HiDPI 已實作，待重開確認 | 2944×1840，90 Hz，有觸控與瀏海 |
+| 面板 | 2880×1620，340×190 mm，無瀏海/觸控；1600×900 預設 HiDPI 與 1440×810 原生模式已實測 | 2944×1840，90 Hz，有觸控與瀏海 |
 | 鍵盤 | GENI `0x00B94000`、位址 `0x3A`、0B05:4543、report `0x36/0x37` | GENI `0x00B80000`、048D:8987、`0x32/0x33` |
 | 觸控板 | GENI `0x00B80000`、位址 `0x15`、093A:3016、desc `0x01` | 同位址匯流排、`0x2C`、desc `0x20` |
 | 觸控螢幕 | 此 SKU 沒有，ADT 不產生節點 | Goodix 27C6:0123 |
@@ -198,17 +198,22 @@ ASUS 的 aarch64 Ubuntu 主機使用 DVM 原生 `toolchains/linux-aarch64`；EDK
 ### GPU 外掛
 
 - `tools/build-xnucpu-metal-linux.py`：以 LLVM 21 與 cctools 建 `XnuCpuMetal.bundle` arm64/arm64e slice，並為 arm64e Objective-C metadata 建連結樁。
+- `tools/stage4-native-metal/build-bundle-linux.py`：從已驗證的 v59 前端快照重建 `NativeAdrenoMetalV2`；加上 `--photos-xr` 時會把上游 Photos Color XR 修補依 ASUS `&BGA/&RhA` 路徑調整後重新編譯，並對 `26B8125`/`26C60` 啟用系統照片與 WindowServer 的 XR 表面路徑。
 - `tools/stage4-native-metal/link-bundle-linux.py`：以 cctools、Mesa 靜態庫與精確符號樁連結 `NativeAdrenoMetalV2.bundle`，再更新 ad-hoc CodeDirectory。
 - `tools/add-gpu-bundle-trustcache.py`：把所有 Mach-O slice CDHash 加入 KC trustcache 本機模組。
 
 ### 音訊、Wi-Fi 與相機
 
+- **上游同步基準**：參考 `sqlsec/Snapdragon-Hackintosh` 的 `5057ceb`。本 fork 直接沿用其 HID 鎖序修復、Metal 前端提交/回呼修復、Adreno CP 修復與電池/SMC 腳本；音訊、顯示與相機保留上游實作，並把 ASUS 硬體差異隔離在機型巨集中，不另外維護一套分叉協定堆疊。
+- **已按 ASUS 適配並納入 KC 的模組**：`X1ECamera` 使用 OV02C10、CSIPHY4、完整 CSID0→IFE0 路徑與單一 2.8 V 供電軌，並移除 Yoga 的機械快門/LED 假設；ASUS 模組相對 Yoga 旋轉 180°，驅動在感測器內同時啟用 HFLIP/VFLIP（`XWin=2/YWin=2/0x3820=0xB0`），因此預覽、CMIO 與 AVFoundation 共用正確方向且 Bayer 相位不變。宿主測試在 Yoga 與 ASUS 設定下均為 `30/30 passed`。相機作為第 106 個、也是最後一個 fileset 追加，前 105 個 fileset 的位址與大小保持不變；預設 GPU 開機項啟用 `x1e-camera=3`，CPU 回退項不啟用相機，保留安全復原入口。
+- **已移植的 Photos/桌布相容層**：上游 Photos Color XR 修補已依目前 ASUS 前端調整並在 Linux 重建為獨立 GPU bundle；目前 `26B8125` 與上游 `26C60` 會啟用受限 XR 路徑，其他系統版本自動維持原路徑。
+- **暫緩引入的上游項目**：Hexagon NPU/CDSP、26C60 實驗核心設定，以及只適用於 Yoga 面板的 Dynamic Island/90 Hz 程式碼。
 - `tools/stage5-wifi/build-supplicant-macos.sh`：Linux 交叉編譯 macOS arm64 `wpa_supplicant`，隨 addon 離線安裝。
-- `tools/stage1-kc/native-audio/hal/build-hal-linux.sh`：在 Linux 建置 arm64 `X1EAudio.driver`。
+- `tools/stage1-kc/native-audio/hal/build-hal-linux.sh`：在 Linux 建置 universal `arm64 + arm64e` 的 `X1EAudio.driver`，並產生含 `Info.plist`/`CodeResources` 專用槽的 ad-hoc CodeDirectory。
 - `tools/stage5-camera/build-macos.sh` 與 `cmio/build.sh`：在 Linux 交叉編譯相機工具、檢視器與 CMIO。
 - 目標 macOS 內建 `codesign` 只用於本機 ad-hoc 簽署與延伸功能啟用，不需要第二台 Mac。
 
-目前主要簽署風險是音訊 HAL 僅有 arm64 slice。若 ASUS `coreaudiod` 强制要求 arm64e，應在 Linux 以 cctools + 系統連結樁補 slice，而不是增加 Mac。
+音訊 HAL 的 Linux 交叉建置已補上 `arm64e` slice，並修正尾頁雜湊規則：XNU 與 Apple `codesign` 對最後一個不足一頁的頁面只校驗 `codeLimit` 內的實際位元組，不會先補零。真機已確認揚聲器、相機本機取流與 180° 方向校正；Photos 與桌布相容層也已在 `26B8125` 上通過驗證。
 
 ## KC 佈局防回歸
 
@@ -276,10 +281,7 @@ ASUS 的 aarch64 Ubuntu 主機使用 DVM 原生 `toolchains/linux-aarch64`；EDK
 
 ## 後續優先順序
 
-1. 執行 `x1e-audio-bringup.sh` 並檢查 `debug.x1e_audio_status`，修通 WSA884x/SoundWire 與 macOS 音訊 HAL；必要時在 Linux 補 arm64e slice。
-2. 重開驗證專用 `a550` ProductID、預設 1920×1080 以及 2560×1440/2880×1620 等 16:9 檔位，並複測穩定合成。
-3. 接入 PMK8350 RTC 與 UEFI `RTCInfo` offset，替換固定開機時間。
-4. 修正 Fn/多媒體鍵、亮度、音量與鍵盤背光控制。
-5. 修復 `communicationtrustd` XPC 阻塞、恢復「隱私與安全性」面板，並繼續處理 WorkBuddy、天氣等 App 啟動崩潰。
-6. 繼續完成相機、BLE、睡眠/喚醒、USB-C×2、USB-A×2、TF 與風扇/EC 回歸。
-7. 建立 ASUS 自己的效能基準，在此之前不要以 Yoga 成績代替 ASUS 結果。
+1. 修正 Fn/多媒體鍵、螢幕亮度、音量與鍵盤背光控制。
+2. 完成 BLE、睡眠/喚醒、USB-C×2、USB-A×2、TF、風扇/EC 回歸，並建立 ASUS 自己的效能與流暢度基準。
+3. 接入 PMK8350 RTC/UEFI `RTCInfo`，補齊無網路冷開機時的持久硬體時間。
+4. 繼續排查 WorkBuddy、天氣等剩餘 App 的啟動異常，並補做 Photo Booth/FaceTime 的 CMIO 回歸。

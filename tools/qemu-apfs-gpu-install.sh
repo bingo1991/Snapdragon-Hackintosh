@@ -14,7 +14,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT="$(cd "$ROOT/.." && pwd)"
 IMAGE=""
 BUNDLE=""
-APFS_KO=""
+APFS_KO="${PROJECT}/deps/work/apfs-7.2-build/apfs.ko"
 KERNEL="${X1E_QEMU_KERNEL:-$PROJECT/deps/work/Image-7.2.0-18-qcom-x1e}"
 
 while [ $# -gt 0 ]; do

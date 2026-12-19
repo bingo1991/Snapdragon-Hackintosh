@@ -45,12 +45,62 @@ log_snapshot() {
     echo
     /usr/sbin/system_profiler SPDisplaysDataType -detailLevel full 2>&1
     echo
+    echo "=== audio ==="
+    echo "--- adsp pas ---"
+    /usr/sbin/sysctl debug.x1e_adsp_pas 2>&1
+    /usr/sbin/sysctl -n debug.x1e_adsp_pas_status 2>&1
+    echo
+    echo "--- audio engine ---"
+    /usr/sbin/sysctl debug.x1e_audio_status 2>&1
+    echo
+    echo "--- org.x1e.audio-auto ---"
+    /bin/launchctl print system/org.x1e.audio-auto 2>&1
+    for file in \
+        /var/log/x1e-audio-auto.log \
+        /var/log/x1e-audio-auto.err
+    do
+        if [ -r "$file" ]; then
+            echo "--- $file ---"
+            /bin/cat "$file"
+        fi
+    done
+    echo
+    echo "--- audio devices ---"
+    /usr/sbin/system_profiler SPAudioDataType 2>&1
+    echo
+    echo "--- audio logs ---"
+    /usr/bin/log show --last 10m --style compact --info --debug \
+        --predicate 'process == "coreaudiod" OR process == "org.x1e.audio-auto" OR process CONTAINS[c] "x1eau" OR eventMessage CONTAINS[c] "X1EAudio" OR eventMessage CONTAINS[c] "x1e-audio" OR eventMessage CONTAINS[c] "x1e_adsp" OR eventMessage CONTAINS[c] "X1EAudioHAL" OR eventMessage CONTAINS[c] "CoreAudio"' \
+        2>&1
+    echo
+    echo "=== camera ==="
+    /usr/sbin/sysctl debug.x1e_camera debug.x1e_camera_status debug.x1e_camera_stream debug.x1e_camera_pins 2>&1
+    echo
+    echo "--- X1ECamera IORegistry ---"
+    /usr/sbin/ioreg -l -r -n X1ECamera 2>&1 | head -n 120
+    echo
+    echo "--- camera logs ---"
+    /usr/bin/log show --last 10m --style compact --info --debug \
+        --predicate 'process == "X1ECamera" OR process == "X1E Camera" OR process == "com.x1e.camera.sysext.Extension" OR eventMessage CONTAINS[c] "x1e-cam" OR eventMessage CONTAINS[c] "X1ECamera" OR eventMessage CONTAINS[c] "debug.x1e_camera" OR eventMessage CONTAINS[c] "com.x1e.camera"' \
+        2>&1
+    echo
+    echo "=== wallpaper and Photos ==="
+    /usr/bin/log show --last 15m --style compact --info --debug \
+        --predicate 'process == "WallpaperAgent" OR process == "wallpaperexportd" OR process CONTAINS[c] "Wallpaper" OR process == "Photos" OR eventMessage CONTAINS[c] "wallpaper" OR eventMessage CONTAINS[c] "extended range"' \
+        2>&1
+    echo
+    echo "--- recent Wallpaper/Photos diagnostic reports ---"
+    /bin/ls -lt "$HOME/Library/Logs/DiagnosticReports"/Wallpaper* \
+        "$HOME/Library/Logs/DiagnosticReports"/Photos* \
+        /Library/Logs/DiagnosticReports/Wallpaper* \
+        /Library/Logs/DiagnosticReports/Photos* 2>/dev/null | head -n 30
+    echo
     echo "=== product IORegistry ==="
     /usr/sbin/ioreg -l -p IODeviceTree -n product 2>&1
     echo
     echo "=== relevant processes ==="
     /bin/ps axww -o pid,ppid,user,state,etime,command |
-        /usr/bin/grep -E 'tccd|communicationtrustd|callservicesd|contactsd|identityservicesd|locationd|System Settings|SecurityPrivacy|lsd|launchservicesd|System Information' |
+        /usr/bin/grep -E 'tccd|communicationtrustd|callservicesd|contactsd|identityservicesd|locationd|System Settings|SecurityPrivacy|lsd|launchservicesd|System Information|coreaudiod|x1e-audio' |
         /usr/bin/grep -v grep
     echo
     echo "=== launchd state ==="

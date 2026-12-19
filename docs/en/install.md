@@ -207,17 +207,27 @@ tools/stage1-kc/build-kc-x1e.sh
 
 ```bash
 tools/build-xnucpu-metal-linux.py
-python3 tools/stage4-native-metal/link-bundle-linux.py
+python3 tools/stage4-native-metal/build-bundle-linux.py --photos-xr
 sudo tools/qemu-apfs-gpu-install.sh \
   --image /dev/nvme0n1p19 \
-  --bundle deps/native-metal/build-bundle/NativeAdrenoMetalV2.bundle
+  --bundle deps/native-metal/build-bundle-photos-xr/NativeAdrenoMetalV2.bundle
 python3 tools/add-gpu-bundle-trustcache.py \
-  --bundle deps/native-metal/build-bundle/NativeAdrenoMetalV2.bundle \
+  --bundle deps/native-metal/build-bundle-photos-xr/NativeAdrenoMetalV2.bundle \
   --original build/efi/kc-x1e.macho.trustcache \
   --output build/efi/kc-x1e.macho.trustcache.new
+sudo tools/apfs-repair-cloneinfo.py /dev/nvme0n1p19 --repair
 ```
 
-Only replace the KC trustcache after reviewing the result. `NativeAdrenoMetalV2.bundle` goes into `/Library/GPUBundles/` on the Data volume; keep `XnuCpuMetal.bundle` as the CPU fallback and GPU-boot dependency.
+`build-bundle-linux.py` compiles the verified v59 frontend snapshot. With `--photos-xr`, it applies the upstream Photos Color XR patch adapted for the ASUS `&BGA/&RhA` surface path. The patch is pinned to the known-good frontend hash and fails closed on an unexpected input. This mode is enabled only for system Photos and WindowServer on macOS 27.2 build `26B8125` and macOS 27.3 build `26C60`; other systems keep the original path.
+
+Before installation, back up the old p19 plugin and `build/efi/kc-x1e.macho.trustcache`. Verify that `.trustcache.new` retains every old module and adds only the new plugin CDHash, then promote it to `build/efi/kc-x1e.macho.trustcache` and deploy the ESP. Do not leave old plugin backups on the ESP. `NativeAdrenoMetalV2.bundle` goes into `/Library/GPUBundles/` on the Data volume; keep `XnuCpuMetal.bundle` as the CPU fallback and GPU-boot dependency.
+
+```bash
+# Run only after reviewing the module count and CDHash
+cp -f build/efi/kc-x1e.macho.trustcache.new build/efi/kc-x1e.macho.trustcache
+sudo install -m 0644 build/efi/kc-x1e.macho.trustcache \
+  /boot/efi/EFI/UniXNU/Payloads/kc-x1e.macho.trustcache
+```
 
 ### Audio HAL
 
@@ -229,7 +239,7 @@ sudo tools/qemu-apfs-install-files.py \
   --file build/stage5-audio/X1EAudio.driver/Contents/MacOS/X1EAudio=/Library/Audio/Plug-Ins/HAL/X1EAudio.driver/Contents/MacOS/X1EAudio:0755
 ```
 
-The Linux linker currently emits an arm64 slice. If the target `coreaudiod` requires arm64e, extend the Linux build with cctools and link-only stubs rather than adding a Mac build host. Audio hardware validation is still pending.
+The Linux builder now emits a universal `arm64 + arm64e` HAL and hashes only the bytes inside `codeLimit` on the final partial page, matching XNU. Hardware testing confirms the ADSP/WSA self-tests, CoreAudio default input/output devices and speaker output.
 
 ### Wi-Fi and camera
 
@@ -304,7 +314,7 @@ sysctl -n debug.x1e_audio_status
 system_profiler SPAudioDataType
 ```
 
-The code targets ASUS's single WSA bus, two WSA884x speakers, shared GPIO12 reset and two-channel output; hardware audio is not yet confirmed.
+The code targets ASUS's single WSA bus, two WSA884x speakers, shared GPIO12 reset and two-channel output. Hardware testing confirms CoreAudio default input/output devices (2 channels, 48 kHz), audible speaker output and a passing DMIC self-test.
 
 ### Camera
 
@@ -312,12 +322,14 @@ The code targets ASUS's single WSA bus, two WSA884x speakers, shared GPIO12 rese
 sudo sysctl -w debug.x1e_camera=2
 sysctl -n debug.x1e_camera_status
 sudo sysctl -w debug.x1e_camera=3
+sudo sysctl -w debug.x1e_camera_stream=1
+/usr/local/bin/x1e-camsnap -s 4 -o ~/Desktop/x1e-camera-test.ppm
 open "/Applications/X1E Camera.app"
 sudo /usr/local/libexec/x1e-camera-setup.sh
 /usr/local/bin/x1e-avcapture-test 5 /tmp/camera.png 720
 ```
 
-The ASUS path is `OV02C10 → CSIPHY4 → CSID0 → IFE0`; it does not touch Yoga's shutter GPIO99 or privacy LED GPIO110. Hardware capture and system-extension activation remain unverified.
+The KC now includes `X1ECamera` as the final fileset. The default GPU entry already carries `x1e-camera=3`, while the CPU fallback stays camera-free. The driver follows `OV02C10 → CSIPHY4 → CSID0 → IFE0`, does not touch Yoga's shutter GPIO99 or privacy LED GPIO110, and uses sensor HFLIP/VFLIP to correct the ASUS module's 180° orientation. Real capture and local preview are verified; for Photo Booth/FaceTime, confirm that `X1E Camera Extension` is approved in Privacy & Security.
 
 ### Remote diagnostics
 

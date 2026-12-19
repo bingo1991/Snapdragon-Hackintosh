@@ -999,10 +999,14 @@ private:
         if (r == kOk) r = sensorWrite(kOvRegDGain, dgain << 6, 3u);
         if (r == kOk) r = sensorWrite(kOvRegExposure, vts - kOvExposureMargin, 2u);
         uint8_t rot = 0;
-        if (r == kOk) r = sensorWrite(kOvRegXWin, 1u, 2u);
+        if (r == kOk) r = sensorWrite(kOvRegXWin, kOvXWinValue, 2u);
         if (r == kOk) r = sensorRead8(kOvRegRotate, &rot);
-        if (r == kOk) r = sensorWrite(kOvRegRotate, (uint32_t)(rot | (1u << 3)) & ~(1u << 4), 1u);
-        if (r == kOk) r = sensorWrite(kOvRegYWin, 1u, 2u);
+        const uint8_t nextRot = kOvRotate180
+            ? (uint8_t)((rot & ~(1u << 3)) | (1u << 4))
+            : (uint8_t)((rot | (1u << 3)) & ~(1u << 4));
+        if (r == kOk) r = sensorWrite(kOvRegRotate, nextRot, 1u);
+        if (r == kOk) r = sensorWrite(kOvRegYWin, kOvYWinValue, 2u);
+        if (r == kOk) rot = nextRot;
         uint8_t tp = 0;
         if (r == kOk) r = sensorRead8(kOvRegTestPattern, &tp);
         if (r == kOk) {

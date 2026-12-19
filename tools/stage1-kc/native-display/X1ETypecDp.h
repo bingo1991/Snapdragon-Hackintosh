@@ -1527,7 +1527,8 @@ static inline bool dpuMirrorFit(uint32_t width, uint32_t height, uint32_t target
            width * targetHeight == height * targetWidth;
 }
 
-static inline void dpuMirrorScaler(volatile uint32_t *mdp, uint32_t pipe, uint32_t source, uint32_t target)
+static __attribute__((noinline)) void dpuMirrorScaler(volatile uint32_t *mdp, uint32_t pipe,
+                                                       uint32_t source, uint32_t target)
 {
     volatile uint32_t *scaler = mdp + (pipe + 0xa00u) / 4u;
     if (source == target) {

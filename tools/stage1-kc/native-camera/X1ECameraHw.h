@@ -423,9 +423,15 @@ static constexpr uint16_t kOvRegVts      = 0x380Eu;     /* 16-bit */
 static constexpr uint16_t kOvRegExposure = 0x3501u;     /* 16-bit */
 static constexpr uint16_t kOvRegAGain    = 0x3508u;     /* 16-bit, gain << 4 */
 static constexpr uint16_t kOvRegDGain    = 0x350Au;     /* 24-bit, gain << 6 */
-static constexpr uint16_t kOvRegXWin     = 0x3810u;     /* 16-bit: 1 without hflip */
-static constexpr uint16_t kOvRegYWin     = 0x3812u;     /* 16-bit: 1 without vflip */
+static constexpr uint16_t kOvRegXWin     = 0x3810u;     /* 16-bit: 1 without hflip, 2 with hflip */
+static constexpr uint16_t kOvRegYWin     = 0x3812u;     /* 16-bit: 1 without vflip, 2 with vflip */
 static constexpr uint16_t kOvRegRotate   = 0x3820u;     /* bit3 set without hflip, bit4 clear without vflip */
+/* ASUS S5507QAD mounts the OV02C10 module 180 degrees from the Yoga reference.
+ * Linux ov02c10 maps HFLIP=1 to XWin=2 + rotate bit3=0 and VFLIP=1 to
+ * YWin=2 + rotate bit4=1.  Flipping both axes preserves the SGRBG Bayer phase. */
+static constexpr bool     kOvRotate180   = X1E_MACHINE_ASUS_VIVOBOOK_S15;
+static constexpr uint16_t kOvXWinValue   = kOvRotate180 ? 2u : 1u;
+static constexpr uint16_t kOvYWinValue   = kOvRotate180 ? 2u : 1u;
 static constexpr uint32_t kOvVtsDefault  = 1164u * 2u;  /* vts_min * lanes */
 static constexpr uint32_t kOvExposureMargin = 8u;    /* [OV] OV02C10_EXPOSURE_MAX_MARGIN */
 static constexpr uint32_t kOvExposureDefault = kOvVtsDefault - kOvExposureMargin;

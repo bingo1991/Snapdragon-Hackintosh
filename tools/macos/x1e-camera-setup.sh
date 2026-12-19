@@ -14,6 +14,8 @@ fi
 APP="/Applications/X1E Camera Extension.app"
 EXT="$APP/Contents/Library/SystemExtensions/com.x1e.camera.sysext.Extension.systemextension"
 VIEWER="/Applications/X1E Camera.app"
+CAMCLI="/usr/local/bin/x1e-camsnap"
+AVTEST="/usr/local/bin/x1e-avcapture-test"
 [ -d "$EXT" ] || { echo "missing camera extension: $EXT" >&2; exit 1; }
 
 HOST_ENT="$(mktemp /tmp/x1e-c5-host.XXXXXX)"
@@ -44,7 +46,9 @@ EOF
 /usr/bin/codesign --force --sign - --timestamp=none --entitlements "$EXT_ENT" "$EXT"
 /usr/bin/codesign --force --sign - --timestamp=none --entitlements "$HOST_ENT" "$APP"
 [ ! -d "$VIEWER" ] || /usr/bin/codesign --force --sign - --timestamp=none "$VIEWER"
-for p in "$APP" "$VIEWER" /Library/Audio/Plug-Ins/HAL/X1EAudio.driver; do
+[ ! -x "$CAMCLI" ] || /usr/bin/codesign --force --sign - --timestamp=none "$CAMCLI"
+[ ! -x "$AVTEST" ] || /usr/bin/codesign --force --sign - --timestamp=none "$AVTEST"
+for p in "$APP" "$VIEWER" "$CAMCLI" "$AVTEST" /Library/Audio/Plug-Ins/HAL/X1EAudio.driver; do
     [ ! -e "$p" ] || /usr/bin/xattr -dr com.apple.quarantine "$p" 2>/dev/null || true
 done
 

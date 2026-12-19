@@ -52,14 +52,14 @@ All drivers remain clean-room: Linux/Windows drivers and ACPI/device trees are s
 | Directory | Driver | ASUS status |
 | --- | --- | --- |
 | `native-nvme/` | X1ENVMeBlock | Measured: p19 APFS, p20 iSC, write whitelist and log ring |
-| `native-display/` | X1EGopDisplay | Measured: no notch and reaches the desktop; dedicated `a550` ProductID and multi-step 16:9 HiDPI modes are implemented, pending reboot validation |
-| `native-gpu/` | X1EAdreno* + NativeAdrenoMetalV2 | Measured: GPU Native desktop and acceleration |
+| `native-display/` | X1EGopDisplay | Measured: no notch and desktop; default 1600×900 HiDPI (60 fps cadence) and native 1440×810@120 pass |
+| `native-gpu/` | X1EAdreno* + NativeAdrenoMetalV2 | Measured: GPU Native desktop and acceleration; the Linux-rebuilt Photos Color XR bundle supports Photos and WindowServer |
 | `native-input/` | X1EI2CHID | Measured: ASUS basic keyboard/pointer path; Fn/media keys, brightness/volume and keyboard backlight remain broken |
 | `native-usb/` | X1EUsbXhci | ASUS topology implemented; full peripheral regression pending |
 | `native-wifi/` | X1EWifi | Measured: scans and associates with 5 GHz; occasional first-boot `en0`/radio race |
 | `native-bt/` | X1EBluetooth | Boot arguments retained; practical use pending |
-| `native-audio/` | X1EAudio + CoreAudio HAL | ASUS single-bus/stereo code and HAL built; macOS still has no real audio output |
-| `native-camera/` | X1ECamera + CMIO | ASUS full CSID0/IFE0 path adapted; host simulation passes; stable KC does not activate hardware capture yet |
+| `native-audio/` | X1EAudio + CoreAudio HAL | Measured: ASUS single bus/stereo, universal HAL, CoreAudio input/output and speaker playback work |
+| `native-camera/` | X1ECamera + CMIO | Measured: ASUS full CSID0/IFE0 capture works; sensor HFLIP/VFLIP correct the 180° orientation |
 | `native-video/` | X1EVpu33 | Firmware path selected for ASUS; not part of the current confirmed main chain |
 | `native-cdsp/` | X1ECdspNpu | Retained as upstream experimental path |
 | `native-aes/` | X1ESoftwareAES, X1EEAN | Platform replacement components |

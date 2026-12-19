@@ -66,19 +66,19 @@ Legend: **measured** = verified on ASUS hardware; **built/simulated** = compiled
 | Oryon CPU, 12 cores in 3 clusters | Measured | Reaches macOS user space and WindowServer |
 | Adreno X1-85 native GPU boot | Measured | Default entry 1 reaches the desktop with graphics acceleration |
 | 32 GB memory | Measured | System Information reports 32 GB |
-| 2880×1620 OLED and display modes | Partly measured | Panel and 120 Hz are measured; the dedicated ProductID, 1920×1080 default and 16:9 HiDPI override are implemented and deployed, pending a reboot check |
-| Visible device/CPU branding | Partly measured | The About This Mac title and System Information Chip field show ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100; the compatibility Name field still shows MacBook Pro and the internal identity remains MacBookPro17,1 |
+| 2880×1620 OLED and display modes | Measured | Physical 2880×1620@120 panel; default 1600×900 HiDPI (3200×1800 backing, 60 fps cadence), plus native 1440×810@120 and 1366×768/1280×720/1152×648/1024×576; 1920×1080, 2K and 4K modes were removed |
+| Visible device/CPU branding | Measured | The About This Mac title and System Information Chip field show ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100; the compatibility model is the notch-free MacBookPro17,1 |
 | Keyboard and basic pointer input | Measured | GENI I²C streaming fix makes the ASUS 0B05:4543 keyboard and pointer usable; Fn/media keys, brightness/volume and keyboard backlight remain broken |
 | Internal NVMe APFS/iSC boot | Measured | p19 root and p20 iSC/log ring; p1–p18 untouched |
-| TimeSync / clocksyncd | Measured | With `timesync_local=0` and the unavailable Apple PMU temperature-sensor mapping cleared, WindowServer initializes successfully; persistent hardware RTC time remains pending |
+| TimeSync / clocksyncd | Measured | WindowServer/TimeSync initializes normally; after networking comes up, date, timezone and menu-bar time are correct. Persistent cold-boot hardware RTC storage is still pending |
 | Wi-Fi (WCN7850) | Measured | Scans and associates with a 5 GHz network; an occasional first-boot `en0`/radio race can require a restart |
-| Audio (2× WSA884x) | Not working | Single WSA bus, stereo channels and shared reset GPIO12 are adapted, but macOS still has no real audio output; next priority |
-| OV02C10 front camera | Not working | CSIPHY4 → full CSID0 → IFE0 path is adapted and host-simulated; real capture and CMIO activation are not working in the stable KC |
+| Audio (2× WSA884x) | Measured | Single WSA bus, stereo and shared GPIO12 reset work; CoreAudio exposes default input/output devices (2 channels, 48 kHz), speakers are audible and the DMIC self-test passes |
+| OV02C10 front camera | Measured | Full CSID0 → IFE0 capture works; sensor HFLIP/VFLIP correct the 180° orientation. Real capture and the local preview work |
+| Photos / Wallpaper settings | Measured | The upstream Photos Color XR layer was rebuilt on Linux for the ASUS GPU path; Photos browsing and wallpaper changes pass on macOS 27.2 `26B8125` |
 | USB-C×2, USB-A×2, TF controller | Built/simulated | ASUS DWC3 topology implemented; full peripheral regression pending |
-| Multi-step 16:9 display modes | Pending | Logical 1920×1080 is the default, with common 16:9 HiDPI modes from 1024×576 through 2880×1620 available for validation in System Settings |
 | ASUS fan/EC telemetry | Not ported | Yoga EC access is disabled in ASUS builds to avoid wrong I²C addresses |
-| Privacy, Location and Screen Recording settings | Not working (root cause found) | SecurityPrivacyExtension blocks after launch waiting synchronously for `com.apple.communicationtrustd.service`; the TCC database and `tccd` are healthy |
-| WorkBuddy, Weather and other apps | Under investigation | Several apps crash at launch; logs are retained for follow-up once desktop stability is complete |
+| Privacy, Location and Screen Recording settings | Measured | After removing the erroneous `/usr/libexec/dasd` deny-entry, Privacy & Security opens directly and its permission panes can be managed |
+| WorkBuddy, Weather and other apps | Needs regression | Photos and wallpaper now pass; remaining third-party/system apps need individual checks |
 | Bluetooth, sleep/wake, external displays | Pending | Outside the currently confirmed main path |
 
 > [!NOTE]
@@ -112,7 +112,8 @@ tools/check-asus-env.sh
 | [tools/qemu-apfs-*.sh](tools/) | Offline APFS read/write through QEMU on Linux |
 | [tools/apfs-repair-cloneinfo.py](tools/apfs-repair-cloneinfo.py) | Repairs the Data volume `cloneinfo_xid` after offline writes |
 | [tools/build-xnucpu-metal-linux.py](tools/build-xnucpu-metal-linux.py) | Builds the arm64 and arm64e slices of `XnuCpuMetal.bundle` on Linux |
-| [tools/stage4-native-metal/link-bundle-linux.py](tools/stage4-native-metal/link-bundle-linux.py) | Builds the native Adreno Metal plugin on Linux with cctools and link-only stubs |
+| [tools/stage4-native-metal/build-bundle-linux.py](tools/stage4-native-metal/build-bundle-linux.py) | Rebuilds the Metal frontend on Linux and optionally enables Photos Color XR |
+| [tools/stage4-native-metal/link-bundle-linux.py](tools/stage4-native-metal/link-bundle-linux.py) | Links and signs the native Adreno Metal plugin on Linux with cctools |
 | [patches/](patches/) | XNU, driver and GPU patches |
 
 ## Contributing and upstream reference

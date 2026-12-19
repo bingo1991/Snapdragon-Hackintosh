@@ -45,6 +45,16 @@ step() {
     wait_stage "$want" 80
 }
 
+initial_stage="$(status_stage)"
+if [ "$initial_stage" = "70" ]; then
+    echo "X1E audio is already serving CoreAudio HAL (stage=70)."
+    if [ -d /Library/Audio/Plug-Ins/HAL/X1EAudio.driver ]; then
+        /usr/bin/killall coreaudiod 2>/dev/null || true
+        echo "Restarted coreaudiod; check: system_profiler SPAudioDataType"
+    fi
+    exit 0
+fi
+
 step 10 15 || exit 1   # APPS SMMU + DMA window
 step 20 35 || exit 1   # PRM/ADSP clocks
 step 31 41 || exit 1   # WSA/VA rails

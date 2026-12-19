@@ -20,31 +20,31 @@ The core optimization of this fork is that **neither system-disk construction no
 | --- | :---: | --- |
 | GPU Native reaches desktop | ASUS measured | Default entry 1 reaches the desktop with graphics acceleration |
 | 32 GB memory | ASUS measured | System Information reports 32 GB |
-| 2880×1620 OLED and display modes | Partly measured | Panel and 120 Hz are measured; the dedicated ProductID, 1920×1080 default and 16:9 HiDPI override are implemented and deployed, pending a reboot check |
-| Visible device/CPU branding | Partly measured | The About This Mac title and System Information Chip field show ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100; the compatibility Name field still shows MacBook Pro and the internal identity remains MacBookPro17,1 |
+| 2880×1620 OLED and display modes | ASUS measured | Physical 2880×1620@120 panel; default 1600×900 HiDPI (3200×1800 backing, 60 fps cadence), plus native 1440×810@120 and 1366×768/1280×720/1152×648/1024×576; 1920×1080, 2K and 4K modes were removed |
+| Visible device/CPU branding | ASUS measured | The About This Mac title and System Information Chip field show ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100; the compatibility model is the notch-free MacBookPro17,1 |
 | Internal NVMe p19/p20 boot | ASUS measured | p19 APFS root and p20 iSC; p1–p18 untouched |
 | Keyboard and pointer | ASUS measured | GENI I²C streaming fix makes basic keyboard and pointer input usable; Fn/media keys, brightness/volume and keyboard backlight remain broken |
-| TimeSync / clocksyncd | ASUS measured | `timesync_local=0` plus clearing the absent Apple PMU temperature-sensor mapping lets WindowServer initialize; persistent hardware RTC time is not wired yet |
+| TimeSync / clocksyncd | ASUS measured | WindowServer/TimeSync initializes normally; once networking is up, date, timezone and menu-bar time are correct. Persistent cold-boot hardware RTC time is not wired yet |
 | Wi-Fi | ASUS measured | Scans and associates with a 5 GHz network; an occasional first-boot `en0`/radio race requires a restart |
-| Audio | Not working | ASUS one WSA bus, 2× WSA884x, shared GPIO12 reset and stereo are adapted, but macOS still has no real audio output |
-| Camera | Not working | OV02C10 → CSIPHY4 → full CSID0 → IFE0 is adapted and host-simulated; stable KC does not yet activate hardware capture or CMIO |
+| Audio | ASUS measured | The one-WSA-bus, 2× WSA884x, GPIO12 reset and stereo path works; CoreAudio exposes default input/output devices (2 channels, 48 kHz), speakers are audible and the DMIC self-test passes |
+| Camera | ASUS measured | The OV02C10 → CSIPHY4 → CSID0 → IFE0 path captures frames on hardware; sensor HFLIP/VFLIP correct the 180° orientation and local preview is upright |
+| Photos / Wallpaper settings | ASUS measured | The upstream Photos Color XR compatibility layer was rebuilt on Linux for the ASUS path; Photos browsing and wallpaper changes pass on macOS 27.2 `26B8125` |
 | USB-C×2 / USB-A×2 / TF | Built | ASUS DWC3 topology implemented; full peripheral regression incomplete |
-| Multi-step 16:9 display modes | Pending | Logical 1920×1080 is the default, with common 16:9 HiDPI modes from 1024×576 through 2880×1620 available for validation in System Settings |
 | ASUS fan/EC | Not ported | Yoga EC access disabled; ASUS fan has not been read |
-| Privacy, Location and Screen Recording settings | Not working (root cause found) | SecurityPrivacyExtension blocks after launch waiting synchronously for `com.apple.communicationtrustd.service`; the TCC database and `tccd` are healthy |
-| WorkBuddy, Weather and other apps | Under investigation | Launch crashes remain; system logs are retained for follow-up |
+| Privacy, Location and Screen Recording settings | ASUS measured | After removing the erroneous `/usr/libexec/dasd` deny-entry, Privacy & Security opens directly and its permission panes can be managed |
+| WorkBuddy, Weather and other apps | Partly addressed | Photos and wallpapers now pass; remaining third-party/system apps still need regression |
 | Bluetooth, sleep/wake, external display | Pending | Outside the currently verified main path |
 
 > [!NOTE]
 > `radio request failed: -19` is the startup race when the system requests radio-on before `en0` has registered. The driver later prints `radio on applied` and reaches stage 4; it is not evidence of failed Wi‑Fi hardware.
 
-The key 2026-12-19 boot fix: `timesync_local=0` allowed `IOTimeSyncClockManager` to register, but the `MacBookPro17,1` target type `J293` is mapped by Apple's `IOgPTPPlugin` to the absent `PMU tdev7` HID temperature sensor, which made `IOTimeSyncgPTPManager::start` abort. Clearing that platform-specific `TemperatureSensor` map during KC assembly makes gPTP/clocksyncd register and allows the GPU Native default entry to reach the desktop. Wall-clock time is still seeded by a fixed value; reading PMK8350 RTC plus the UEFI `RTCInfo` offset remains pending.
+The key 2026-12-19 boot fix: `timesync_local=0` allowed `IOTimeSyncClockManager` to register, but the `MacBookPro17,1` target type `J293` is mapped by Apple's `IOgPTPPlugin` to the absent `PMU tdev7` HID temperature sensor, which made `IOTimeSyncgPTPManager::start` abort. Clearing that platform-specific `TemperatureSensor` map during KC assembly makes gPTP/clocksyncd register and reaches the desktop; once networking is up, macOS corrects the date, timezone and menu-bar time. The current `ArmDTPlatform` still uses a fixed startup seed; persistent cold-boot reads from PMK8350 RTC/UEFI `RTCInfo` remain pending.
 
 ## 2. Hardware differences from upstream Yoga
 
 | Subsystem | ASUS S5507QAD | Upstream Yoga Slim 7x |
 | --- | --- | --- |
-| Panel | 2880×1620, 340×190 mm, no notch or touch; multi-step HiDPI modes implemented, pending reboot confirmation | 2944×1840, 90 Hz, touch and notch |
+| Panel | 2880×1620, 340×190 mm, no notch or touch; 1600×900 default HiDPI and native 1440×810 are verified | 2944×1840, 90 Hz, touch and notch |
 | Keyboard | GENI `0x00B94000`, address `0x3A`, 0B05:4543, HID reports `0x36/0x37` | GENI `0x00B80000`, 048D:8987, `0x32/0x33` |
 | Touchpad | GENI `0x00B80000`, address `0x15`, 093A:3016, desc reg `0x01` | Same bus, address `0x2C`, desc reg `0x20` |
 | Touchscreen | Absent on this SKU; no ADT node | Goodix 27C6:0123 |
@@ -198,17 +198,22 @@ The ASUS aarch64 Ubuntu host uses DVM's native `toolchains/linux-aarch64`; EDK2 
 ### GPU plugin
 
 - `tools/build-xnucpu-metal-linux.py`: builds arm64/arm64e `XnuCpuMetal.bundle` with LLVM 21 and cctools, creating link-only stubs for arm64e Objective-C metadata.
+- `tools/stage4-native-metal/build-bundle-linux.py`: rebuilds `NativeAdrenoMetalV2` from the verified v59 frontend snapshot. With `--photos-xr`, it applies the upstream Photos Color XR patch adapted to the ASUS `&BGA/&RhA` surface path and enables XR surfaces for system Photos and WindowServer on `26B8125`/`26C60`.
 - `tools/stage4-native-metal/link-bundle-linux.py`: links `NativeAdrenoMetalV2.bundle` with cctools, Mesa static libraries and exact symbol stubs, then refreshes the ad-hoc CodeDirectory.
 - `tools/add-gpu-bundle-trustcache.py`: adds every Mach-O slice CDHash as a local module in the KC trustcache.
 
 ### Audio, Wi-Fi and camera
 
+- **Upstream sync baseline**: `sqlsec/Snapdragon-Hackintosh` at `5057ceb`. This fork directly carries its HID lock-order fix, Metal frontend submission/callback fixes, Adreno CP fix, and battery/SMC scripts. Audio, display and camera keep the upstream implementations while isolating ASUS hardware differences behind the machine macro instead of maintaining a separate protocol stack.
+- **Adapted for ASUS and included in the KC**: `X1ECamera` uses OV02C10, CSIPHY4, the full CSID0→IFE0 path and one 2.8 V supply rail, with the Yoga shutter/LED assumptions removed. The ASUS module is rotated 180° relative to the Yoga reference, so the driver enables HFLIP and VFLIP in the sensor (`XWin=2/YWin=2/0x3820=0xB0`); preview, CMIO and AVFoundation therefore share the correct orientation without changing the Bayer phase. The host test passes `30/30` for both Yoga and ASUS configurations. The camera is appended as the 106th and final fileset while all 105 existing fileset addresses and sizes stay unchanged. The default GPU entry enables `x1e-camera=3`; the CPU fallback leaves the camera disabled as a safe recovery path.
+- **Portable Photos/wallpaper compatibility**: the upstream Photos Color XR patch is adapted to the current ASUS frontend and rebuilt on Linux as a separate GPU bundle. The restricted XR path is enabled for current `26B8125` and upstream `26C60`; other OS builds automatically keep the original path.
+- **Deferred upstream work**: Hexagon NPU/CDSP, the experimental 26C60 kernel profile, and Yoga-panel-only Dynamic Island/90 Hz code.
 - `tools/stage5-wifi/build-supplicant-macos.sh` cross-builds macOS arm64 `wpa_supplicant` on Linux and packages its offline installer.
-- `tools/stage1-kc/native-audio/hal/build-hal-linux.sh` builds the arm64 `X1EAudio.driver`.
+- `tools/stage1-kc/native-audio/hal/build-hal-linux.sh` builds a universal `arm64 + arm64e` `X1EAudio.driver` with an ad-hoc CodeDirectory containing the `Info.plist`/`CodeResources` special slots.
 - `tools/stage5-camera/build-macos.sh` and `cmio/build.sh` cross-build camera tools, viewer and CMIO extension on Linux.
 - The target's built-in `codesign` only signs/activates local extensions; no second Mac is required.
 
-The main remaining signing risk is that the audio HAL currently has only an arm64 slice. If ASUS `coreaudiod` requires arm64e, the next step is to add that slice on Linux with cctools and system stubs, not to introduce a Mac.
+The Linux HAL builder now emits the `arm64e` slice and follows XNU's exact tail-page rule: like Apple's `codesign`, the final page hashes only the bytes within `codeLimit` and never zero-pads first. Hardware testing confirmed speaker audio, local camera capture and the 180° orientation correction; Photos and wallpaper changes also pass on `26B8125`.
 
 ## KC layout regression guard
 
@@ -276,10 +281,7 @@ Repository source, documentation, commit history and redacted log summaries are 
 
 ## Next priorities
 
-1. Run `x1e-audio-bringup.sh`, verify `debug.x1e_audio_status`, and bring up WSA884x/SoundWire plus the macOS audio HAL; add an arm64e HAL slice on Linux if required.
-2. Reboot and validate the dedicated `a550` ProductID, 1920×1080 default, and 16:9 modes including 2560×1440/2880×1620.
-3. Wire PMK8350 RTC and the UEFI `RTCInfo` offset to replace the fixed boot time.
-4. Fix Fn/media keys, brightness, volume and keyboard-backlight controls.
-5. Fix the `communicationtrustd` XPC blockage, restore the Privacy & Security pane, and continue investigating WorkBuddy/Weather launch crashes.
-6. Complete camera, BLE, sleep/wake, USB-C×2, USB-A×2, TF and fan/EC regression.
-7. Establish ASUS-specific benchmarks before comparing against Yoga.
+1. Fix Fn/media keys, brightness, volume and keyboard-backlight controls.
+2. Complete BLE, sleep/wake, USB-C×2, USB-A×2, TF and fan/EC regression, and establish ASUS-specific performance and smoothness baselines.
+3. Wire PMK8350 RTC/UEFI `RTCInfo` for persistent hardware time without networking.
+4. Continue investigating remaining WorkBuddy/Weather launch issues and finish a Photo Booth/FaceTime CMIO regression.

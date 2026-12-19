@@ -207,17 +207,27 @@ tools/stage1-kc/build-kc-x1e.sh
 
 ```bash
 tools/build-xnucpu-metal-linux.py
-python3 tools/stage4-native-metal/link-bundle-linux.py
+python3 tools/stage4-native-metal/build-bundle-linux.py --photos-xr
 sudo tools/qemu-apfs-gpu-install.sh \
   --image /dev/nvme0n1p19 \
-  --bundle deps/native-metal/build-bundle/NativeAdrenoMetalV2.bundle
+  --bundle deps/native-metal/build-bundle-photos-xr/NativeAdrenoMetalV2.bundle
 python3 tools/add-gpu-bundle-trustcache.py \
-  --bundle deps/native-metal/build-bundle/NativeAdrenoMetalV2.bundle \
+  --bundle deps/native-metal/build-bundle-photos-xr/NativeAdrenoMetalV2.bundle \
   --original build/efi/kc-x1e.macho.trustcache \
   --output build/efi/kc-x1e.macho.trustcache.new
+sudo tools/apfs-repair-cloneinfo.py /dev/nvme0n1p19 --repair
 ```
 
-确认新 trustcache 后再替换 KC 配套文件。`NativeAdrenoMetalV2.bundle` 安装到 Data 卷的 `/Library/GPUBundles/`，`XnuCpuMetal.bundle` 也要作为 CPU 回退与 GPU 引导依赖保持在位。
+`build-bundle-linux.py` 从已验证的 v59 前端快照编译；`--photos-xr` 会应用从上游移植、并按 ASUS `&BGA/&RhA` 表面路径适配的 Photos Color XR 补丁。补丁固定基线哈希，输入不一致时直接失败。该模式仅对 macOS 27.2 `26B8125` 和 macOS 27.3 `26C60` 的系统照片/WindowServer 生效，其他构建自动走原路径。
+
+安装前先备份 p19 的旧插件和 `build/efi/kc-x1e.macho.trustcache`。确认 `.trustcache.new` 保留全部旧模块并只新增新插件的 CDHash 后，再用它替换 `build/efi/kc-x1e.macho.trustcache` 并部署 ESP；不要把旧插件备份留在 ESP。`NativeAdrenoMetalV2.bundle` 安装到 Data 卷的 `/Library/GPUBundles/`，`XnuCpuMetal.bundle` 也要作为 CPU 回退与 GPU 引导依赖保持在位。
+
+```bash
+# 仅在核对模块数量与 CDHash 后执行
+cp -f build/efi/kc-x1e.macho.trustcache.new build/efi/kc-x1e.macho.trustcache
+sudo install -m 0644 build/efi/kc-x1e.macho.trustcache \
+  /boot/efi/EFI/UniXNU/Payloads/kc-x1e.macho.trustcache
+```
 
 ### 音频 HAL
 
@@ -229,7 +239,7 @@ sudo tools/qemu-apfs-install-files.py \
   --file build/stage5-audio/X1EAudio.driver/Contents/MacOS/X1EAudio=/Library/Audio/Plug-Ins/HAL/X1EAudio.driver/Contents/MacOS/X1EAudio:0755
 ```
 
-当前 Linux 链接器生成 arm64 slice；若目标 `coreaudiod` 强制要求 arm64e，应继续在 Linux 侧用 cctools + 链接桩补 slice，而不是引入 Mac 构建机。音频硬件验证仍待完成。
+Linux 构建器现在生成 `arm64 + arm64e` universal HAL，并按 XNU 的规则只对尾页 `codeLimit` 内的实际字节计算哈希。实机已确认 ADSP/WSA 自检通过、CoreAudio 默认输入/输出设备出现，扬声器输出正常。
 
 ### Wi-Fi 与相机
 
@@ -306,7 +316,7 @@ sysctl -n debug.x1e_audio_status
 system_profiler SPAudioDataType
 ```
 
-当前代码按 ASUS 单 WSA 总线、左右两个 WSA884x、共享 GPIO12 复位和 2 声道输出实现；实机音频尚未确认。
+当前代码按 ASUS 单 WSA 总线、左右两个 WSA884x、共享 GPIO12 复位和 2 声道输出实现。实机已确认 CoreAudio 默认输入/输出设备存在（2 通道、48 kHz），扬声器输出正常，DMIC 自检通过。
 
 ### 摄像头
 
@@ -314,12 +324,14 @@ system_profiler SPAudioDataType
 sudo sysctl -w debug.x1e_camera=2
 sysctl -n debug.x1e_camera_status
 sudo sysctl -w debug.x1e_camera=3
+sudo sysctl -w debug.x1e_camera_stream=1
+/usr/local/bin/x1e-camsnap -s 4 -o ~/Desktop/x1e-camera-test.ppm
 open "/Applications/X1E Camera.app"
 sudo /usr/local/libexec/x1e-camera-setup.sh
 /usr/local/bin/x1e-avcapture-test 5 /tmp/camera.png 720
 ```
 
-当前驱动走 `OV02C10 → CSIPHY4 → CSID0 → IFE0`，不触碰 Yoga 专用快门 GPIO99 和隐私灯 GPIO110；实机取流与系统扩展激活尚未确认。
+当前 KC 已将 `X1ECamera` 作为末尾 fileset 加入，默认 GPU 项的 `x1e-camera=3` 已允许取流；CPU 回退项保持不带相机。驱动走 `OV02C10 → CSIPHY4 → CSID0 → IFE0`，不触碰 Yoga 专用快门 GPIO99 和隐私灯 GPIO110，并使用传感器 HFLIP/VFLIP 校正 ASUS 模组的 180° 安装方向。实机取流和本地预览已验证；如果使用 Photo Booth/FaceTime，仍需确认 `X1E Camera Extension` 已在“隐私与安全性”中批准。
 
 ### 远程诊断
 

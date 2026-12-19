@@ -8,9 +8,8 @@
     <array>
         <string>/usr/local/libexec/x1e-builtin-display</string>
         <string>--ensure</string>
-        <string>1920</string>
-        <string>1080</string>
-        <string>120</string>
+        <string>1600</string>
+        <string>900</string>
     </array>
     <key>LimitLoadToSessionType</key>
     <string>Aqua</string>

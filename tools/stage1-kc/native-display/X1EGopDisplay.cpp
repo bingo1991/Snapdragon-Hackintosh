@@ -423,6 +423,8 @@ private:
     // without jumping to an unsupported higher rate stored in old WindowServer preferences.
     uint32_t fRefreshHz;
     uint32_t fHostMaxHz;
+    uint32_t fVsyncDividerPhase = 0;
+    bool fAsusScaledMode = false;
     static constexpr unsigned kMaxTimings = 6;
     uint32_t fTimingCount;
     uint32_t fTimingHz[kMaxTimings];
@@ -432,6 +434,7 @@ private:
 
     bool clean_queue_gated();
     void program_hardware_gated();
+    void updateAsusScaledModeRefreshGated(uint32_t surfaceW, uint32_t surfaceH);
     void updateCursor(IOSurface *, int32_t, int32_t);
     IOReturn moveCursor(bool image);
     IOBufferMemoryDescriptor *fCursorPixels;
@@ -702,6 +705,7 @@ private:
     bool ensureUbwcTestBuffer();
     void programVig01UbwcLocked(uint32_t iova, uint32_t pixelOffset, uint32_t pixelStride, uint32_t metaStride);
     void programVig01LinearLocked(uint32_t iova, uint32_t stride, uint32_t srcFmt = 0u, uint32_t unpack = 0u);
+    void programVig01ScaledLocked(uint32_t sourceW, uint32_t sourceH);
     bool ensureFp16ScanoutBufs();
     void publishDpu10BitState();
     void dpuUpdateHwCursorLocked();
@@ -747,6 +751,7 @@ private:
         uint64_t pa0 = 0;               // F0-1: first physical page (scanout write watch key)
     };
     uint32_t fDpuFlipMode = 0;          // boot-arg x1e-dpu-flip: 0=off, 1=CB4 S1 only, 2=zero-copy VIG0/1 flip
+    bool fDpuScaleEnabled = false;      // boot-arg x1e-dpu-scale: DPU VIG0/1 scaler for non-native internal surfaces
     bool fDpuSmmuReady = false;
     bool fDpuCursorReady = false;       // G4c: DMA_0/DMA_1 hardware cursor active
     bool fDpuCursorLeftOn = false;
@@ -5530,6 +5535,17 @@ void XnuDisplay::vblIrqAction(OSObject *owner, IOInterruptEventSource *, int)
         if (latUs > display->fDpuIrqLatMaxUs)
             display->fDpuIrqLatMaxUs = latUs;
     }
+#if X1E_MACHINE_ASUS_VIVOBOOK_S15
+    // 1600x900 is a 3200x1800 HiDPI backing surface scaled by the DPU.  The
+    // ASUS eDP timing stays at its verified 120 Hz, but the user-facing path
+    // runs at 60 fps by delivering every second physical VBL.  The native
+    // 2880x1620 (1440x810) mode keeps the full 120 Hz cadence.
+    if (display->fRefreshHz == 60u && X1E_PANEL_NATIVE_HZ == 120u) {
+        if (++display->fVsyncDividerPhase < 2u)
+            return;
+        display->fVsyncDividerPhase = 0u;
+    }
+#endif
     display->vblTick(irqTs);
 }
 
@@ -6399,48 +6415,16 @@ void XnuDisplay::cursorKnobChanged()
 // One-line cursor state for ioreg: both position sources, the placement, and the DPU registers read back.
 void XnuDisplay::publishCursorDiag()
 {
-    char buf[512];
-    static uint32_t r[12] = {};   // DMA words (0-5) keep the last one-shot read
-    if (fDpuMdp && fDpuCursorReady) {
-        if (gX1ECursorRegs == 1) {
-            gX1ECursorRegs = 0;
-            IOLog("XnuDisplay: R1 reading DMA_0/DMA_1 registers...\n");
-            r[0] = fDpuMdp[(0x24000u + 0x00u) / 4u];   // DMA_0 SRC_SIZE
-            r[1] = fDpuMdp[(0x24000u + 0x10u) / 4u];   // DMA_0 OUT_XY
-            r[2] = fDpuMdp[(0x24000u + 0x14u) / 4u];   // DMA_0 SRC0_ADDR
-            r[3] = fDpuMdp[(0x24000u + 0x30u) / 4u];   // DMA_0 SRC_FORMAT
-            r[4] = fDpuMdp[(0x26000u + 0x00u) / 4u];   // DMA_1 SRC_SIZE
-            r[5] = fDpuMdp[(0x26000u + 0x10u) / 4u];   // DMA_1 OUT_XY
-            IOLog("XnuDisplay: R1 DMA_0 size=%#x xy=%#x addr=%#x fmt=%#x DMA_1 size=%#x xy=%#x\n",
-                  r[0], r[1], r[2], r[3], r[4], r[5]);
-            static constexpr uint32_t kCmp[] = {0x34u, 0x38u, 0x48u, 0x60u, 0x64u, 0x68u, 0x6Cu, 0x70u, 0x108u, 0x134u, 0x170u, 0x330u, 0x334u};
-            for (uint32_t off : kCmp)
-                IOLog("XnuDisplay: R1 sspp+%#05x VIG_0=%#010x DMA_0=%#010x DMA_1=%#010x VIG_2=%#010x\n", off,
-                      fDpuMdp[(0x4000u + off) / 4u], fDpuMdp[(0x24000u + off) / 4u], fDpuMdp[(0x26000u + off) / 4u],
-                      fDpuMdp[(0x8000u + off) / 4u]);
-            if (volatile uint32_t *v = dpuVbif()) {
-                static constexpr uint32_t kVbif[] = {0x000u, 0x008u, 0x00Cu, 0x0B0u, 0x0B4u, 0x0B8u, 0x0D0u, 0x160u, 0x164u,
-                                                     0x190u, 0x194u, 0x200u, 0x204u, 0x550u, 0x554u, 0x590u, 0x594u};
-                for (uint32_t off : kVbif)
-                    IOLog("XnuDisplay: R1 vbif+%#05x = %#010x\n", off, v[off / 4u]);
-            }
-        }
-        r[6] = fDpuMdp[(0x15000u + 0x00u) / 4u];   // CTL_0 LAYER(LM_0)
-        r[7] = fDpuMdp[(0x15000u + 0x04u) / 4u];   // CTL_0 LAYER(LM_1)
-        r[8] = fDpuMdp[(0x15000u + 0xFCu) / 4u];   // CTL_0 FETCH_PIPE_ACTIVE
-        r[9] = fDpuMdp[(0x15000u + 0x18u) / 4u];   // CTL_0 FLUSH (pending bits)
-        r[10] = fDpuMdp[(0x44000u + 0x80u) / 4u];  // LM_0 BLEND4_OP
-        r[11] = fDpuMdp[(0x45000u + 0x80u) / 4u];  // LM_1 BLEND4_OP
-    }
+    char buf[256];
+    if (gX1ECursorRegs == 1)
+        gX1ECursorRegs = 0;
     snprintf(buf, sizeof(buf),
-             "model=%d test=%d regs=%d fix=%d pipe=%d vis=%d src=%s param=%d,%d n=%llu swap=%d,%d n=%llu delta=%d,%d%s crop=%u,%u glyph=%ux%u "
-             "placed=%d,%d L=%d R=%d | dma0 size=%#x xy=%#x addr=%#x fmt=%#x dma1 size=%#x xy=%#x ctl l0=%#x l1=%#x "
-             "fetch=%#x flush=%#x lm0b4=%#x lm1b4=%#x ctlfl=%u",
-             gX1ECursorModel, gX1ECursorTest, gX1ECursorRegs, gX1ECursorFix, gX1ECursorPipe, fCursorVisible ? 1 : 0, fCursorLastSrc ? "param" : "swap",
-             fCursorX, fCursorY, fCursorParamCount, fCursorOffsetX, fCursorOffsetY, fCursorSwapPosCount,
-             fCursorDeltaX, fCursorDeltaY, fCursorDeltaValid ? "" : "(none)", fCursorCropX, fCursorCropY, fSwCursorW, fSwCursorH,
-             fCursorLastCx, fCursorLastCy, fDpuCursorLeftOn ? 1 : 0, fDpuCursorRightOn ? 1 : 0,
-             r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], fDpuCtlFlushes);
+             "model=%d test=%d vis=%d src=%s param=%d,%d swap=%d,%d crop=%u,%u glyph=%ux%u "
+             "placed=%d,%d L=%d R=%d scaled=%ux%u",
+             gX1ECursorModel, gX1ECursorTest, fCursorVisible ? 1 : 0, fCursorLastSrc ? "param" : "swap",
+             fCursorX, fCursorY, fCursorOffsetX, fCursorOffsetY, fCursorCropX, fCursorCropY,
+             fSwCursorW, fSwCursorH, fCursorLastCx, fCursorLastCy,
+             fDpuCursorLeftOn ? 1 : 0, fDpuCursorRightOn ? 1 : 0, fDpuScaledW, fDpuScaledH);
     setProperty("X1ECursorDiag", buf);
     setProperty("X1ECursorSwapRaw", fCursorSwapRaw, sizeof(fCursorSwapRaw));
     setProperty("X1ECursorSurfSize", (static_cast<uint64_t>(fCursorSurfW) << 32) | fCursorSurfH, 64);
@@ -6833,6 +6817,11 @@ void XnuDisplay::program_hardware_gated()
     // under a quarter of 2944x1840, so its frames were ignored and the screen froze on the previous mode. Cursor surfaces are
     // at most 256x256 (65,536 px), far below 2944*1840/16 = 338,560 px.
     if (surface && area * 16 >= static_cast<uint64_t>(fRenderWidth) * fRenderHeight) {
+#if X1E_MACHINE_ASUS_VIVOBOOK_S15
+        if (!fPanel)
+            updateAsusScaledModeRefreshGated(static_cast<uint32_t>(ioSurfaceWidth(surface)),
+                                             static_cast<uint32_t>(ioSurfaceHeight(surface)));
+#endif
         if (!fFrames++ && !fPanel)
             PE_initialize_console(nullptr, kPEDisableScreen);
         uint64_t now = mach_absolute_time(), gap = 0;
@@ -8172,6 +8161,9 @@ void XnuDisplay::initDpuSmmuStage1()
 {
     fDpuFlipMode = 0;
     PE_parse_boot_argn("x1e-dpu-flip", &fDpuFlipMode, sizeof(fDpuFlipMode));
+    uint32_t dpuScale = 0;
+    PE_parse_boot_argn("x1e-dpu-scale", &dpuScale, sizeof(dpuScale));
+    fDpuScaleEnabled = (fDpuFlipMode >= 2u) && dpuScale != 0u;
     if (fDpuFlipMode == 0u || !fDpuMdp)
         return;
 
@@ -8459,8 +8451,8 @@ void XnuDisplay::uploadHwCursorGlyphLocked()
     if (!fDpuCursorVa)
         return;
     const uint32_t pW = static_cast<uint32_t>(fVideo.v_width), pH = static_cast<uint32_t>(fVideo.v_height);
-    const uint32_t sW = ((fDpuOnBootFb || fPanel) && fDpuScaledW) ? fDpuScaledW : pW;
-    const uint32_t sH = ((fDpuOnBootFb || fPanel) && fDpuScaledH) ? fDpuScaledH : pH;
+    const uint32_t sW = fDpuScaledW ? fDpuScaledW : pW;
+    const uint32_t sH = fDpuScaledH ? fDpuScaledH : pH;
     fHwGlyphSrcW = sW;
     fHwGlyphSrcH = sH;
     bzero(fDpuCursorVa, 128u * 128u * 4u);
@@ -8502,7 +8494,7 @@ void XnuDisplay::dpuUpdateHwCursorLocked()
 
     int32_t cx = 0, cy = 0;
     cursorOriginLocked(cx, cy);
-    if ((fDpuOnBootFb || fPanel) && fDpuScaledW && fDpuScaledH) {
+    if (fDpuScaledW && fDpuScaledH) {
         // 4.77: the swap's cursor position is already in panel pixels (WindowServer scales it, since IOMFBScalingLimits says the
         // display scales; measured 1600x1000: mouse 511,226 -> swap 929,407), and its hotspot is scaled too. Only the glyph is
         // in the mode's pixels: scale the crop offset into the cursor surface with it (4.75 scaled the whole position: 2x off).
@@ -8513,8 +8505,8 @@ void XnuDisplay::dpuUpdateHwCursorLocked()
     }
     uint32_t glyphW = fSwCursorW, glyphH = fSwCursorH;
     if (!gX1ECursorTest && fDpuCursorVa) {   // 4.76: glyph scaled with the mode, re-uploaded when the mode changes
-        const uint32_t sW = ((fDpuOnBootFb || fPanel) && fDpuScaledW) ? fDpuScaledW : static_cast<uint32_t>(screenW);
-        const uint32_t sH = ((fDpuOnBootFb || fPanel) && fDpuScaledH) ? fDpuScaledH : static_cast<uint32_t>(screenH);
+        const uint32_t sW = fDpuScaledW ? fDpuScaledW : static_cast<uint32_t>(screenW);
+        const uint32_t sH = fDpuScaledH ? fDpuScaledH : static_cast<uint32_t>(screenH);
         if (sW != fHwGlyphSrcW || sH != fHwGlyphSrcH)
             uploadHwCursorGlyphLocked();
         glyphW = fHwGlyphW;
@@ -8828,6 +8820,38 @@ void XnuDisplay::programVig01LinearLocked(uint32_t iova, uint32_t stride, uint32
     fDpuVigCurUnpack = unp;
 }
 
+void XnuDisplay::programVig01ScaledLocked(uint32_t sourceW, uint32_t sourceH)
+{
+    if (!fDpuScaleEnabled || fPanel || !fDpuMdp || !sourceW || !sourceH || (sourceW & 1u))
+        return;
+    const uint32_t targetW = static_cast<uint32_t>(fVideo.v_width);
+    const uint32_t targetH = static_cast<uint32_t>(fVideo.v_height);
+    if (!targetW || !targetH || (targetW & 1u))
+        return;
+    static constexpr uint32_t kPipes[2] = {0x4000u, 0x6000u};
+    const uint32_t halfSource = sourceW / 2u;
+    const uint32_t halfTarget = targetW / 2u;
+    const uint32_t sourceSize = (sourceH << 16) | halfSource;
+    const uint32_t outputSize = (targetH << 16) | halfTarget;
+    const uint32_t imageSize = (sourceH << 16) | sourceW;
+#pragma clang loop unroll(disable)
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        const uint32_t pipe = kPipes[i];
+        fDpuMdp[(pipe + 0x00u) / 4u] = sourceSize;
+        fDpuMdp[(pipe + 0x04u) / 4u] = imageSize;
+        fDpuMdp[(pipe + 0x08u) / 4u] = i * halfSource;
+        fDpuMdp[(pipe + 0x0Cu) / 4u] = outputSize;
+        fDpuMdp[(pipe + 0x10u) / 4u] = i * halfTarget;
+#pragma clang loop unroll(disable)
+        for (uint32_t channel = 0u; channel < 3u; ++channel) {
+            fDpuMdp[(pipe + 0x100u + channel * 0x10u) / 4u] = 0u;
+            fDpuMdp[(pipe + 0x104u + channel * 0x10u) / 4u] = 0u;
+            fDpuMdp[(pipe + 0x108u + channel * 0x10u) / 4u] = sourceSize;
+        }
+        x1e_typec_dp::dpuMirrorScaler(fDpuMdp, pipe, sourceSize, outputSize);
+    }
+}
+
 bool XnuDisplay::ensureFp16ScanoutBufs()
 {
     if (fDpuFp16Desc[0] && fDpuFp16Desc[1])
@@ -9127,8 +9151,14 @@ bool XnuDisplay::dpuDirectFlip(IOSurface *surface, bool refresh, const x1e_gpu::
         const uint64_t w = ioSurfaceWidth(surface);
         const uint64_t h = ioSurfaceHeight(surface);
         fmtInfo = x1e_10bit::classifyFormat(fmt, fDpu10BitEnabled);
-        const bool sizeValid = fPanel ? (w >= 1280u && w <= 4096u && !(w & 1u) && h <= 2560u && w * 5u == h * 8u)
-                                      : (w == fVideo.v_width && h == fVideo.v_height);
+        const bool internalNative = w == fVideo.v_width && h == fVideo.v_height;
+        const bool internalScaled = !fPanel && fDpuScaleEnabled && !internalNative &&
+            w >= fVideo.v_width && h >= fVideo.v_height && w <= 4096u && h <= 2560u &&
+            w <= fVideo.v_width * 2u && !(w & 1u) &&
+            w * static_cast<uint64_t>(fVideo.v_height) == h * static_cast<uint64_t>(fVideo.v_width);
+        const bool sizeValid = fPanel ? (w >= 1280u && w <= 4096u && !(w & 1u) &&
+                                         h <= 2560u && w * 5u == h * 8u)
+                                      : (internalNative || internalScaled);
         if (fmtInfo.kind == x1e_10bit::kScanUnsupported || !sizeValid) {
             fDpuLastFbW = static_cast<uint32_t>(w);
             fDpuLastFbH = static_cast<uint32_t>(h);
@@ -9309,9 +9339,11 @@ bool XnuDisplay::dpuDirectFlip(IOSurface *surface, bool refresh, const x1e_gpu::
 
     fDpuSlots[slot].lastUsed = ++fDpuSlotClock;
     const uint32_t iova = fDpuSlots[slot].iova;
+    const uint32_t surfaceW = static_cast<uint32_t>(ioSurfaceWidth(surface));
+    const uint32_t surfaceH = static_cast<uint32_t>(ioSurfaceHeight(surface));
     if (fPanel) {
-        const uint32_t width = static_cast<uint32_t>(ioSurfaceWidth(surface));
-        const uint32_t height = static_cast<uint32_t>(ioSurfaceHeight(surface));
+        const uint32_t width = surfaceW;
+        const uint32_t height = surfaceH;
         IOLockLock(fDpuCtlLock);
         const bool shown = flipExternalLocked(iova, static_cast<uint32_t>(rowBytes), fmtInfo.srcFmt,
                                               fmtInfo.unpack, width, height);
@@ -9362,6 +9394,10 @@ bool XnuDisplay::dpuDirectFlip(IOSurface *surface, bool refresh, const x1e_gpu::
         else if (fmtInfo.kind == x1e_10bit::kScanXr10) fDpuXr10Flips++;
         else if (fmtInfo.kind == x1e_10bit::kScanFp16To10) fDpuFp16Flips++;
     }
+    if (fDpuScaleEnabled &&
+        (surfaceW != fVideo.v_width || surfaceH != fVideo.v_height ||
+         fDpuScaledW || fDpuScaledH))
+        programVig01ScaledLocked(surfaceW, surfaceH);
     __asm__ volatile("dsb sy" ::: "memory");
     fDpuMdp[(0x15000u + 0x18u) / 4u] = 0x3u; // CTL_0 FLUSH: BIT(0)=VIG_0 | BIT(1)=VIG_1
     __asm__ volatile("dsb sy" ::: "memory");
@@ -9374,10 +9410,26 @@ bool XnuDisplay::dpuDirectFlip(IOSurface *surface, bool refresh, const x1e_gpu::
         fDpuActiveSlot = slot;
     }
     adrenoScanMark(fDpuSlots[slot].pa0, 1u);
+    const bool internalScaled = surfaceW != fVideo.v_width || surfaceH != fVideo.v_height;
+    const uint32_t scaledW = internalScaled ? surfaceW : 0u;
+    const uint32_t scaledH = internalScaled ? surfaceH : 0u;
+    const bool scaledChanged = fDpuScaledW != scaledW || fDpuScaledH != scaledH;
+    if (scaledChanged) {
+        if (fScanoutLock) IOLockLock(fScanoutLock);
+        fDpuScaledW = scaledW;
+        fDpuScaledH = scaledH;
+        if (fDpuCursorReady) {
+            uploadHwCursorGlyphLocked();
+            dpuUpdateHwCursorLocked();
+        }
+        if (fScanoutLock) IOLockUnlock(fScanoutLock);
+        if (internalScaled)
+            IOLog("DPU scale %ux%u\n", surfaceW, surfaceH);
+    }
     if (fDpuOnBootFb) {
         fDpuOnBootFb = false;
-        fDpuScaledW = fDpuScaledH = 0;
-        IOLog("[x1e-4.75] native-size surface: back to zero-copy flips\n");
+        if (!internalScaled)
+            IOLog("[x1e-4.75] native-size surface: back to zero-copy flips\n");
     }
     fDpuFlips++;
     fLastCopiedSeed = ioSurfaceUnlockSeed(surface);
@@ -10556,17 +10608,26 @@ IOReturn XnuDisplay::set_digital_out_mode(unsigned int colorID, unsigned int tim
             }
             iomfbSetDisplayRefreshProperties(this);
         }
-    } else if (hz != fRefreshHz) {
-        fRefreshHz = hz;
-        fVBLDue = 0;
-        fLastVSyncStamp = 0;
-        flushSwapInfoRing_gated();
-        if (fVBL) {
-            fVBL->cancelTimeout();
-            scheduleNextVBL();
+    } else {
+#if X1E_MACHINE_ASUS_VIVOBOOK_S15
+        // The TimingElements list contains only the verified native timing.
+        // A CoreDisplay refresh request must not undo the automatic 60 fps
+        // cadence selected for a scaled backing surface.
+        if (!fPanel && fAsusScaledMode && hz == X1E_PANEL_NATIVE_HZ)
+            hz = 60u;
+#endif
+        if (hz != fRefreshHz) {
+            fRefreshHz = hz;
+            fVBLDue = 0;
+            fLastVSyncStamp = 0;
+            flushSwapInfoRing_gated();
+            if (fVBL) {
+                fVBL->cancelTimeout();
+                scheduleNextVBL();
+            }
+            iomfbSetDisplayRefreshProperties(this);
+            IOLog("XnuDisplay: refresh rate switched to %u Hz (timing %u)\n", fRefreshHz, timingID);
         }
-        iomfbSetDisplayRefreshProperties(this);
-        IOLog("XnuDisplay: refresh rate switched to %u Hz (timing %u)\n", fRefreshHz, timingID);
     }
     const uint32_t dispW = fPanelWidth ? fPanelWidth : (fRenderWidth ? fRenderWidth : static_cast<uint32_t>(fVideo.v_width));
     const uint32_t dispH = fPanelHeight ? fPanelHeight : (fRenderHeight ? fRenderHeight : static_cast<uint32_t>(fVideo.v_height));
@@ -10577,6 +10638,23 @@ IOReturn XnuDisplay::set_digital_out_mode(unsigned int colorID, unsigned int tim
     setProperty("DPTimingModeId", timingID, 32);
     return kIOReturnSuccess;
 }
+
+#if X1E_MACHINE_ASUS_VIVOBOOK_S15
+void XnuDisplay::updateAsusScaledModeRefreshGated(uint32_t surfaceW, uint32_t surfaceH)
+{
+    const uint32_t panelW = static_cast<uint32_t>(fVideo.v_width);
+    const uint32_t panelH = static_cast<uint32_t>(fVideo.v_height);
+    if (!panelW || !panelH)
+        return;
+
+    const bool nonNative = surfaceW != panelW || surfaceH != panelH;
+    const uint32_t targetHz = nonNative ? 60u : X1E_PANEL_NATIVE_HZ;
+    fAsusScaledMode = nonNative;
+    if (fRefreshHz == targetHz)
+        return;
+    (void)set_digital_out_mode(kColorID, kTimingID);
+}
+#endif
 
 // AppleParavirtDisplay: dots per inch from the physical width (IOMobileFramebufferLegacy's reads "dot-pitch" of the AppleARMIODevice).
 IOReturn XnuDisplay::get_dot_pitch(unsigned int *pitch)
@@ -10814,13 +10892,23 @@ kern_return_t x1e_gop_display_start(kmod_info_t *, void *)
     // shift by the code delta.  The original 52 NOPs (0xd0 bytes) preserved the
     // proven layout; the ASUS audio branch removes another 0x28c bytes (163
     // additional NOPs), while the ASUS native-timing branch adds 0x80 bytes
-    // (31 fewer NOPs). AppleSMC type-0 support adds 0x1f4 bytes, so 59 NOPs
-    // total restore the exact 0x83ea8-byte __text
+    // (31 fewer NOPs). AppleSMC type-0 support, the internal DPU scaler,
+    // trimmed diagnostics and the ASUS 60 fps scaled-mode VBL divider net out
+    // to 23 NOPs, restoring the exact
+    // 0x83ea8-byte __text
     // section and its 0x83eb0-byte __TEXT_EXEC segment.  After any edit here,
     // compare GopDisplay and every later kext against
     // build/stable-gpu-native-20261218 before deploying.
-    __asm__ volatile(".rept 59\nnop\n.endr\n" ::: "memory");
+    __asm__ volatile(".rept 23\nnop\n.endr\n" ::: "memory");
     return KERN_SUCCESS;
 }
+
+#if X1E_MACHINE_ASUS_VIVOBOOK_S15
+// Keep GopDisplay.__TEXT at the known-good 0xf530-byte layout after trimming
+// verbose cursor-register diagnostics. This is read-only padding; it carries
+// no runtime state.
+__attribute__((used, section("__TEXT,__const")))
+static const uint8_t kAsusGopDisplayTextLayoutPad[0x190] = {1};
+#endif
 kern_return_t x1e_gop_display_stop(kmod_info_t *, void *) { return KERN_SUCCESS; }
 }
