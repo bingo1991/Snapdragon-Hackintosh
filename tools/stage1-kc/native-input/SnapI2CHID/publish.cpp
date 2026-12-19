@@ -249,7 +249,8 @@ IOReturn SnapI2CHIDBus::request(uint32_t kind, uint8_t type, uint8_t id, uint8_t
         fatalBusFail = (prevState != I2C_HID_S_FAILED && fDev->state == I2C_HID_S_FAILED);
     }
     if (fatalBusFail)
-        IOLog("I2C fatal %u\n", kind);
+        IOLog(LOG_PREFIX "addr 0x%02x request kind=%u triggered fatal bus failure\n",
+              fCfg.address, kind);
     switch (result) {
     case I2C_HID_R_OK: return kIOReturnSuccess;
     case I2C_HID_R_EMPTY: return kIOReturnNotReady;

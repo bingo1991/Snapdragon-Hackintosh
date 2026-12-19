@@ -4,7 +4,7 @@
 
 This page preserves upstream **Lenovo Yoga Slim 7x** measurements and the test method as a regression reference for the ASUS Vivobook S 15 port. The historical scores here are **not ASUS measurements**. The ASUS 1600×900 60 fps path works, but no ASUS GPU benchmark series has been published yet; Yoga's 90 Hz scores must not be substituted. New ASUS PRs must be measured on ASUS and include before/after results (see [CONTRIBUTING.en.md](../../CONTRIBUTING.en.md)).
 
-## Best results to date (as of 2026-12-14, macOS 27.3 26C60)
+## Mainline best results (as of 2026-12-18, macOS 27.3 26C60)
 
 Upstream reference machine: Lenovo Yoga Slim 7x 83ED, X1E-78-100, 32 GB LPDDR5X-8448, on AC power, 90 Hz.
 
@@ -14,10 +14,26 @@ Upstream reference machine: Lenovo Yoga Slim 7x 83ED, X1E-78-100, 32 GB LPDDR5X-
 | --- | ---: | ---: | ---: |
 | CPU single-core | **2,219** | 2,119 | — |
 | CPU multi-core | **16,025** | 14,967 | 12,404 |
-| GPU Metal | **20,999** | — | — |
-| GPU OpenCL | **15,984** | 15,910 | — |
+| GPU Metal (pure GPU, no NPU) | **20,999** | — | — |
+| GPU Metal (Hexagon NPU-assisted, `NM_V2_NPU_OFFLOAD=1`) | **22,418** | — | — |
+| GPU OpenCL (pure GPU) | **15,984** | 15,910 | — |
 
-CPU results were measured on December 12. GPU scores are individual best runs from December 14. Metal used 5.52f. OpenCL used 5.52j with batching off and the camera briefly active, scoring about 0.5% above Windows on the same laptop.
+CPU results were measured on December 12. Pure-GPU scores are individual best runs from December 14 (Metal 20,999 on 5.52f; OpenCL 15,984 on 5.52j, about 0.5% above Windows on the same laptop). The NPU-assisted Metal score (22,418) was measured on December 18 with opt-in `NM_V2_NPU_OFFLOAD=1` (**+7.10%** over the same-day `20,931` baseline; dynamic router `20,733 → 22,402`, **+8.05%**).
+
+[**Build, deploy and benchmark the Hexagon NPU**](npu.md)
+
+The [branch retest](npu.md#retest) used three alternating pairs on one bundle. Median GPU-only → assisted scores were **20,848 → 22,610 (+8.45%)**.
+
+In the [single run with rebuilt kernels](npu.md#kernel-ab), the candidate scored **20,689 → 22,671 (+9.58%)** on Metal (GPU only → NPU assisted). Unexpected restarts occurred with the old startup jobs. [Delayed startup and readiness checks](npu.md#startup-retest) passed three consecutive boots. Median same-buffer dispatch time with DCVS was 1.50 → 1.45 ms across three suite runs. The underlying reset cause is unknown.
+
+<a id="dec18"></a>
+
+### Hardware results from December 18
+
+- **Hexagon NPU**. `Live Text` K1B median dropped to **630 ms**; `Super Resolution` whole-graph NPU offload ran **2.4x** faster; `Face Tracking` reached **21.6 ms** with VTCM tiling; opt-in `NM_V2_NPU_OFFLOAD=1` lifted Geekbench 7 Metal to **22,418**, while the pure-GPU peak (**20,999**) remains tracked separately as the no-NPU baseline.
+- **Display and color profile**. Fixed built-in `SPDisplays` reporting; merged Photos/Color XR extended-range pixel fixes (PR #10, `b7acd86`); fixed `&BGA` BPE (`4 / 1 / 1024`) and 10-bit digital-out validation (Issue #15).
+- **SMC and kernel assertions**. `X1EAppleSmc` added type-0 and `0xa8` enumeration (`X1EAppleSmcRefusedClients` `1,928 → 0`, `PerfPowerServices` steady at `0.0%` CPU); optional `0043-x1e-dev-no-assertions.patch` (`XNU_ASSERTIONS=0`, inspired by `AFK-surf/xnulinux#203`) yielded 3-run median gains of **-28.0%** on `open_close_50k`, **-22.0%** on `spawn_true_200`, **-19.2%** on `mmap_fault_64k_2k`, and **-19.0%** on `ioreg_smc_25`.
+- **Community PRs and stability**. Merged `SnapI2CHID` lock-ordering fix (PR #17, `af212fd`), Metal submit optimization (PR #20, `82c86c3`), GPU preemption timeout recovery and fence fault accounting fix (Issue #15), `FairPlayIOKit` KC keep (Issue #16), and `ath12k` clang fallback (Issue #15), all verified on build `565`.
 
 <a id="dec16"></a>
 

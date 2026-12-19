@@ -4,7 +4,7 @@
 
 本页保留上游 **Lenovo Yoga Slim 7x** 的性能记录和测试方法，供 ASUS Vivobook S 15 移植做回归参考。这里的历史成绩**不是 ASUS 的实测结果**；ASUS 默认 1600×900 60 fps 路径已可用，但尚未发布自己的 GPU 基准成绩，不能用 Yoga 的 90 Hz 成绩代替。提交 ASUS 改动时，应在 ASUS 上按相同原则重新测量并附前后对比（见 [CONTRIBUTING.md](../../CONTRIBUTING.md)）。
 
-## 历史最高成绩（截至 2026-12-14，macOS 27.3 26C60）
+## 主线历史最高成绩（截至 2026-12-18，macOS 27.3 26C60）
 
 上游参考测试机：联想 Yoga Slim 7x 83ED，X1E-78-100，32 GB LPDDR5X-8448，接交流电源，90 Hz。
 
@@ -14,10 +14,26 @@
 | --- | ---: | ---: | ---: |
 | CPU 单核 | **2,219** | 2,119 | — |
 | CPU 多核 | **16,025** | 14,967 | 12,404 |
-| GPU Metal | **20,999** | — | — |
-| GPU OpenCL | **15,984** | 15,910 | — |
+| GPU Metal（纯 GPU，不含 NPU） | **20,999** | — | — |
+| GPU Metal（Hexagon NPU 协同，`NM_V2_NPU_OFFLOAD=1`） | **22,418** | — | — |
+| GPU OpenCL（纯 GPU） | **15,984** | 15,910 | — |
 
-CPU 成绩实测于 12 月 12 日，GPU 成绩为 12 月 14 日不同构建的单次最高值。Metal 来自 5.52f，OpenCL 来自 5.52j（批处理关闭，期间曾短暂打开相机），比同机 Windows 高约 0.5%。
+CPU 成绩实测于 12 月 12 日；纯 GPU 最高成绩为 12 月 14 日不同构建的单次最高值（Metal 20,999 来自 5.52f，OpenCL 15,984 来自 5.52j，比同机 Windows 高约 0.5%）。NPU 协同成绩为 12 月 18 日开启 `NM_V2_NPU_OFFLOAD=1` 后的 Geekbench 7 Metal 实测（较同日基线 `20,931` 提升 **+7.10%**；开启动态路由为 `20,733 → 22,402`，**+8.05%**）。
+
+[**Hexagon NPU 编译、部署与复测**](npu.md)
+
+[分支实机复测](npu.md#retest)在同一插件上交替测试三组，纯 GPU → NPU 协同的中位数为 **20,848 → 22,610 (+8.45%)**。
+
+在[重建内核后的单轮对照](npu.md#kernel-ab)中，候选版纯 GPU → NPU 协同为 **20,689 → 22,671 (+9.58%)**。原有自动启动配置曾出现意外重启。改用[延后启动并检查设备状态](npu.md#startup-retest)后连续通过 3 次启动。三轮套件的同缓冲区调度中位耗时（DCVS）为 1.50 → 1.45 ms，底层复位原因未确认。
+
+<a id="dec18"></a>
+
+### 12 月 18 日实机进展
+
+- **Hexagon NPU**：`Live Text` K1B 端到端中位数降至 **630 ms**；`Super Resolution` 整图卸载至 NPU 提速 **2.4x**；`Face Tracking` 启用 VTCM 分块后达 **21.6 ms**；Metal 计算路径在显式开启 `NM_V2_NPU_OFFLOAD=1` 时 Geekbench 7 Metal 达 **22,418**（同时保留纯 GPU 峰值 `20,999` 作为无 NPU 基准）。
+- **显示与色彩描述文件**：修正内屏 `SPDisplays` 报告；合入照片/Color XR 扩展格式与像素路径修复（PR #10，`b7acd86`）；修正 `&BGA` BPE 兼容（`4 / 1 / 1024`）及 10-bit 模式校验（Issue #15）。
+- **SMC 与开发内核裁剪**：`X1EAppleSmc` 补齐 type-0 与 `0xa8` 枚举，客户端拒绝计数由 `1,928` 降至 **`0`**，`PerfPowerServices` 保持 `0.0%` CPU；可选补丁 `0043-x1e-dev-no-assertions.patch`（`XNU_ASSERTIONS=0`，参考 `AFK-surf/xnulinux#203`）3 轮中位数对比：`open_close_50k` **-28.0%**、`spawn_true_200` **-22.0%**、`mmap_fault_64k_2k` **-19.2%**、`ioreg_smc_25` **-19.0%**。
+- **社区 PR 与稳定性**：合入 `SnapI2CHID` 锁序修复（PR #17，`af212fd`）、Metal 命令提交优化（PR #20，`82c86c3`）、GPU 抢占超时恢复与 fence 故障计数修正（Issue #15）、`FairPlayIOKit` KC 保留（Issue #16）及 `ath12k` clang 自动回退（Issue #15），均已在 `565` 实机验证。
 
 <a id="dec16"></a>
 

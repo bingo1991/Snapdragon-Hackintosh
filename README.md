@@ -122,6 +122,10 @@ tools/check-asus-env.sh
 
 Yoga Slim 7x 的历史成绩与优化记录保留在 [benchmarks](docs/zh-CN/benchmarks.md) 中，仅作为上游参考；它们不是 ASUS Vivobook S 15 的实测结果。
 
+## 联想上游同步
+
+本分支已合入上游 `5057ceb` 的更新，包括 SnapI2CHID 锁顺序修复、Photos XR/EDR 与 Metal 提交顺序修复、Hexagon NPU/CDSP 实验代码和[三语 NPU 文档](docs/zh-CN/npu.md)，以及按需 Dynamic Island 工具。动态岛和 NPU 的 Yoga 实测结论不能直接视为 ASUS 结果，仍需在本机单独验证。由于 ASUS 已使用 `0043`–`0046` 补丁编号，上游 `dev-no-assertions` 补丁按顺序重编号为 `0047-x1e-dev-no-assertions.patch`。
+
 ## 原仓库与致谢
 
 本仓库 fork 自原仓库 [sqlsec/Snapdragon-Hackintosh](https://github.com/sqlsec/Snapdragon-Hackintosh)，原仓库 Owner 是 [@sqlsec](https://github.com/sqlsec)。感谢原作者及上游贡献者提供的 Snapdragon X Elite macOS 启动、驱动和 Linux 构建基础。

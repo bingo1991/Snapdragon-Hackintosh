@@ -3668,7 +3668,7 @@ static int x1eSmcSysctl(struct sysctl_oid *oidp, void *arg1, int arg2, struct sy
     if (toRegister) {
         toRegister->registerService();
         toRegister->release();
-        IOLog("X1EAppleSmc: published minimal AppleSMC stand-in (type-1 only)\n");
+        IOLog("X1EAppleSmc: published minimal AppleSMC stand-in (type-0/1)\n");
     }
     if (toTerminate) {
         toTerminate->terminate(kIOServiceSynchronous);
@@ -6556,7 +6556,12 @@ static constexpr uint32_t kFormatBGRA = 'BGRA', kFormatRGhA = 'RGhA', kFormatB3A
 // '&BGA' plane 0 comes in two forms: WindowServer's framebuffers carry plain BGRA rows (bytes per element 4, linear row bytes),
 // while surfaces whose plane is described by the compressed accounting report one 16-line tile row (16 x the 16-pixel-aligned
 // width x 4) as their row bytes. Nothing here compresses, so both hold linear BGRA: the second form's rows are bpr / 16 apart
-// (the Metal driver views them the same way, tools/stage4-native-metal/history/patch-bga-linear.py).
+// (the Metal driver views them the same way, tools/stage4-native-metal/patch-bga-linear.py).
+static constexpr bool losslessValidBpe(uint64_t bpe)
+{
+    return bpe == 4u || bpe == 1u || bpe == 1024u;
+}
+
 static uint64_t losslessLinearRowBytes(uint64_t planeRowBytes, uint64_t width)
 {
     const uint64_t linear = planeRowBytes / 16u;
@@ -6577,6 +6582,8 @@ static bool losslessBgraView(IOSurface *surface, uint64_t width, uint64_t *outBa
     uint64_t base = ioSurfaceBaseOffset(surface);
     uint64_t rowBytes = ioSurfaceBytesPerRow(surface);
     if (ioSurfacePlaneCount(surface) >= 1u) {
+        if (!losslessValidBpe(ioSurfacePlaneBytesPerElement(surface, 0u)))
+            return false;
         const uint64_t planeRowBytes = ioSurfacePlaneBytesPerRow(surface, 0u);
         if (planeRowBytes)
             rowBytes = planeRowBytes;
@@ -10578,7 +10585,8 @@ IOReturn XnuDisplay::get_timing_attributes_gated(IOMFB::RefreshTimingAttributes 
 // The mode of a color and a timing element (the IDs published above); AppleParavirtDisplay's block takes the timing's active size.
 IOReturn XnuDisplay::set_digital_out_mode(unsigned int colorID, unsigned int timingID)
 {
-    if (colorID != kColorID || timingID < kTimingID || timingID >= kTimingID + fTimingCount)
+    const bool validColor = (colorID == kColorID) || (fDpu10BitEnabled && colorID == kColorID + 1u);
+    if (!validColor || timingID < kTimingID || timingID >= kTimingID + fTimingCount)
         return kIOReturnBadArgument;
     uint32_t hz = fTimingHz[timingID - kTimingID];
     if (fPanel) {

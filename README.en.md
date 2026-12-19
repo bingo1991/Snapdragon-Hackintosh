@@ -122,6 +122,10 @@ Label every claim as measured on ASUS, host-simulated, upstream reference or inf
 
 Historical Yoga Slim 7x scores and optimization records remain in [benchmarks](docs/en/benchmarks.md) as upstream reference only; they are not ASUS Vivobook S 15 measurements.
 
+## Lenovo upstream sync
+
+This branch includes upstream updates through `5057ceb`: the SnapI2CHID lock-order fix, Photos XR/EDR and Metal submission-ordering fixes, experimental Hexagon NPU/CDSP work with [trilingual NPU documentation](docs/en/npu.md), and the optional on-demand Dynamic Island tool. Yoga measurements for Dynamic Island and NPU do not count as ASUS verification and still require separate on-device testing. Because this fork already uses patch numbers `0043`–`0046`, the upstream `dev-no-assertions` patch is renumbered to `0047-x1e-dev-no-assertions.patch`.
+
 ## Original repository and credits
 
 This repository is forked from [sqlsec/Snapdragon-Hackintosh](https://github.com/sqlsec/Snapdragon-Hackintosh), whose owner is [@sqlsec](https://github.com/sqlsec). Thanks to the original author and upstream contributors for the Snapdragon X Elite macOS boot, driver and Linux-build foundation.
