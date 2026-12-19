@@ -1,0 +1,54 @@
+--- a/src/nw_awdl_bridge.c
++++ b/src/nw_awdl_bridge.c
+@@ -155,4 +155,5 @@
+   uint8_t kickout_pending;
+   uint8_t mac[6];
++  uint64_t ba_tx_first_ms;
+   uint64_t ba_tx_last_ms;
+ };
+@@ -2294,5 +2295,5 @@
+           (rt->hwdp_peers[i].ba_tx_ok || rt->hwdp_peers[i].ba_rx_ok ||
+-           (rt->hwdp_peers[i].ba_tx_sent && rt->hwdp_peers[i].ba_tx_last_ms > 0u &&
+-            now_ms >= rt->hwdp_peers[i].ba_tx_last_ms &&
+-            (now_ms - rt->hwdp_peers[i].ba_tx_last_ms) >= 400ULL))) {
++           (rt->hwdp_peers[i].ba_tx_sent &&
++            now_ms >= rt->hwdp_peers[i].ba_tx_first_ms &&
++            (now_ms - rt->hwdp_peers[i].ba_tx_first_ms) >= 400ULL))) {
+         any_ba_ready = true;
+@@ -2379,3 +2380,4 @@
+           rt->hwdp_peers[i].ba_rx_ok = 0u;
++          rt->hwdp_peers[i].ba_tx_first_ms = 0u;
+           rt->hwdp_peers[i].ba_tx_last_ms = 0u;
+           rt->hwdp_peers[i].kickout_pending = 0u;
+@@ -2497,3 +2499,5 @@
+             (void)awdl_hwdp_ensure_peer(rt, dp_ops, dp_ctx, da, dp_bw >= 80u, 2u);
++            lx_shared_spin_lock(&g_awdl_lock);
+             int pidx = awdl_hwdp_find_peer(rt, da);
++            uint8_t sent = pidx < 0 ? 0u : rt->hwdp_peers[pidx].ba_tx_sent;
+             bool on_action_ok_chan = !(coex.connected && coex.home_freq_mhz >= 5180u &&
+@@ -2502,2 +2506,2 @@
+-            bool need_ba_req = (pidx >= 0 && dp_ops->tx_mgmt &&
++            bool need_ba_req = (pidx >= 0 && !rt->hwdp_peers[pidx].kickout_pending && dp_ops->tx_mgmt &&
+                                 (!rt->hwdp_peers[pidx].ba_tx_sent ||
+@@ -2506,2 +2510,3 @@
+                                   (ba_now_ms - rt->hwdp_peers[pidx].ba_tx_last_ms) >= 300ULL)));
++            lx_shared_spin_unlock(&g_awdl_lock);
+             if (need_ba_req) {
+@@ -2510,7 +2515,13 @@
+-                                                    0u, (uint8_t)((rt->hwdp_peers[pidx].ba_tx_sent & 0x3fu) + 1u),
++                                                    0u, (uint8_t)((sent & 0x3fu) + 1u),
+                                                     0u, 0u, 64u, 0u);
+               if (dp_ops->tx_mgmt(dp_ctx, req, rlen, 0) == 0) {
+-                rt->hwdp_peers[pidx].ba_tx_sent = (rt->hwdp_peers[pidx].ba_tx_sent < 250u)
+-                    ? (uint8_t)(rt->hwdp_peers[pidx].ba_tx_sent + 1u) : 1u;
+-                rt->hwdp_peers[pidx].ba_tx_last_ms = ba_now_ms;
++                lx_shared_spin_lock(&g_awdl_lock);
++                if (pidx == awdl_hwdp_find_peer(rt, da) && !rt->hwdp_peers[pidx].kickout_pending &&
++                    rt->hwdp_peers[pidx].ba_tx_sent == sent) {
++                  if (!sent)
++                    rt->hwdp_peers[pidx].ba_tx_first_ms = ba_now_ms;
++                  rt->hwdp_peers[pidx].ba_tx_sent = sent < 250u ? (uint8_t)(sent + 1u) : 1u;
++                  rt->hwdp_peers[pidx].ba_tx_last_ms = ba_now_ms;
++                }
++                lx_shared_spin_unlock(&g_awdl_lock);
+                 __atomic_add_fetch(&g_awdl_dp_stats.ba_req_tx, 1u, __ATOMIC_RELAXED);

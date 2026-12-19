@@ -1,0 +1,102 @@
+From d997025b0fd746e9175f9a1b785abc1474053224 Mon Sep 17 00:00:00 2001
+From: sqlsec <25379234+sqlsec@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 23:24:15 -0400
+Subject: [PATCH] x1e: print why exec fails (load_machfile, load command,
+ runtime mitigations)
+
+Stage 1.3 init dies with namespace 9 (OS_REASON_EXEC) code 1
+(EXEC_EXIT_REASON_BAD_MACHO), which covers every load_machfile failure
+and the runtime-mitigation setup. Print the load_return_t, the failing
+load command, csflags, and the failing mitigation step to the console.
+---
+ bsd/kern/kern_exec.c   | 7 +++++++
+ bsd/kern/mach_loader.c | 6 ++++++
+ 2 files changed, 13 insertions(+)
+
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 2bf34ab..296e7d5 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -1803,6 +1803,7 @@ imgact_setup_runtime_mitigations(struct image_params *imgp, __unused load_result
+ 	 * Hardened-heap enables a set of extra security features in our system memory allocator.
+ 	 */
+ 	if ((retval = imgact_setup_hardened_heap(imgp, new_task)) != 0) {
++		printf("[x1e] runtime mitigation imgact_setup_hardened_heap failed: %d\n", retval);
+ 		EXEC_LOG("Invalid configuration detected for hardened-heap");
+ 		return retval;
+ 	}
+@@ -1811,6 +1812,7 @@ imgact_setup_runtime_mitigations(struct image_params *imgp, __unused load_result
+ 	 * Script-Restrictions enables protections around script usage in the process.
+ 	 */
+ 	if ((retval = imgact_setup_script_restrictions(imgp, new_task)) != 0) {
++		printf("[x1e] runtime mitigation imgact_setup_script_restrictions failed: %d\n", retval);
+ 		EXEC_LOG("Invalid configuration detected for script-restrictions");
+ 		return retval;
+ 	}
+@@ -1820,6 +1822,7 @@ imgact_setup_runtime_mitigations(struct image_params *imgp, __unused load_result
+ 	 * including IPC security restrictions.
+ 	 */
+ 	if ((retval = imgact_setup_platform_restrictions(imgp, load_result, new_task)) != 0) {
++		printf("[x1e] runtime mitigation imgact_setup_platform_restrictions failed: %d\n", retval);
+ 		EXEC_LOG("Invalid configuration detected for platform-restrictions");
+ 		return retval;
+ 	}
+@@ -1831,6 +1834,7 @@ imgact_setup_runtime_mitigations(struct image_params *imgp, __unused load_result
+ 	 * further security mitigations.
+ 	 */
+ 	if ((retval = imgact_setup_sec(imgp, load_result, old_task, new_task, map, proc)) != 0) {
++		printf("[x1e] runtime mitigation imgact_setup_sec failed: %d\n", retval);
+ 		EXEC_LOG("Invalid configuration detected for the security shim");
+ 		return retval;
+ 	}
+@@ -1849,6 +1853,7 @@ imgact_setup_runtime_mitigations(struct image_params *imgp, __unused load_result
+ 	 * No-guard-objects disables guards for process deallocated allocations or VM.
+ 	 */
+ 	if ((retval = imgact_setup_guard_objects(imgp, load_result, new_task)) != 0) {
++		printf("[x1e] runtime mitigation imgact_setup_guard_objects failed: %d\n", retval);
+ 		EXEC_LOG("Invalid configuration detected for no-guard-objects");
+ 		return retval;
+ 	}
+@@ -2081,6 +2086,7 @@ grade:
+ 	boot_progress_process_stage(proc_getpid(p),p->p_name,"exec load_machfile returned");
+ 	if (lret != LOAD_SUCCESS) {
+ 		error = load_return_to_errno(lret);
++		printf("[x1e] exec pid %d: load_machfile lret=%d errno=%d\n", proc_getpid(p), lret, error);
+ 
+ 		KERNEL_DEBUG_CONSTANT(BSDDBG_CODE(DBG_BSD_PROC, BSD_PROC_EXITREASON_CREATE) | DBG_FUNC_NONE,
+ 		    proc_getpid(p), OS_REASON_EXEC, EXEC_EXIT_REASON_BAD_MACHO, 0, 0);
+@@ -2150,6 +2156,7 @@ grade:
+ 	 * Setup runtime mitigations.
+ 	 */
+ 	if ((error = imgact_setup_runtime_mitigations(imgp, &load_result, current_task(), new_task, map, p)) != 0) {
++		printf("[x1e] exec pid %d: imgact_setup_runtime_mitigations error %d\n", proc_getpid(p), error);
+ 		set_proc_name(imgp, p);
+ 		exec_failure_reason = os_reason_create(OS_REASON_EXEC, EXEC_EXIT_REASON_BAD_MACHO);
+ 		if (bootarg_execfailurereports) {
+diff --git a/bsd/kern/mach_loader.c b/bsd/kern/mach_loader.c
+index 6ce6141..405804e 100644
+--- a/bsd/kern/mach_loader.c
++++ b/bsd/kern/mach_loader.c
+@@ -1929,6 +1929,8 @@ parse_machfile(
+ 				break;
+ 			}
+ 			if (ret != LOAD_SUCCESS) {
++				/* x1e: no serial on the target; say which load command failed */
++				printf("[x1e] parse_machfile: depth %d pass %d lc 0x%x failed, ret=%d\n", depth, pass, lcp->cmd, ret);
+ 				break;
+ 			}
+ 		}
+@@ -1992,6 +1994,10 @@ parse_machfile(
+ 		}
+ 	}
+ 
++	if (ret != LOAD_SUCCESS && depth == 1) {
++		printf("[x1e] parse_machfile: ret=%d thread_count=%u csflags=0x%x got_code_signatures=%d needs_dynlinker=%d\n",
++		    ret, (unsigned)result->thread_count, (unsigned)result->csflags, (int)got_code_signatures, (int)result->needs_dynlinker);
++	}
+ 	if (ret == LOAD_BADMACHO && found_xhdr) {
+ 		ret = LOAD_BADMACHO_UPX;
+ 	}
+-- 
+2.56.1
+

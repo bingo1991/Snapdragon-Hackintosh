@@ -1,0 +1,67 @@
+# x1e: start EL0 threads with PSTATE.SSBS=1 (boot-arg x1e-ssbs=0 to disable); kernel keeps SSBS=0.
+# Evidence: research/2026-12-08-perf-p0-baseline (histogram 9.4x, zlib 2.1x on Oryon).
+diff --git i/osfmk/arm/commpage/commpage.c w/osfmk/arm/commpage/commpage.c
+index 1f672e9..4fe83ef 100644
+--- i/osfmk/arm/commpage/commpage.c
++++ w/osfmk/arm/commpage/commpage.c
+@@ -91,8 +92,18 @@ extern user32_addr_t commpage_text32_location;
+ #define ARM_FEATURE_FLAG(x) \
+ 	extern int gARM_ ## x;
+ #include <arm/arm_features.inc>
++
+ #undef ARM_FEATURE_FLAG
+ 
++/*
++ * X1E: Oryon implements FEAT_SSBS. The BCM2837 board config does not define HAS_ARM_FEAT_SSBS2,
++ * so user threads used to start with PSTATE.SSBS=0, which forbids speculative store bypass and
++ * halves throughput of store/load-heavy code (zlib, histograms). Like real Macs (H13+) and Linux,
++ * start EL0 threads with SSBS=1; the kernel keeps SSBS=0 (SCTLR_EL1.DSSBS=0). Boot-arg
++ * x1e-ssbs=0 restores the old behaviour for A/B runs. Read by machine_thread_state_initialize().
++ */
++uint32_t x1e_user_ssbs64 = 0;
++
+ extern int      gUCNormalMem;
+ 
+ void
+@@ -644,6 +682,10 @@ commpage_init_arm_optional_features_pfr1(uint64_t *commpage_bits)
+ 
+ 	if ((pfr1 & ID_AA64PFR1_EL1_SSBS_MASK) >= ID_AA64PFR1_EL1_SSBS_EN) {
+ 		gARM_FEAT_SSBS = 1;
++		uint32_t x1e_ssbs = 1;
++		(void)PE_parse_boot_argn("x1e-ssbs", &x1e_ssbs, sizeof(x1e_ssbs));
++		x1e_user_ssbs64 = x1e_ssbs ? PSR64_SSBS_64 : 0;
++		printf("x1e: user SSBS default=%u (x1e-ssbs=%u)\n", x1e_user_ssbs64 ? 1u : 0u, x1e_ssbs);
+ 	}
+ 
+ 	if ((pfr1 & ID_AA64PFR1_EL1_BT_MASK) >= ID_AA64PFR1_EL1_BT_EN) {
+diff --git i/osfmk/arm64/status.c w/osfmk/arm64/status.c
+index c615764..83b854e 100644
+--- i/osfmk/arm64/status.c
++++ w/osfmk/arm64/status.c
+@@ -2063,6 +2063,8 @@ machine_thread_reset_pc(thread_t thread, mach_vm_address_t pc)
+ 	set_user_saved_state_pc(get_user_regs(thread), (register_t)pc);
+ }
+ 
++extern uint32_t x1e_user_ssbs64; /* osfmk/arm/commpage/commpage.c */
++
+ /*
+  * Routine: machine_thread_state_initialize
+  *
+@@ -2087,7 +2089,7 @@ machine_thread_state_initialize(thread_t thread)
+ 		} else {
+ 			context->ns.ns_32.fpcr = FPCR_DEFAULT_32;
+ 		}
+-		context->ss.ss_64.cpsr = PSR64_USER64_DEFAULT;
++		context->ss.ss_64.cpsr = PSR64_USER64_DEFAULT | x1e_user_ssbs64;
+ 	}
+ 
+ 	thread->machine.DebugData = NULL;
+@@ -2736,7 +2738,7 @@ thread_set_wq_state64(thread_t       thread,
+ 	 * like sp.
+ 	 */
+ 	thread_state64_to_saved_state(state, saved_state);
+-	set_user_saved_state_cpsr(saved_state, PSR64_USER64_DEFAULT);
++	set_user_saved_state_cpsr(saved_state, PSR64_USER64_DEFAULT | x1e_user_ssbs64);
+ 
+ 	if (curth != thread) {
+ 		thread_unlock(thread);

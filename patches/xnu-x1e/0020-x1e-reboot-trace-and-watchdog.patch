@@ -1,0 +1,307 @@
+From: X1E Hackintosh <x1e@local>
+Subject: [PATCH 0020] x1e: reboot trace stages, shutdown watchdog, and PSCI reset2
+---
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+index b8c9c9e..0c6bb65 100644
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -2006,6 +2006,14 @@ proc_handle_critical_exit(proc_t p, int rv)
+ 	}
+ #endif /* DEVELOPMENT */
+ 
++#if defined(BCM2837)
++	extern int get_system_inshutdown(void);
++	if (get_system_inshutdown()) {
++		printf("[x1e-reboot] suppressing pid %d exit panic during system shutdown\n", proc_getpid(p));
++		return;
++	}
++#endif
++
+ 	char *exit_reason_desc = exit_reason_get_string_desc(p->p_exit_reason);
+ 
+ 	if (p->p_exit_reason == OS_REASON_NULL) {
+diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
+index 433e88a..15a831f 100644
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -182,6 +182,11 @@ extern int vm_swapfile_create_thread_running;
+ extern int vm_swapfile_gc_thread_running;
+ extern uint32_t cl_sparse_push_error;
+ 
++#if defined(BCM2837)
++extern void x1e_reboot_mark(const char *stage);
++extern void x1e_reboot_arm_watchdog(void);
++#endif
++
+ int
+ reboot_kernel(int howto, char *message)
+ {
+@@ -199,6 +204,11 @@ reboot_kernel(int howto, char *message)
+ 		return EBUSY;
+ 	}
+ 
++#if defined(BCM2837)
++	x1e_reboot_arm_watchdog();
++	x1e_reboot_mark("reboot_kernel_enter");
++#endif
++
+ 	lck_mtx_lock(&vm_swap_data_lock);
+ 
+ 	/* Turn OFF future swapfile reclaimation / compaction etc.*/
+@@ -220,6 +230,9 @@ reboot_kernel(int howto, char *message)
+ 	/*
+ 	 * Notify the power management root domain that the system will shut down.
+ 	 */
++#if defined(BCM2837)
++	x1e_reboot_mark("iosys_process_exit");
++#endif
+ 	IOSystemShutdownNotification(howto, kIOSystemShutdownNotificationStageProcessExit);
+ 
+ 	if ((howto & RB_QUICK) == RB_QUICK) {
+@@ -239,6 +252,9 @@ reboot_kernel(int howto, char *message)
+ 		/* handle live procs (deallocate their root and current directories), suspend initproc */
+ 
+ 		startTime = mach_absolute_time();
++#if defined(BCM2837)
++		x1e_reboot_mark("proc_shutdown_1");
++#endif
+ 		proc_shutdown(TRUE);
+ 		halt_log_enter("proc_shutdown", 0, mach_absolute_time() - startTime);
+ 
+@@ -255,6 +271,9 @@ reboot_kernel(int howto, char *message)
+ #endif
+ 
+ 		startTime = mach_absolute_time();
++#if defined(BCM2837)
++		x1e_reboot_mark("sync");
++#endif
+ 		sync((proc_t)NULL, (void *)NULL, (int *)NULL);
+ 
+ 		if (kdebug_enable) {
+@@ -263,6 +282,9 @@ reboot_kernel(int howto, char *message)
+ 			halt_log_enter("shutdown.trace", 0, mach_absolute_time() - startTime);
+ 		}
+ 
++#if defined(BCM2837)
++		x1e_reboot_mark("iosys_root_unmount");
++#endif
+ 		IOSystemShutdownNotification(howto, kIOSystemShutdownNotificationStageRootUnmount);
+ 
+ 		if (cl_sparse_push_error) {
+@@ -283,13 +305,22 @@ reboot_kernel(int howto, char *message)
+ 			do_coredump = 0;
+ #endif /* COREDUMP || CONFIG_UCOREDUMP */
+ 			startTime = mach_absolute_time();
++#if defined(BCM2837)
++			x1e_reboot_mark("vfs_unmountall_1");
++#endif
+ 			vfs_unmountall(TRUE);
+ 			halt_log_enter("vfs_unmountall", 0, mach_absolute_time() - startTime);
+ 		}
+ 
++#if defined(BCM2837)
++		x1e_reboot_mark("iosys_terminate_dexts");
++#endif
+ 		IOSystemShutdownNotification(howto, kIOSystemShutdownNotificationTerminateDEXTs);
+ 
+ 		startTime = mach_absolute_time();
++#if defined(BCM2837)
++		x1e_reboot_mark("proc_shutdown_2");
++#endif
+ 		proc_shutdown(FALSE);
+ 		halt_log_enter("proc_shutdown", 0, mach_absolute_time() - startTime);
+ 
+@@ -298,6 +329,9 @@ reboot_kernel(int howto, char *message)
+ #endif /* DEVELOPMENT || DEBUG */
+ 		{
+ 			startTime = mach_absolute_time();
++#if defined(BCM2837)
++			x1e_reboot_mark("vfs_unmountall_2");
++#endif
+ 			vfs_unmountall(FALSE);
+ 			halt_log_enter("vfs_unmountall", 0, mach_absolute_time() - startTime);
+ 		}
+@@ -328,6 +362,9 @@ reboot_kernel(int howto, char *message)
+ 	 * drivers depend on to finish DMAs.
+ 	 */
+ 	startTime = mach_absolute_time();
++#if defined(BCM2837)
++	x1e_reboot_mark("if_down_all");
++#endif
+ 	if_down_all();
+ 	halt_log_enter("if_down_all", 0, mach_absolute_time() - startTime);
+ #endif /* NETWORKING */
+@@ -352,6 +389,9 @@ force_reboot:
+ 		hostboot_option = HOST_REBOOT_UPSDELAY;
+ 	}
+ 
++#if defined(BCM2837)
++	x1e_reboot_mark("host_reboot");
++#endif
+ 	host_reboot(host_priv_self(), hostboot_option);
+ 	/*
+ 	 * should not be reached
+diff --git a/iokit/Kernel/IOPlatformExpert.cpp b/iokit/Kernel/IOPlatformExpert.cpp
+index 611b97b..5d169d9 100644
+--- a/iokit/Kernel/IOPlatformExpert.cpp
++++ b/iokit/Kernel/IOPlatformExpert.cpp
+@@ -334,6 +334,10 @@ IOPlatformExpert::getPhysicalRangeAllocator(void)
+ 	           getProperty("Platform Memory Ranges"));
+ }
+ 
++#if defined(BCM2837)
++extern "C" void x1e_reboot_mark(const char *stage);
++#endif
++
+ int (*PE_halt_restart)(unsigned int type) = NULL;
+ 
+ int
+@@ -1054,7 +1058,13 @@ PEHaltRestartInternal(unsigned int type, uint32_t details)
+ 			thread_call_enter1_delayed( shutdown_hang, (thread_call_param_t)(uintptr_t)timeout, deadline );
+ 		}
+ 
++#if defined(BCM2837)
++		x1e_reboot_mark("pm_halt_restart");
++#endif
+ 		pmRootDomain->handlePlatformHaltRestart(type);
++#if defined(BCM2837)
++		x1e_reboot_mark("platform_halt_restart");
++#endif
+ 		/* This notification should have few clients who all do
+ 		 *  their work synchronously.
+ 		 *
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+index de8cedd..976e3f1 100644
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -82,6 +82,10 @@ extern volatile unsigned long long port_crumb; /* port bring-up breadcrumb, read
+ #include <kern/startup.h>
+ #include <kern/thread_call.h>
+ #include <kern/clock.h>
++#include <ipc/ipc_space.h>
++#include <ipc/ipc_entry.h>
++#include <ipc/ipc_port.h>
++#include <kern/ipc_kobject.h>
+ 
+ #if CONFIG_TELEMETRY
+ #include <kern/telemetry.h>
+@@ -1083,9 +1087,53 @@ arm_init_idle_cpu(
+ 
+ #if defined(BCM2837)
+ extern int (*PE_halt_restart)(unsigned int type);
++extern void (* volatile x1e_klog_flush_fn)(void);
+ #define X1E_PE_RESTART_CPU 1
+ 
+ static thread_call_t x1e_reset_call;
++static thread_call_t x1e_shutdown_wd_call;
++static uint32_t x1e_shutdown_wd_secs = 15;
++static volatile const char *x1e_reboot_last_stage = "none";
++
++void x1e_reboot_mark(const char *stage);
++void x1e_reboot_arm_watchdog(void);
++
++void
++x1e_reboot_mark(const char *stage)
++{
++	x1e_reboot_last_stage = stage;
++	printf("[x1e-reboot] stage=%s\n", stage);
++}
++
++static void
++x1e_shutdown_wd_cb(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
++{
++	printf("[x1e-reboot] WATCHDOG: stuck at stage=%s >%us -> forcing PSCI SYSTEM_RESET\n",
++	    x1e_reboot_last_stage ? x1e_reboot_last_stage : "unknown", x1e_shutdown_wd_secs);
++	if (PE_halt_restart != NULL) {
++		PE_halt_restart(X1E_PE_RESTART_CPU);
++	}
++}
++
++void
++x1e_reboot_arm_watchdog(void)
++{
++	uint32_t secs = 15;
++	PE_parse_boot_argn("x1e-shutdown-timeout", &secs, sizeof(secs));
++	if (secs == 0 || x1e_shutdown_wd_call == NULL) {
++		return;
++	}
++	if (secs < 5) {
++		secs = 5;
++	} else if (secs > 120) {
++		secs = 120;
++	}
++	x1e_shutdown_wd_secs = secs;
++	uint64_t deadline = 0;
++	clock_interval_to_deadline(secs, NSEC_PER_SEC, &deadline);
++	thread_call_enter_delayed(x1e_shutdown_wd_call, deadline);
++	printf("[x1e-reboot] armed shutdown watchdog (%u s)\n", secs);
++}
+ 
+ static void
+ x1e_reset_after_cb(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
+@@ -1099,6 +1147,7 @@ x1e_reset_after_cb(__unused thread_call_param_t p0, __unused thread_call_param_t
+ static void
+ x1e_reset_after_init(void)
+ {
++	x1e_shutdown_wd_call = thread_call_allocate(x1e_shutdown_wd_cb, NULL);
+ 	uint32_t secs = 0;
+ 	if (!PE_parse_boot_argn("x1e-reset-after", &secs, sizeof(secs)) || secs == 0) {
+ 		return;
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+index 2afe02d..7f19929 100644
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -23,8 +23,9 @@
+ #include <pexpert/arm64/board_config.h>
+ 
+ #if defined(BCM2837)
+-#define X1E_PSCI_SYSTEM_OFF   0x84000008ULL
+-#define X1E_PSCI_SYSTEM_RESET 0x84000009ULL
++#define X1E_PSCI_SYSTEM_OFF    0x84000008ULL
++#define X1E_PSCI_SYSTEM_RESET  0x84000009ULL
++#define X1E_PSCI_SYSTEM_RESET2 0xC4000012ULL
+ 
+ extern int (*PE_halt_restart)(unsigned int type);
+ #define X1E_PE_HALT_CPU                  0
+@@ -35,11 +36,19 @@ extern int (*PE_halt_restart)(unsigned int type);
+ static void __attribute__((noreturn))
+ x1e_psci_smc(uint64_t fid)
+ {
++	__asm__ volatile ("msr daifset, #0xf; isb; dsb sy" ::: "memory");
+ 	register uint64_t x0 __asm__("x0") = fid;
+ 	register uint64_t x1 __asm__("x1") = 0;
+ 	register uint64_t x2 __asm__("x2") = 0;
+ 	register uint64_t x3 __asm__("x3") = 0;
+ 	__asm__ volatile ("smc #0" : "+r" (x0) : "r" (x1), "r" (x2), "r" (x3) : "memory");
++	if (fid == X1E_PSCI_SYSTEM_RESET) {
++		register uint64_t r0 __asm__("x0") = X1E_PSCI_SYSTEM_RESET2;
++		register uint64_t r1 __asm__("x1") = 0;
++		register uint64_t r2 __asm__("x2") = 0;
++		register uint64_t r3 __asm__("x3") = 0;
++		__asm__ volatile ("smc #0" : "+r" (r0) : "r" (r1), "r" (r2), "r" (r3) : "memory");
++	}
+ 	for (;;) {
+ 		__asm__ volatile ("wfe");
+ 	}
+@@ -54,11 +63,11 @@ x1e_busy_wait_seconds(uint32_t seconds)
+ 	if (freq == 0) {
+ 		freq = 19200000ULL;
+ 	}
+-	__asm__ volatile ("isb; mrs %0, CNTVCT_EL0" : "=r" (start));
++	__asm__ volatile ("isb; mrs %0, CNTPCT_EL0" : "=r" (start));
+ 	uint64_t target = start + (uint64_t)seconds * freq;
+ 	for (;;) {
+ 		uint64_t now = 0;
+-		__asm__ volatile ("mrs %0, CNTVCT_EL0" : "=r" (now));
++		__asm__ volatile ("isb; mrs %0, CNTPCT_EL0" : "=r" (now));
+ 		if (now >= target) {
+ 			break;
+ 		}
+@@ -71,6 +80,7 @@ extern void (* volatile x1e_klog_flush_fn)(void);
+ static int
+ x1e_halt_restart(unsigned int type)
+ {
++	kprintf("[x1e-reboot] x1e_halt_restart(type=%u)\n", type);
+ 	switch (type) {
+ 	case X1E_PE_HALT_CPU:
+ 		if (x1e_klog_flush_fn) {

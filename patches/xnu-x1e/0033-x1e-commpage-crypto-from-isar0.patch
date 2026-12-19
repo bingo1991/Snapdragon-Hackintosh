@@ -1,0 +1,39 @@
+# x1e: report FEAT_AES/PMULL/SHA1/SHA256 from ID_AA64ISAR0_EL1 when __ARM_V8_CRYPTO_EXTENSIONS__ is undefined.
+diff --git i/osfmk/arm/commpage/commpage.c w/osfmk/arm/commpage/commpage.c
+index 1f672e9..4fe83ef 100644
+--- i/osfmk/arm/commpage/commpage.c
++++ w/osfmk/arm/commpage/commpage.c
+@@ -454,6 +465,33 @@ commpage_init_arm_optional_features_isar0(uint64_t *commpage_bits)
+ 	gARM_FEAT_AES = 1;
+ 	gARM_FEAT_SHA256 = 1;
+ 	bits |= kHasARMv8Crypto;
++#else
++	/*
++	 * X1E: the BCM2837 board config leaves __ARM_V8_CRYPTO_EXTENSIONS__ undefined (defining it would
++	 * also switch kernel corecrypto paths), so read the EL0-visible crypto fields from ISAR0 instead.
++	 */
++	{
++		uint64_t aes = isar0 & ID_AA64ISAR0_EL1_AES_MASK;
++		bool has_aes = aes >= ID_AA64ISAR0_EL1_AES_EN;
++		bool has_pmull = aes >= ID_AA64ISAR0_EL1_AES_PMULL_EN;
++		bool has_sha1 = (isar0 & ID_AA64ISAR0_EL1_SHA1_MASK) >= ID_AA64ISAR0_EL1_SHA1_EN;
++		bool has_sha256 = (isar0 & ID_AA64ISAR0_EL1_SHA2_MASK) >= ID_AA64ISAR0_EL1_SHA2_EN;
++		if (has_aes) {
++			gARM_FEAT_AES = 1;
++		}
++		if (has_pmull) {
++			gARM_FEAT_PMULL = 1;
++		}
++		if (has_sha1) {
++			gARM_FEAT_SHA1 = 1;
++		}
++		if (has_sha256) {
++			gARM_FEAT_SHA256 = 1;
++		}
++		if (has_aes && has_pmull && has_sha1 && has_sha256) {
++			bits |= kHasARMv8Crypto;
++		}
++	}
+ #endif /* __ARM_V8_CRYPTO_EXTENSIONS__ */
+ 
+ 	*commpage_bits |= bits;

@@ -1,0 +1,90 @@
+diff --git i/iokit/Kernel/IOPlatformExpert.cpp w/iokit/Kernel/IOPlatformExpert.cpp
+index 95f5ea9..21b2615 100644
+--- i/iokit/Kernel/IOPlatformExpert.cpp
++++ w/iokit/Kernel/IOPlatformExpert.cpp
+@@ -1541,6 +1541,55 @@ IOPlatformExpert::registerNVRAMController(IONVRAMController * caller)
+ 	publishResource("IONVRAM");
+ }
+ 
++#if defined(__arm64__)
++#include <libkern/c++/OSKext.h>
++#include <ptrauth.h>
++static int
++x1e_aks_unsupported(void)
++{
++	return kIOReturnUnsupported;
++}
++
++static int
++x1e_aks_ok(void)
++{
++	return 0;
++}
++
++static uintptr_t x1e_aks_table[0x40];
++
++static void *
++x1e_aks_services(void)
++{
++	if (!x1e_aks_table[0]) {
++		void *un = ptrauth_strip((void *)&x1e_aks_unsupported, ptrauth_key_function_pointer);
++		void *ok = ptrauth_strip((void *)&x1e_aks_ok, ptrauth_key_function_pointer);
++		for (unsigned i = 1; i < 0x40; i++) {
++			x1e_aks_table[i] = (uintptr_t)ptrauth_sign_unauthenticated(un, ptrauth_key_asia, 0);
++		}
++		x1e_aks_table[0x120 / 8] = (uintptr_t)ptrauth_sign_unauthenticated(un, ptrauth_key_asia, 0x61fc);
++		x1e_aks_table[0x128 / 8] = (uintptr_t)ptrauth_sign_unauthenticated(un, ptrauth_key_asia, 0x146e);
++		x1e_aks_table[0x130 / 8] = (uintptr_t)ptrauth_sign_unauthenticated(ok, ptrauth_key_asia, 0xd507);
++		x1e_aks_table[0] = (uintptr_t)ptrauth_sign_unauthenticated(un, ptrauth_key_asia, 0);
++	}
++	return x1e_aks_table;
++}
++
++static void
++x1e_register_scrd_standin(IOService *parent)
++{
++	IOService *s = OSTypeAlloc(IOService);
++	if (s && s->init()) {
++		s->setName("sep-endpoint,scrd");
++		if (s->attach(parent)) {
++			s->registerService();
++			IOLog("[x1e] stand-in sep-endpoint,scrd registered\n");
++		}
++	}
++	OSSafeReleaseNULL(s);
++}
++#endif /* defined(__arm64__) */
++
+ IOReturn
+ IOPlatformExpert::callPlatformFunction(const OSSymbol *functionName,
+     bool waitForFunction,
+@@ -1565,6 +1614,29 @@ IOPlatformExpert::callPlatformFunction(const OSSymbol *functionName,
+ 	}
+ 
+ 	if (waitForFunction) {
++#if defined(__arm64__)
++		static int x1e_real_aks = -1;
++		if (x1e_real_aks < 0) {
++			OSKext *vpks = OSKext::lookupKextWithIdentifier("com.apple.driver.AppleVPKeyStore");
++			x1e_real_aks = (vpks != NULL);
++			OSSafeReleaseNULL(vpks);
++		}
++		if (functionName->isEqualTo("AKSKernelServices")) {
++			static bool scrd_done;
++			if (param1 && !x1e_real_aks) {
++				*(void **)param1 = x1e_aks_services();
++			}
++			if (!scrd_done) {
++				scrd_done = true;
++				x1e_register_scrd_standin(this);
++			}
++			if (!x1e_real_aks) {
++				IOLog("[x1e] AKSKernelServices supplied by bare-metal stand-in\n");
++				return kIOReturnSuccess;
++			}
++			IOLog("[x1e] AKSKernelServices deferred to AppleVPKeyStore\n");
++		}
++#endif /* defined(__arm64__) */
+ 		_resources = waitForService(resourceMatching(functionName));
+ 	} else {
+ 		_resources = getResourceService();

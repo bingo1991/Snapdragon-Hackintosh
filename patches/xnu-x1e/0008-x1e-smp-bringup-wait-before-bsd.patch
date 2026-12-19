@@ -1,0 +1,49 @@
+From a92abd0102418b3b7ef8cf76822cbe2df4176ebd Mon Sep 17 00:00:00 2001
+From: sqlsec <25379234+sqlsec@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 20:32:15 -0400
+Subject: [PATCH] x1e: yield after PE_lockdown_iokit when sheng-smp=1 so
+ secondary cores come online before standalone bsd_init panic
+
+---
+ osfmk/kern/startup.c | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/osfmk/kern/startup.c b/osfmk/kern/startup.c
+index a004862..c5ff9c1 100644
+--- a/osfmk/kern/startup.c
++++ b/osfmk/kern/startup.c
+@@ -910,6 +910,31 @@ kernel_bootstrap_thread(void)
+ #ifdef  IOKIT
+ 	kernel_bootstrap_log("PE_lockdown_iokit");
+ 	PE_lockdown_iokit();
++#endif
++#if defined(BCM2837)
++	{
++		unsigned int smp_wanted = 0;
++		if (PE_parse_boot_argn("sheng-smp", &smp_wanted, sizeof(smp_wanted)) && smp_wanted != 0) {
++			extern volatile uint32_t armcpu_smp_running;
++			extern volatile uint32_t armcpu_smp_step[16];
++			extern volatile uint32_t armcpu_smp_fail[16];
++			extern volatile uint32_t armcpu_smp_seen_mpidr[16];
++			extern volatile int32_t armcpu_smp_psci_rc[16];
++			unsigned int target_sec = (machine_info.max_cpus > 1) ? ((unsigned int)machine_info.max_cpus - 1U) : 0U;
++			for (unsigned int w = 0; w < 25 && armcpu_smp_running < target_sec; w++) {
++				delay_for_interval(100, 1000 * 1000);
++			}
++			delay_for_interval(50, 1000 * 1000);
++			printf("[x1e] SMP summary: total_online=%u/%u (secondary=%u/%u)\n",
++			    (unsigned int)armcpu_smp_running + 1U, (unsigned int)machine_info.max_cpus,
++			    (unsigned int)armcpu_smp_running, target_sec);
++			for (unsigned int c = 1; c < (unsigned int)machine_info.max_cpus && c < 16; c++) {
++				printf("  cpu%u: mpidr=0x%x step=%u fail=%u psci_rc=%d\n",
++				    c, armcpu_smp_seen_mpidr[c] & 0xffffffU,
++				    armcpu_smp_step[c], armcpu_smp_fail[c], armcpu_smp_psci_rc[c]);
++			}
++		}
++	}
+ #endif
+ 	/*
+ 	 * max_cpus must be nailed down by the time PE_lockdown_iokit() finishes,
+-- 
+2.56.1
+

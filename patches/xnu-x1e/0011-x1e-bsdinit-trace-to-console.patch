@@ -1,0 +1,50 @@
+From b062ae3785498c86ab40145d3392aa7f2e50f416 Mon Sep 17 00:00:00 2001
+From: sqlsec <25379234+sqlsec@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 22:53:18 -0400
+Subject: [PATCH] x1e: x1e-bsdinit-trace=1 prints each bsd_init step to the
+ console
+
+The target has no serial port, so the bsd_init progress messages
+(boot_progress_stage, a no-op in this build) are invisible. With the
+boot-arg set, mirror them through printf so the vc-text console shows
+the last step reached before a hang.
+---
+ bsd/kern/bsd_init.c | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
+
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+index 5362b32..087aef1 100644
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -567,10 +567,14 @@ native_mobile_graphics_load_probe(void)
+ }
+ #endif
+ 
++/* x1e: x1e-bsdinit-trace=1 mirrors every bsd_init step to the console (no serial on the target). */
++static int x1e_bsdinit_trace;
++
+ void
+ bsd_init(void)
+ {
+ 	boot_progress_stage("bsd_init enter");
++	(void)PE_parse_boot_argn("x1e-bsdinit-trace", &x1e_bsdinit_trace, sizeof(x1e_bsdinit_trace));
+ 	struct uthread *ut;
+ 	vnode_t init_rootvnode = NULLVP;
+ 	struct proc_ro_data kernproc_ro_data = {
+@@ -590,7 +594,12 @@ bsd_init(void)
+ #if DEBUG_BSDINIT
+ #define bsd_init_kprintf(x, ...) kprintf("bsd_init: " x, ## __VA_ARGS__)
+ #else
+-#define bsd_init_kprintf(x, ...) boot_progress_stage("bsd_init: " x)
++#define bsd_init_kprintf(x, ...) do { \
++		boot_progress_stage("bsd_init: " x); \
++		if (x1e_bsdinit_trace) { \
++		        printf("[x1e] bsd_init: " x, ## __VA_ARGS__); \
++		} \
++	} while (0)
+ #endif
+ 
+ 	throttle_init();
+-- 
+2.56.1
+

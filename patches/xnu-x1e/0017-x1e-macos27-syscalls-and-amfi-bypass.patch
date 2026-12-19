@@ -1,0 +1,240 @@
+diff --git i/bsd/dev/arm/systemcalls.c w/bsd/dev/arm/systemcalls.c
+index 5a7b717..7f603ae 100644
+--- i/bsd/dev/arm/systemcalls.c
++++ w/bsd/dev/arm/systemcalls.c
+@@ -132,6 +132,10 @@ unix_syscall(
+ 
+ 	uthread->uu_flag |= UT_NOTCANCELPT;
+ 	uthread->syscall_code = code;
++	if (__improbable(callp->sy_call == (sy_call_t *)nosys)) {
++		printf("[x1e] nosys %d from pid %d %s pc 0x%llx lr 0x%llx\n", code, proc_pid(proc), proc->p_comm,
++		    (unsigned long long)get_saved_state_pc(state), (unsigned long long)get_saved_state_lr(state));
++	}
+ 
+ 	uthread->uu_rval[0] = 0;
+ 
+diff --git i/bsd/kern/kern_descrip.c w/bsd/kern/kern_descrip.c
+index fac307f..4b8fd99 100644
+--- i/bsd/kern/kern_descrip.c
++++ w/bsd/kern/kern_descrip.c
+@@ -113,11 +113,24 @@
+ #include <kern/waitq.h>
+ #include <kern/ipc_kobject.h>
+ #include <kern/ipc_misc.h>
++#include <pexpert/pexpert.h>
+ #include <kern/ast.h>
+ 
+ #include <vm/vm_protos.h>
+ #include <mach/mach_port.h>
+ 
++int x1e_amfi_off(void);
++int
++x1e_amfi_off(void)
++{
++	static int off = -1;
++	if (off < 0) {
++		int v = 0;
++		off = PE_parse_boot_argn("amfi_get_out_of_my_way", &v, sizeof(v)) && v != 0;
++	}
++	return off;
++}
++
+ #include <security/audit/audit.h>
+ #if CONFIG_MACF
+ #include <security/mac_framework.h>
+@@ -2525,6 +2538,28 @@ sys_dup2(proc_t p, struct dup2_args *uap, int32_t *retval)
+ 	return dup2(p, p_cred, uap->from, uap->to, retval);
+ }
+ 
++int
++sys_dup3(proc_t p, struct dup3_args *uap, int32_t *retval)
++{
++	kauth_cred_t p_cred = current_cached_proc_cred(p);
++	int error;
++
++	if ((uap->flags & ~O_CLOEXEC) || uap->from == uap->to) {
++		return EINVAL;
++	}
++	error = dup2(p, p_cred, uap->from, uap->to, retval);
++	if (error == 0 && (uap->flags & O_CLOEXEC)) {
++		struct fileproc *fp;
++
++		proc_fdlock(p);
++		if ((fp = fp_get_noref_locked(p, uap->to)) != NULL) {
++			fp->fp_flags |= FP_CLOEXEC;
++		}
++		proc_fdunlock(p);
++	}
++	return error;
++}
++
+ int
+ dup2(proc_t p, kauth_cred_t p_cred, int old, int new, int *retval)
+ {
+@@ -4412,8 +4447,10 @@ dropboth:
+ 		}
+ 
+ #if CONFIG_MACF
+-		error = mac_file_check_library_validation(p, fg, lv.lv_file_start,
+-		    (user_long_t)lv.lv_error_message, lv.lv_error_message_size);
++		if (!x1e_amfi_off()) {
++			error = mac_file_check_library_validation(p, fg, lv.lv_file_start,
++			    (user_long_t)lv.lv_error_message, lv.lv_error_message_size);
++		}
+ #endif
+ 
+ 		break;
+diff --git i/bsd/kern/kern_exec.c w/bsd/kern/kern_exec.c
+index 296e7d5..20d5428 100644
+--- i/bsd/kern/kern_exec.c
++++ w/bsd/kern/kern_exec.c
+@@ -8850,6 +8850,16 @@ process_signature(proc_t p, struct image_params *imgp)
+ 	 * which is unexpected but security framework does not
+ 	 * approve of exec, kill and return immediately.
+ 	 */
++	if (imgp->ip_mac_return != 0) {
++		extern int x1e_amfi_off(void);
++		if (x1e_amfi_off()) {
++			imgp->ip_mac_return = 0;
++			if (imgp->ip_cs_error != OS_REASON_NULL) {
++				os_reason_free(imgp->ip_cs_error);
++				imgp->ip_cs_error = OS_REASON_NULL;
++			}
++		}
++	}
+ 	if (imgp->ip_mac_return != 0) {
+ 		boot_progress_process_stage(proc_getpid(p),p->p_name,"exec MAC policy REFUSED");
+ 		KERNEL_DEBUG_CONSTANT(BSDDBG_CODE(DBG_BSD_PROC, BSD_PROC_EXITREASON_CREATE) | DBG_FUNC_NONE,
+diff --git i/bsd/kern/kern_mman.c w/bsd/kern/kern_mman.c
+index 32d27c9..45a54d3 100644
+--- i/bsd/kern/kern_mman.c
++++ w/bsd/kern/kern_mman.c
+@@ -487,7 +487,8 @@ mmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)
+ 		/*
+ 		 * Entitlement check.
+ 		 */
+-		error = mac_proc_check_map_anon(p, current_cached_proc_cred(p),
++		extern int x1e_amfi_off(void);
++		error = ((flags & MAP_JIT) && x1e_amfi_off()) ? 0 : mac_proc_check_map_anon(p, current_cached_proc_cred(p),
+ 		    user_addr, user_size, prot, flags, &maxprot);
+ 		if (error) {
+ 			return EINVAL;
+@@ -669,7 +670,8 @@ mmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)
+ 
+ 			handle = (void *)vp;
+ #if CONFIG_MACF
+-			error = mac_file_check_mmap(vfs_context_ucred(ctx),
++			extern int x1e_amfi_off(void);
++			error = x1e_amfi_off() ? 0 : mac_file_check_mmap(vfs_context_ucred(ctx),
+ 			    fp->fp_glob, prot, flags, file_pos, &maxprot);
+ 			if (error) {
+ 				(void)vnode_put(vp);
+diff --git i/bsd/kern/sys_pipe.c w/bsd/kern/sys_pipe.c
+index bd682ab..7e285ca 100644
+--- i/bsd/kern/sys_pipe.c
++++ w/bsd/kern/sys_pipe.c
+@@ -388,8 +388,25 @@ expand_pipespace(struct pipe *p, int target_size)
+  */
+ 
+ /* ARGSUSED */
++static int pipe_flags(proc_t p, int32_t *retval, int flags);
++
+ int
+ pipe(proc_t p, __unused struct pipe_args *uap, int32_t *retval)
++{
++	return pipe_flags(p, retval, 0);
++}
++
++int
++pipe2(proc_t p, struct pipe2_args *uap, int32_t *retval)
++{
++	if (uap->flags & ~(O_CLOEXEC | O_NONBLOCK)) {
++		return EINVAL;
++	}
++	return pipe_flags(p, retval, uap->flags);
++}
++
++static int
++pipe_flags(proc_t p, int32_t *retval, int flags)
+ {
+ 	struct fileproc *rf, *wf;
+ 	struct pipe *rpipe, *wpipe;
+@@ -409,7 +426,10 @@ pipe(proc_t p, __unused struct pipe_args *uap, int32_t *retval)
+ 	if (error) {
+ 		goto freepipes;
+ 	}
+-	rf->f_flag = FREAD;
++	rf->f_flag = FREAD | ((flags & O_NONBLOCK) ? FNONBLOCK : 0);
++	if (flags & O_CLOEXEC) {
++		rf->fp_flags |= FP_CLOEXEC;
++	}
+ 	rf->f_ops = &pipeops;
+ 	fp_set_data(rf, rpipe);
+ 
+@@ -418,7 +438,10 @@ pipe(proc_t p, __unused struct pipe_args *uap, int32_t *retval)
+ 		fp_free(p, retval[0], rf);
+ 		goto freepipes;
+ 	}
+-	wf->f_flag = FWRITE;
++	wf->f_flag = FWRITE | ((flags & O_NONBLOCK) ? FNONBLOCK : 0);
++	if (flags & O_CLOEXEC) {
++		wf->fp_flags |= FP_CLOEXEC;
++	}
+ 	wf->f_ops = &pipeops;
+ 	fp_set_data(wf, wpipe);
+ 
+diff --git i/bsd/kern/syscalls.master w/bsd/kern/syscalls.master
+index c08a74c..cf8e913 100644
+--- i/bsd/kern/syscalls.master
++++ w/bsd/kern/syscalls.master
+@@ -229,8 +229,8 @@
+ 145	AUE_NULL	ALL	{ int nosys(void); }   { old setrlimit }
+ 146	AUE_NULL	ALL	{ int nosys(void); }   { old killpg }
+ 147	AUE_SETSID	ALL	{ int setsid(void); }
+-148	AUE_NULL	ALL	{ int nosys(void); }   { old setquota }
+-149	AUE_NULL	ALL	{ int nosys(void); }   { old qquota }
++148	AUE_PIPE	ALL	{ int pipe2(user_addr_t fildes, int flags) NO_SYSCALL_STUB; }	{ x1e macOS 27 pipe2 }
++149	AUE_DUP2	ALL	{ int sys_dup3(u_int from, u_int to, int flags); }	{ x1e macOS 27 dup3 }
+ 150	AUE_NULL	ALL	{ int nosys(void); }   { old getsockname }
+ 151	AUE_GETPGID	ALL	{ int getpgid(pid_t pid); }
+ 152	AUE_SETPRIVEXEC	ALL	{ int setprivexec(int flag); }
+@@ -309,8 +309,8 @@
+ 212	AUE_NULL	ALL	{ int nosys(void); } { old ATgetrsp }
+ 213	AUE_NULL	ALL	{ int nosys(void); } 	{ Reserved for AppleTalk }
+ 
+-214	AUE_NULL	ALL	{ int nosys(void); }
+-215	AUE_NULL	ALL	{ int nosys(void); }
++214	AUE_CHFLAGS	ALL	{ int fchflagsat(int fd, user_addr_t path, int flags, int atflag); }	{ x1e macOS 27 fchflagsat }
++215	AUE_UMASK	ALL	{ int getumask(void); }	{ x1e macOS 27 getumask }
+ 
+ ; System Calls 216 - 230 are reserved for calls to support HFS/HFS Plus
+ ; file system semantics. Currently, we only use 215-227.  The rest is
+@@ -351,8 +351,8 @@
+ 243	AUE_INITGROUPS	ALL	{ int initgroups(u_int gidsetsize, gid_t *gidset, int gmuid) NO_SYSCALL_STUB; }
+ 244	AUE_POSIX_SPAWN	ALL	{ int posix_spawn(pid_t *pid, const char *path, const struct _posix_spawn_args_desc *adesc, char **argv, char **envp) NO_SYSCALL_STUB; }
+ 245	AUE_FFSCTL	ALL	{ int ffsctl(int fd, u_long cmd, caddr_t data, u_int options); }
+-246	AUE_NULL	ALL	{ int nosys(void); }
+-247	AUE_NULL	ALL	{ int nosys(void); } { old nfsclnt }
++246	AUE_NULL	ALL	{ int enosys(void); }	{ x1e macOS 27 aio_readv ENOSYS without SIGSYS }
++247	AUE_NULL	ALL	{ int enosys(void); }	{ x1e macOS 27 aio_writev ENOSYS without SIGSYS }
+ 
+ #if NFSSERVER	/* XXX */
+ 248	AUE_FHOPEN	ALL	{ int fhopen(const struct fhandle *u_fhp, int flags); } 
+@@ -360,7 +360,7 @@
+ 248	AUE_NULL	ALL	{ int nosys(void); } 
+ #endif
+ 
+-249	AUE_NULL	ALL	{ int nosys(void); }
++249	AUE_NULL	ALL	{ int enosys(void); }	{ x1e macOS 27 fsctlat ENOSYS without SIGSYS }
+ 250	AUE_MINHERIT	ALL	{ int minherit(caddr_ut addr, size_ut len, int inherit); }
+ #if SYSV_SEM
+ 251	AUE_SEMSYS	ALL	{ int semsys(u_int which, int a2, int a3, int a4, int a5) NO_SYSCALL_STUB; }
+@@ -530,7 +530,7 @@
+ 349	AUE_NULL	ALL	{ int __pthread_fchdir(int fd); }
+ 350	AUE_AUDIT	ALL	{ int audit(void *record, int length); }
+ 351	AUE_AUDITON	ALL	{ int auditon(int cmd, void *data, int length); }
+-352	AUE_NULL	ALL	{ int nosys(void); }
++352	AUE_NULL	ALL	{ int enosys(void); }	{ x1e macOS 27 guarded_ftruncate_np ENOSYS without SIGSYS }
+ 353	AUE_GETAUID	ALL	{ int getauid(au_id_t *auid); }
+ 354	AUE_SETAUID	ALL	{ int setauid(au_id_t *auid); }
+ 355	AUE_NULL	ALL	{ int nosys(void); }	{ old getaudit }

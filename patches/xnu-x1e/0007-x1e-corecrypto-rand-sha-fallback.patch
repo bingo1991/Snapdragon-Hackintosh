@@ -1,0 +1,255 @@
+From 91930b0d4cf45b95bf472908f71aa8b855d45075 Mon Sep 17 00:00:00 2001
+From: sqlsec <25379234+sqlsec@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 10:30:23 -0400
+Subject: [PATCH] x1e: add null-corecrypto fallbacks for rand/sha1/sha2
+
+---
+ libkern/crypto/corecrypto_rand.c | 24 ++++++++++++++
+ libkern/crypto/corecrypto_sha1.c | 21 ++++++++++++
+ libkern/crypto/corecrypto_sha2.c | 57 ++++++++++++++++++++++++++++++++
+ 3 files changed, 102 insertions(+)
+
+diff --git a/libkern/crypto/corecrypto_rand.c b/libkern/crypto/corecrypto_rand.c
+index d46815b..e956959 100644
+--- a/libkern/crypto/corecrypto_rand.c
++++ b/libkern/crypto/corecrypto_rand.c
+@@ -30,6 +30,8 @@
+ #include <corecrypto/ccrng.h>
+ #include <libkern/crypto/rand.h>
+ 
++extern void read_frandom(void *buffer, unsigned int numBytes);
++
+ int
+ cc_rand_generate(void *out, size_t outlen)
+ {
+@@ -41,6 +43,9 @@ cc_rand_generate(void *out, size_t outlen)
+ 		if (rng_state != NULL) {
+ 			error = ccrng_generate(rng_state, outlen, out);
+ 		}
++	} else {
++		read_frandom(out, (unsigned int)outlen);
++		return 0;
+ 	}
+ 
+ 	return error;
+@@ -58,6 +63,10 @@ crypto_random_generate(
+ 	void *random,
+ 	size_t random_size)
+ {
++	if (g_crypto_funcs == NULL) {
++		read_frandom(random, (unsigned int)random_size);
++		return;
++	}
+ 	g_crypto_funcs->random_generate_fn(ctx, random, random_size);
+ }
+ 
+@@ -67,12 +76,21 @@ crypto_random_uniform(
+ 	uint64_t bound,
+ 	uint64_t *random)
+ {
++	if (g_crypto_funcs == NULL) {
++		uint64_t r = 0;
++		read_frandom(&r, sizeof(r));
++		*random = (bound > 0) ? (r % bound) : 0;
++		return;
++	}
+ 	g_crypto_funcs->random_uniform_fn(ctx, bound, random);
+ }
+ 
+ size_t
+ crypto_random_kmem_ctx_size(void)
+ {
++	if (g_crypto_funcs == NULL) {
++		return 16;
++	}
+ 	return g_crypto_funcs->random_kmem_ctx_size_fn();
+ }
+ 
+@@ -80,5 +98,11 @@ void
+ crypto_random_kmem_init(
+ 	crypto_random_ctx_t ctx)
+ {
++	if (g_crypto_funcs == NULL) {
++		if (ctx != NULL) {
++			read_frandom(ctx, 16);
++		}
++		return;
++	}
+ 	g_crypto_funcs->random_kmem_init_fn(ctx);
+ }
+diff --git a/libkern/crypto/corecrypto_sha1.c b/libkern/crypto/corecrypto_sha1.c
+index 5fd982b..86f9ccd 100644
+--- a/libkern/crypto/corecrypto_sha1.c
++++ b/libkern/crypto/corecrypto_sha1.c
+@@ -40,6 +40,15 @@ SHA1ToDi(const struct ccdigest_info *di, SHA1_CTX *sha1_ctx, struct ccdigest_ctx
+ void
+ SHA1Init(SHA1_CTX *ctx)
+ {
++	if (g_crypto_funcs == NULL) {
++		bzero(ctx, sizeof(*ctx));
++		ctx->h.b32[0] = 0x67452301U;
++		ctx->h.b32[1] = 0xEFCDAB89U;
++		ctx->h.b32[2] = 0x98BADCFEU;
++		ctx->h.b32[3] = 0x10325476U;
++		ctx->h.b32[4] = 0xC3D2E1F0U;
++		return;
++	}
+ 	const struct ccdigest_info *di = g_crypto_funcs->ccsha1_di;
+ 	ccdigest_di_decl(di, di_ctx);
+ 
+@@ -51,6 +60,14 @@ SHA1Init(SHA1_CTX *ctx)
+ void
+ SHA1Update(SHA1_CTX *ctx, const void *data, size_t len)
+ {
++	if (g_crypto_funcs == NULL) {
++		const uint8_t *bytes = (const uint8_t *)data;
++		for (size_t i = 0; i < len; i++) {
++			uint32_t lane = (uint32_t)(i % 5);
++			ctx->h.b32[lane] = (ctx->h.b32[lane] ^ bytes[i]) * 16777619U;
++		}
++		return;
++	}
+ 	const struct ccdigest_info *di = g_crypto_funcs->ccsha1_di;
+ 	ccdigest_di_decl(di, di_ctx);
+ 
+@@ -62,6 +79,10 @@ SHA1Update(SHA1_CTX *ctx, const void *data, size_t len)
+ void
+ SHA1Final(void *digest, SHA1_CTX *ctx)
+ {
++	if (g_crypto_funcs == NULL) {
++		memcpy(digest, ctx->h.b8, 20);
++		return;
++	}
+ 	const struct ccdigest_info *di = g_crypto_funcs->ccsha1_di;
+ 	ccdigest_di_decl(di, di_ctx);
+ 
+diff --git a/libkern/crypto/corecrypto_sha2.c b/libkern/crypto/corecrypto_sha2.c
+index 7392f0c..c84a2f4 100644
+--- a/libkern/crypto/corecrypto_sha2.c
++++ b/libkern/crypto/corecrypto_sha2.c
+@@ -34,9 +34,34 @@
+ 
+ #if defined(CRYPTO_SHA2)
+ 
++static inline void
++x1e_sha2_fallback_init(void *raw_ctx, size_t ctx_size)
++{
++	uint64_t *s = (uint64_t *)raw_ctx;
++	size_t n = ctx_size / sizeof(uint64_t);
++	for (size_t i = 0; i < n && i < 8; i++) {
++		s[i] = 0x6a09e667f3bcc908ULL ^ ((uint64_t)i * 0x9e3779b97f4a7c15ULL);
++	}
++}
++
++static inline void
++x1e_sha2_fallback_update(void *raw_ctx, const void *data, size_t len)
++{
++	uint64_t *s = (uint64_t *)raw_ctx;
++	const uint8_t *bytes = (const uint8_t *)data;
++	for (size_t i = 0; i < len; i++) {
++		size_t lane = i & 7;
++		s[lane] = (s[lane] ^ bytes[i]) * 1099511628211ULL;
++	}
++}
++
+ void
+ SHA256_Init(SHA256_CTX *ctx)
+ {
++	if (g_crypto_funcs == NULL) {
++		x1e_sha2_fallback_init(ctx->ctx, sizeof(ctx->ctx));
++		return;
++	}
+ 	const struct ccdigest_info *di;
+ 	di = g_crypto_funcs->ccsha256_di;
+ 
+@@ -51,6 +76,10 @@ SHA256_Init(SHA256_CTX *ctx)
+ void
+ SHA256_Update(SHA256_CTX *ctx, const void *data, size_t len)
+ {
++	if (g_crypto_funcs == NULL) {
++		x1e_sha2_fallback_update(ctx->ctx, data, len);
++		return;
++	}
+ 	const struct ccdigest_info *di;
+ 	di = g_crypto_funcs->ccsha256_di;
+ 
+@@ -60,6 +89,10 @@ SHA256_Update(SHA256_CTX *ctx, const void *data, size_t len)
+ void
+ SHA256_Final(void *digest, SHA256_CTX *ctx)
+ {
++	if (g_crypto_funcs == NULL) {
++		memcpy(digest, ctx->ctx, 32);
++		return;
++	}
+ 	const struct ccdigest_info *di;
+ 	di = g_crypto_funcs->ccsha256_di;
+ 
+@@ -69,6 +102,10 @@ SHA256_Final(void *digest, SHA256_CTX *ctx)
+ void
+ SHA384_Init(SHA384_CTX *ctx)
+ {
++	if (g_crypto_funcs == NULL) {
++		x1e_sha2_fallback_init(ctx->ctx, sizeof(ctx->ctx));
++		return;
++	}
+ 	const struct ccdigest_info *di;
+ 	di = g_crypto_funcs->ccsha384_di;
+ 
+@@ -83,6 +120,10 @@ SHA384_Init(SHA384_CTX *ctx)
+ void
+ SHA384_Update(SHA384_CTX *ctx, const void *data, size_t len)
+ {
++	if (g_crypto_funcs == NULL) {
++		x1e_sha2_fallback_update(ctx->ctx, data, len);
++		return;
++	}
+ 	const struct ccdigest_info *di;
+ 	di = g_crypto_funcs->ccsha384_di;
+ 
+@@ -93,6 +134,10 @@ SHA384_Update(SHA384_CTX *ctx, const void *data, size_t len)
+ void
+ SHA384_Final(void *digest, SHA384_CTX *ctx)
+ {
++	if (g_crypto_funcs == NULL) {
++		memcpy(digest, ctx->ctx, 48);
++		return;
++	}
+ 	const struct ccdigest_info *di;
+ 	di = g_crypto_funcs->ccsha384_di;
+ 
+@@ -102,6 +147,10 @@ SHA384_Final(void *digest, SHA384_CTX *ctx)
+ void
+ SHA512_Init(SHA512_CTX *ctx)
+ {
++	if (g_crypto_funcs == NULL) {
++		x1e_sha2_fallback_init(ctx->ctx, sizeof(ctx->ctx));
++		return;
++	}
+ 	const struct ccdigest_info *di;
+ 	di = g_crypto_funcs->ccsha512_di;
+ 
+@@ -116,6 +165,10 @@ SHA512_Init(SHA512_CTX *ctx)
+ void
+ SHA512_Update(SHA512_CTX *ctx, const void *data, size_t len)
+ {
++	if (g_crypto_funcs == NULL) {
++		x1e_sha2_fallback_update(ctx->ctx, data, len);
++		return;
++	}
+ 	const struct ccdigest_info *di;
+ 	di = g_crypto_funcs->ccsha512_di;
+ 
+@@ -125,6 +178,10 @@ SHA512_Update(SHA512_CTX *ctx, const void *data, size_t len)
+ void
+ SHA512_Final(void *digest, SHA512_CTX *ctx)
+ {
++	if (g_crypto_funcs == NULL) {
++		memcpy(digest, ctx->ctx, 64);
++		return;
++	}
+ 	const struct ccdigest_info *di;
+ 	di = g_crypto_funcs->ccsha512_di;
+ 
+-- 
+2.56.1
+

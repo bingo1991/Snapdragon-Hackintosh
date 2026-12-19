@@ -1,0 +1,76 @@
+# 0029: x1e-boot-wdog=<secs> early boot-hang auto-reset watchdog (disarm via sysctl debug.x1e_boot_wdog=0)
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+index 101da26..d9bc82c 100644
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -1138,6 +1138,46 @@ x1e_reboot_arm_watchdog(void)
+ 	printf("[x1e-reboot] armed shutdown watchdog (%u s)\n", secs);
+ }
+ 
++static thread_call_t x1e_boot_wd_call;
++static uint32_t x1e_boot_wd_secs = 0;
++static volatile int x1e_boot_wd_armed = 0;
++
++int x1e_boot_wdog_get(void);
++void x1e_boot_wdog_disarm(void);
++
++int
++x1e_boot_wdog_get(void)
++{
++	return __atomic_load_n(&x1e_boot_wd_armed, __ATOMIC_ACQUIRE);
++}
++
++void
++x1e_boot_wdog_disarm(void)
++{
++	if (__atomic_exchange_n(&x1e_boot_wd_armed, 0, __ATOMIC_ACQ_REL) != 0) {
++		if (x1e_boot_wd_call != NULL) {
++			thread_call_cancel(x1e_boot_wd_call);
++		}
++		printf("[x1e-boot-wdog] disarmed cleanly (was %u s)\n", x1e_boot_wd_secs);
++	}
++}
++
++static void
++x1e_boot_wd_cb(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
++{
++	if (__atomic_load_n(&x1e_boot_wd_armed, __ATOMIC_ACQUIRE) == 0) {
++		return;
++	}
++	printf("[x1e-boot-wdog] TIMEOUT (%u s) without disarm -> flushing klog & PSCI SYSTEM_RESET\n",
++	    x1e_boot_wd_secs);
++	if (x1e_klog_flush_fn != NULL) {
++		x1e_klog_flush_fn();
++	}
++	if (PE_halt_restart != NULL) {
++		PE_halt_restart(X1E_PE_RESTART_CPU);
++	}
++}
++
+ static void
+ x1e_reset_after_cb(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
+ {
+@@ -1151,6 +1191,23 @@ static void
+ x1e_reset_after_init(void)
+ {
+ 	x1e_shutdown_wd_call = thread_call_allocate(x1e_shutdown_wd_cb, NULL);
++	x1e_boot_wd_call = thread_call_allocate(x1e_boot_wd_cb, NULL);
++	uint32_t bwd_secs = 0;
++	if (x1e_boot_wd_call != NULL &&
++	    PE_parse_boot_argn("x1e-boot-wdog", &bwd_secs, sizeof(bwd_secs)) && bwd_secs > 0) {
++		if (bwd_secs < 60) {
++			bwd_secs = 60;
++		} else if (bwd_secs > 600) {
++			bwd_secs = 600;
++		}
++		x1e_boot_wd_secs = bwd_secs;
++		__atomic_store_n(&x1e_boot_wd_armed, 1, __ATOMIC_RELEASE);
++		uint64_t bwd_deadline = 0;
++		clock_interval_to_deadline(bwd_secs, NSEC_PER_SEC, &bwd_deadline);
++		thread_call_enter_delayed(x1e_boot_wd_call, bwd_deadline);
++		printf("[x1e-boot-wdog] armed boot-hang watchdog (%u s); disarm via sysctl debug.x1e_boot_wdog=0\n",
++		    bwd_secs);
++	}
+ 	uint32_t secs = 0;
+ 	if (!PE_parse_boot_argn("x1e-reset-after", &secs, sizeof(secs)) || secs == 0) {
+ 		return;

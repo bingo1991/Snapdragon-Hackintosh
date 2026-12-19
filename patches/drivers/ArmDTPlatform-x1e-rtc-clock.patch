@@ -1,0 +1,50 @@
+--- a/ArmDTPlatform/ArmDTPlatform.cpp
++++ b/ArmDTPlatform/ArmDTPlatform.cpp
+@@ -15,6 +15,7 @@
+ #include <IOKit/IOPlatformExpert.h>
+ #include <IOKit/IODeviceTreeSupport.h>
+ #include <IOKit/IOLib.h>
++#include <kern/clock.h>
+ #include <libkern/c++/OSData.h>
+ #include <libkern/c++/OSIterator.h>
+ #include <pexpert/pexpert.h>
+@@ -36,9 +37,13 @@
+   bool configure (IOService *provider) override;
+   const char *deleteList (void) override;
+   const char *excludeList (void) override;
++  long getGMTTimeOfDay (void) override;
++  void setGMTTimeOfDay (long secs) override;
+ private:
+   bool hasNVRAMProxy (IOService *provider);
+   bool createDeviceNubs (IOService *provider);
++  long fClockBaseSecs = 1796200000L; // 2026-12-02 UTC floor so codesign / System Information never see 1969
++  uint64_t fClockBaseAbs = 0;
+ };
+ 
+ OSDefineMetaClassAndStructors (ArmDTPlatform, IODTPlatformExpert)
+@@ -109,6 +114,25 @@
+   return true;
+ }
+ 
++long ArmDTPlatform::getGMTTimeOfDay (void)
++{
++  uint64_t now = mach_absolute_time ();
++  if (fClockBaseAbs == 0) {
++    fClockBaseAbs = now;
++  }
++  uint64_t ns = 0;
++  absolutetime_to_nanoseconds (now - fClockBaseAbs, &ns);
++  return fClockBaseSecs + static_cast<long> (ns / 1000000000ULL);
++}
++
++void ArmDTPlatform::setGMTTimeOfDay (long secs)
++{
++  if (secs > 1577836800L) { // ignore bogus pre-2020 resets
++    fClockBaseSecs = secs;
++    fClockBaseAbs = mach_absolute_time ();
++  }
++}
++
+ static void platformStageReset (void)
+ {
+   // PSCI SYSTEM_RESET via the same SMC conduit as the entry reset probe.

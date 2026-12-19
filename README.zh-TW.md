@@ -1,0 +1,132 @@
+<p align="center">
+  <img src="docs/assets/elite-circuit.webp" alt="Snapdragon X Elite" width="100%">
+</p>
+
+<h1 align="center">Snapdragon Hackintosh — ASUS Vivobook S 15</h1>
+
+<p align="center">
+  <b>在 ASUS Vivobook S 15 上直接開機進入 macOS 27，全程只用 Linux，不需要 Apple Silicon Mac</b><br>
+  S5507QAD · X1E-78-100 · 32 GB · Adreno X1-85 · 2880×1620 OLED · 無觸控螢幕 · 主動散熱
+</p>
+
+<p align="center">
+  <a href="README.md">简体中文</a> · <b>繁體中文</b> · <a href="README.en.md">English</a>
+</p>
+
+<p align="center">
+  <a href="docs/zh-TW/install.md">安裝教學</a> ·
+  <a href="docs/zh-TW/asus-vivobook-s15.md">ASUS 移植與 Linux-only 工作流程</a> ·
+  <a href="docs/zh-TW/architecture.md">運作原理</a> ·
+  <a href="docs/zh-TW/benchmarks.md">上游 Yoga 參考資料</a>
+</p>
+
+---
+
+> [!WARNING]
+> 這是實驗性軟體，依現狀提供。修改分割表、ESP 或離線 APFS 映像都可能導致無法開機或資料遺失，請只在已備份的備用機上嘗試。本儲存庫不包含或散布任何 Apple 系統檔案、IPSW、KDK、Apple/Qualcomm/ASUS 韌體或本機身分資料。
+
+## 這個分支是什麼
+
+本分支移植自 [sqlsec/Snapdragon-Hackintosh](https://github.com/sqlsec/Snapdragon-Hackintosh)。上游以 Lenovo Yoga Slim 7x（83ED）為已驗證基準；此分支把主要目標改為 **ASUS Vivobook S 15 S5507QAD**，並保留 Yoga 作回歸對照。
+
+開機鏈：
+
+```text
+原廠 UEFI → 內建 NVMe ESP 上的 UniXNU → DarwinBoot → XNU（EL1）+ ASUS 原生驅動 → launchd → WindowServer → 桌面
+```
+
+macOS 位於內建 NVMe 上獨立的 APFS/iSC 分割區。既有 Ubuntu、Windows 與開機檔案不遷移也不改寫；儲存庫政策仍為一次性 `BootNext`，預設不修改 `BootOrder`。
+
+## 核心特性：不需要 Apple Silicon Mac
+
+上游教學原本需要 Mac 製作系統碟，並編譯數個使用者空間元件。本分支已改為 Linux-only 工作流：
+
+1. 在 Linux 上直接解開自備 IPSW，拼出 APFS System/Data/Preboot、iSC 與 cryptex 佈局。
+2. 在 ASUS 的 aarch64 Ubuntu 上用 DroidVM 的 Darwin 工具鏈原生建置 XNU、Kernel Collection、UniXNU 與 DarwinBoot。
+3. 在 Linux 建置 arm64/arm64e Metal 外掛、音訊 HAL、Wi-Fi supplicant 與相機使用者空間，以連結樁及 ad-hoc CodeDirectory 處理簽署需求。
+4. 以 QEMU + `linux-apfs-rw` 離線檢查、寫入與修復未掛載的 APFS 卷宗；裝置內建的 `codesign` 只在開機後啟用本機延伸功能。
+5. 先在 QEMU 驗證真實 ESP 的 UniXNU → DarwinBoot → KC/ADT/trustcache 載入鏈，再回 ASUS 實機驗證硬體。
+
+完整的 Linux-only 步驟、限制與 ASUS 本機工作流程見 [ASUS 移植與 Linux-only 工作流程](docs/zh-TW/asus-vivobook-s15.md)。所有建置、部署、日誌擷取和 QEMU 驗證都在 ASUS 自身的 Ubuntu 中完成。
+
+## ASUS 目前狀態
+
+<p align="center">
+  <img src=".images/info.png" alt="ASUS Vivobook S 15 實機執行 macOS 27 的關於本機與系統資訊截圖" width="100%">
+</p>
+
+<p align="center">
+  <sub>ASUS Vivobook S 15 實機執行 macOS 27：產品名稱與 Qualcomm CPU 已顯示；相容性「名稱」欄位暫時保留 MacBook Pro。</sub>
+</p>
+
+標記：**實測** = ASUS 實機確認；**建置/模擬** = 已編譯與宿主測試但尚未在 ASUS 確認；**待驗** = 尚未完成；**未移植** = 後續工作。
+
+| 功能 | 狀態 | 說明 |
+| --- | :---: | --- |
+| Oryon CPU、3 叢集 12 核 | 實測 | 已進入 macOS 使用者空間與 WindowServer |
+| Adreno X1-85 GPU Native | 實測 | 預設第 1 項已可穩定進桌面，圖形加速可用 |
+| 32 GB 記憶體 | 實測 | 系統資訊顯示 32 GB |
+| 2880×1620 OLED 與顯示模式 | 部分實測 | 面板與 120 Hz 已實測；新的專用 ProductID、預設 1920×1080 與 16:9 HiDPI Override 已實作並部署，待重開驗證 |
+| 可見裝置名稱與 CPU 品牌 | 部分實測 | 「關於本機」大標題與系統資訊「晶片」已顯示 ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100；相容性「名稱」仍顯示 MacBook Pro，內部身分保留 MacBookPro17,1 |
+| 鍵盤與指標基本輸入 | 實測 | 修正 GENI I²C 串流後，ASUS 0B05:4543 鍵盤與指標可用；Fn/多媒體鍵、亮度/音量與鍵盤背光仍待修 |
+| 內建 NVMe APFS/iSC 啟動 | 實測 | p19 根卷、p20 iSC/日誌環；p1–p18 不改動 |
+| TimeSync / clocksyncd | 實測 | 設定 `timesync_local=0` 並清除不存在的 Apple PMU 溫度感測器映射後，WindowServer 可完成初始化；硬體 RTC 持久時間仍待接入 |
+| Wi-Fi（WCN7850） | 實測 | 可掃描並關聯 5 GHz 網路；首次開機偶有 `en0`/radio 競態，重新啟動後可恢復 |
+| 音訊（2× WSA884x） | 尚不可用 | 單 WSA 匯流排、左右聲道與共用重設 GPIO12 已適配，但 macOS 仍無實際聲音輸出，列為下一階段優先項 |
+| OV02C10 前鏡頭 | 尚不可用 | CSIPHY4 → 完整 CSID0 → IFE0 路徑已適配並經宿主模擬；穩定 KC 尚未完成實機取流與 CMIO 啟用 |
+| USB-C×2、USB-A×2、TF | 建置/模擬 | ASUS DWC3 拓撲已實作；完整周邊回歸待驗 |
+| 多檔 16:9 顯示模式 | 待驗證 | 預設邏輯 1920×1080，並提供 1024×576 到 2880×1620 的常用 16:9 HiDPI 檔位；待系統設定頁實測 |
+| ASUS 風扇/EC 遙測 | 未移植 | ASUS 建置已停用 Yoga EC，避免存取錯誤 I²C 位址 |
+| 隱私管理、定位、螢幕錄製權限 | 尚不可用（已定位） | SecurityPrivacyExtension 啟動後同步等待 `com.apple.communicationtrustd.service`，主執行緒卡在 `mach_msg2_trap`；TCC 資料庫與 `tccd` 運作正常 |
+| WorkBuddy、天氣等 App | 尚未排查完 | 啟動時仍會崩潰，已保留系統日誌待桌面穩定後逐項處理 |
+| 藍牙、睡眠/喚醒、外接顯示 | 待驗 | 不在目前確認的主路徑中 |
+
+> [!NOTE]
+> `radio request failed: -19` 是系統在 `en0` 尚未註冊前過早開啟 Wi‑Fi 所產生；驅動之後仍會到 stage 4，實際 Wi‑Fi 掃描與關聯已確認可用。這行代表首次開機競態，不是硬體故障。
+
+## 快速開始
+
+1. 準備已安裝 aarch64 Ubuntu 的 ASUS；所有建置、部署、日誌擷取和驗證都在該機的 Ubuntu 中完成，不需要第二台 Linux 或 Mac 主機。
+2. 備份 GPT、ESP 與開機項目。不要寫入韌體分割區，也不要複製 Yoga 的 `config/machine.env`。
+3. 把 DroidVM、macOS/iOS SDK、KDK、自備 IPSW 與 ASUS 韌體放入本機工作區；這些檔案都不入庫。
+4. 產生獨立身分並選擇 ASUS：
+
+```bash
+cp config/machine.env.example config/machine.env
+tools/gen-identity.py --machine asus-vivobook-s15
+tools/check-asus-env.sh
+```
+
+5. 在 Linux 建置系統碟、開機程式與 KC，建置使用者空間，再離線寫入目標 APFS 分割區。完整指令見[安裝教學](docs/zh-TW/install.md)。
+6. 只向內建 NVMe ESP 寫入 `EFI/UniXNU/`，建立或沿用獨立開機項目並設定一次性 `BootNext`。第 1 項為 GPU Native，第 2 項為 CPU 回退，Ubuntu/Windows 保持可鏈式啟動。
+
+## 儲存庫結構
+
+| 路徑 | 內容 |
+| --- | --- |
+| [docs/zh-TW/asus-vivobook-s15.md](docs/zh-TW/asus-vivobook-s15.md) | ASUS 硬體差異、目前進度、Linux-only 完整方法、驗證指令與本機 Ubuntu 工作流程 |
+| [config/unixnu-asus-vivobook-s15-nvme.toml](config/unixnu-asus-vivobook-s15-nvme.toml) | 內盤 ESP 的 ASUS 選單（GPU 預設、CPU 回退、Ubuntu/Windows 鏈式啟動） |
+| [config/unixnu-asus-vivobook-s15.toml](config/unixnu-asus-vivobook-s15.toml) | ASUS 獨立媒體/復原選單 |
+| [config/machine.env.example](config/machine.env.example) | 本機設定範本；預設 `asus-vivobook-s15` |
+| [tools/stage1-kc/](tools/stage1-kc/) | X1E 原生 kext 與 ASUS 音訊/相機/輸入/USB 適配 |
+| [tools/qemu-apfs-*.sh](tools/) | Linux 上經 QEMU 離線讀寫 APFS 的工具 |
+| [tools/apfs-repair-cloneinfo.py](tools/apfs-repair-cloneinfo.py) | 修復離線寫入後的 Data 卷 `cloneinfo_xid` |
+| [tools/build-xnucpu-metal-linux.py](tools/build-xnucpu-metal-linux.py) | 在 Linux 建置 `XnuCpuMetal.bundle` 的 arm64/arm64e slice |
+| [tools/stage4-native-metal/link-bundle-linux.py](tools/stage4-native-metal/link-bundle-linux.py) | 以 cctools 與連結樁在 Linux 建置原生 Adreno Metal 外掛 |
+| [patches/](patches/) | XNU、驅動與 GPU 修補 |
+
+## 貢獻與上游對照
+
+每項敘述請標明 ASUS 實測、宿主模擬、上游參考或推斷，並附上開機項目、雜湊與回退方式。GPU/顯示變更需說明是否保留已驗證的可開機佈局。三語文件請同步更新。
+
+Yoga Slim 7x 的歷史成績與最佳化紀錄保留在 [benchmarks](docs/zh-TW/benchmarks.md)，僅作上游參考，不是 ASUS Vivobook S 15 的實測結果。
+
+## 原倉庫與致謝
+
+本儲存庫 fork 自原始專案 [sqlsec/Snapdragon-Hackintosh](https://github.com/sqlsec/Snapdragon-Hackintosh)，原倉庫 Owner 為 [@sqlsec](https://github.com/sqlsec)。感謝原作者與上游貢獻者提供 Snapdragon X Elite macOS 開機、驅動與 Linux 建置基礎。
+
+本 fork 的原始碼樹、建置腳本、文件與預設設定均以 **ASUS Vivobook S 15 S5507QAD** 為主要目標，並保留 Linux-only 建置流程；Lenovo Yoga Slim 7x 僅作為上游參考與回歸基準。
+
+本專案亦建立在 UniXNU、DarwinBoot、Snapintosh、macOS-DroidVM、xnulinux、NativeMetal、Mesa 與 Apple 開源 XNU 之上；完整來源見 [NOTICE](NOTICE) 與 [tools/fetch-refs.sh](tools/fetch-refs.sh)。
+
+原創程式碼以 [MIT 授權](LICENSE) 發布；第三方檔案依其 MIT、BSD、APSL 或 GPL 條款。本儲存庫不含任何 Apple、Qualcomm 或 ASUS 二進位檔。

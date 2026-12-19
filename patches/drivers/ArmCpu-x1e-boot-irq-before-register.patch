@@ -1,0 +1,15 @@
+--- a/ArmCpu/ArmCpu.cpp
++++ b/ArmCpu/ArmCpu.cpp
+@@ -396,6 +396,12 @@ bool ArmCpu::start (IOService *provider)
+   }
+   cpuName = OSSymbol::withCStringNoCopy ("ARM architectural boot CPU");
+   if (cpuName == nullptr) { return false; }
++  // ml_processor_register() boots the boot CPU, which runs ArmCpu::initCPU()
++  // and enables the GIC/timer before this method gets a chance to set up the
++  // IOCPUInterruptController. Install the dispatch handler first, otherwise an
++  // IRQ arriving in that window calls a null cpu_data->interrupt_handler.
++  ml_install_interrupt_handler (this, static_cast<int> (logicalId), this,
++      reinterpret_cast<IOInterruptHandler> (&ArmCpu::dispatch), nullptr);
+   ml_processor_info_t info = {};
+   info.cpu_id = this;
+   info.phys_id = physical;

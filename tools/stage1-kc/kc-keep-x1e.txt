@@ -1,0 +1,57 @@
+# 阶段 1.3 裸机 KC 保留清单：xnulinux-dvm/configs/kc-keep.txt 去掉 VirtualMac 专用的 AppleVirtualPlatform / AppleVPKeyStore / AppleVPCredentialManager
+# （hosted 靠 XnuEAN 伪造 AppleNVMeEAN 才能用；裸机上 AppleVirtualPlatformXART 派生 xART 密钥会 panic）。依据：onepluspad-2pro-macos kernel/config/desktop-kc-keep.txt 同样不含这三个。
+com.apple.security.AppleImage4
+com.apple.driver.AppleMobileFileIntegrity
+com.apple.security.sandbox
+com.apple.security.quarantine
+com.apple.AppleSystemPolicy
+com.apple.kec.pthread
+com.apple.filesystems.apfs
+com.apple.AppleFSCompression.AppleFSCompressionTypeZlib
+com.apple.AppleFSCompression.AppleFSCompressionTypeDataless
+com.apple.iokit.IOHIDFamily
+com.apple.iokit.IOTimeSyncFamily
+com.apple.plugin.IOgPTPPlugin
+com.apple.driver.AppleDiskImages2
+com.apple.filesystems.hfs.kext
+com.apple.driver.AppleMultitouchDriver
+com.apple.driver.AppleTopCaseHIDEventDriver
+com.apple.iokit.IOBluetoothFamily
+com.apple.driver.driverkit.serial
+com.apple.iokit.IOSurface
+com.apple.iokit.IOGraphicsFamily
+com.apple.filesystems.lifs
+com.apple.iokit.IOMobileGraphicsFamily
+com.apple.iokit.IOAVFamily
+com.apple.driver.AppleVirtualPlatform
+com.apple.driver.AppleVPCredentialManager
+com.apple.driver.AppleVPKeyStore
+com.apple.driver.usb.AppleUSBCommon
+com.apple.iokit.IOUSBHostFamily
+com.apple.driver.usb.AppleUSBXHCI
+com.apple.driver.usb.AppleUSBHub
+com.apple.driver.usb.AppleUSBHostCompositeDevice
+com.apple.driver.usb.AppleUSBHostDeviceSupport
+com.apple.driver.usb.IOUSBHostHIDDevice
+com.apple.driver.usb.networking
+com.apple.driver.usb.cdc
+com.apple.driver.usb.cdc.ecm
+com.apple.driver.usb.cdc.ncm
+com.apple.driver.usb.ethernet.asix
+com.apple.driver.usb.realtek8153patcher
+com.apple.iokit.IOUSBMassStorageDriver
+# USB 存储 SCSI 块设备全栈（U 盘 / 移动硬盘 / JMS583 等）
+com.apple.iokit.IOStorageFamily
+com.apple.driver.AppleUSBMassStorageInterfaceNub
+com.apple.iokit.IOSCSIArchitectureModelFamily
+com.apple.iokit.IOSCSIBlockCommandsDevice
+com.apple.iokit.IOSCSIReducedBlockCommandsDevice
+com.apple.iokit.IOSCSIMultimediaCommandsDevice
+# USB 有线网卡 DriverKit / 属性合并（Realtek RTL8156/8151 2.5G 等）
+com.apple.iokit.IOUserEthernet
+com.apple.macos.driver.AppleUSBEthernetHost
+com.apple.driver.AppleUSBHostMergeProperties
+# USB 键鼠内核级 HID 驱动
+com.apple.driver.AppleHIDMouse
+com.apple.driver.AppleUSBHIDMouse
+com.apple.driver.AppleHIDKeyboard

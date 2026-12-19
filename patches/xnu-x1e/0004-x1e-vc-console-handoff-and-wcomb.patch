@@ -1,0 +1,96 @@
+From 049b64d80b7455c192de0a190ea077d8e23dda2a Mon Sep 17 00:00:00 2001
+From: sqlsec <25379234+sqlsec@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 10:06:23 -0400
+Subject: [PATCH] x1e: defer x1e_console_ready until vcattach, map fb WCOMB,
+ dump 16B panic str
+
+---
+ osfmk/arm/arm_init.c          |  3 +--
+ osfmk/console/video_console.c |  8 +++++++-
+ osfmk/kern/debug.c            | 19 +++++++++++++++----
+ 3 files changed, 23 insertions(+), 7 deletions(-)
+
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+index 389c5ce..de8cedd 100644
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -355,7 +355,7 @@ static volatile uint32_t *x1e_early_fb_va = NULL;
+ static uint64_t x1e_fb_pa = 0;
+ static uint32_t x1e_fb_stride_px = 0;
+ static volatile bool x1e_vm_done = false;
+-static volatile bool x1e_console_ready = false;
++volatile bool x1e_console_ready = false;
+ 
+ static volatile uint32_t *
+ x1e_get_fb_ptr(void)
+@@ -819,7 +819,6 @@ arm_init(
+ 	}
+ 	PE_create_console();
+ #if defined(BCM2837)
+-	x1e_console_ready = true;
+ 	x1e_draw_rect(x1e_early_fb_va, 300, 16, 0xFFCC44FFU); /* Purple: PE_create_console returned */
+ #endif
+ 	port_crumb = 6;
+diff --git a/osfmk/console/video_console.c b/osfmk/console/video_console.c
+index 15b5964..0e1c450 100644
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -2862,7 +2862,7 @@ initialize_screen(PE_Video * boot_vinfo, unsigned int op)
+ 			gc_acquired = TRUE;
+ 		} else {
+ 			if (makeMapping) {
+-#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM
++#if HAS_UCNORMAL_MEM || APPLEVIRTUALPLATFORM || defined(BCM2837)
+ 				/*
+ 				 * Framebuffers would normally use VM_WIMG_RT, which
+ 				 * io_map doesn't support.  However this buffer is set up
+@@ -3096,6 +3096,12 @@ vcattach(void)
+ 		}
+ 
+ 		initialize_screen(NULL, kPEAcquireScreen);
++#if defined(BCM2837)
++		extern volatile bool x1e_console_ready;
++		if (gc_enabled) {
++			x1e_console_ready = true;
++		}
++#endif
+ 
+ 		for (index = 0; index < msgbufp->msg_bufx; index++) {
+ 			if (msgbufp->msg_bufc[index] == '\0') {
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+index 42666a9..8cc23d9 100644
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1110,14 +1110,25 @@ panic(const char *str, ...)
+ 	extern void x1e_early_crash_screen(uint64_t tag, uint64_t v0, uint64_t v1, uint64_t v2, uint64_t v3);
+ 	extern volatile unsigned long long port_crumb;
+ 	if (x1e_is_early_boot()) {
+-		uint64_t msg8 = 0;
++		uint64_t msg8_1 = 0;
++		uint64_t msg8_2 = 0;
+ 		if (str != NULL) {
+-			for (int i = 0; i < 8 && str[i] != '\0'; i++) {
+-				msg8 = (msg8 << 8) | (uint8_t)str[i];
++			bool ended = false;
++			for (int i = 0; i < 8; i++) {
++				if (str[i] == '\0') {
++					ended = true;
++					break;
++				}
++				msg8_1 = (msg8_1 << 8) | (uint8_t)str[i];
++			}
++			if (!ended) {
++				for (int i = 8; i < 16 && str[i] != '\0'; i++) {
++					msg8_2 = (msg8_2 << 8) | (uint8_t)str[i];
++				}
+ 			}
+ 		}
+ 		x1e_early_crash_screen(0xFA00000000000000ULL | (uint64_t)port_crumb,
+-		    (uint64_t)(uintptr_t)__builtin_return_address(0), msg8, (uint64_t)(uintptr_t)str, 0);
++		    (uint64_t)(uintptr_t)__builtin_return_address(0), msg8_1, msg8_2, (uint64_t)(uintptr_t)str);
+ 	}
+ #endif
+ 	va_list panic_str_args;
+-- 
+2.56.1
+

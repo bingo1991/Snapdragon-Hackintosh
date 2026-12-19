@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.x1e.vt-encoderd</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/local/libexec/x1e-vt-encoderd</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>PathState</key>
+        <dict>
+            <key>/private/var/db/x1e-vtpv-disabled</key>
+            <false/>
+        </dict>
+    </dict>
+    <key>StandardErrorPath</key>
+    <string>/var/log/x1e-vt-encoderd.log</string>
+    <key>StandardOutPath</key>
+    <string>/var/log/x1e-vt-encoderd.log</string>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>Nice</key>
+    <integer>-5</integer>
+</dict>
+</plist>

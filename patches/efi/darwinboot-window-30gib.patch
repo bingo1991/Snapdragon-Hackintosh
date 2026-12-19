@@ -1,0 +1,107 @@
+--- a/DarwinBootPkg/Driver/WindowSize.h
++++ b/DarwinBootPkg/Driver/WindowSize.h
+@@ -3,7 +3,23 @@
+ #define DARWINBOOT_WINDOW_SIZE_H
+ // Allocation still requires one real conventional-memory run. This is a
+ // parser bound, never a declaration of available RAM or an allocation fallback.
++// Raised to 30 GiB for 32 GiB Snapdragon X Elite (X1E80100) platforms whose
++// contiguous ConventionalMemory run spans 0x880000000..0x1000000000.
++#define DARWIN_WINDOW_MAX   0x780000000ULL
++// Requests above 8 GiB may shrink to the largest contiguous 2 MiB-aligned run
++// when UEFI occupies pages near the top of DRAM, never shrinking below 8 GiB.
++#define DARWIN_WINDOW_FLOOR 0x200000000ULL
++
+ static inline int DarwinWindowSizeValid(unsigned long long size) {
+-  return size >= 0x10000000ULL && size <= 0x200000000ULL && !(size & 0x1fffffULL);
++  return size >= 0x10000000ULL && size <= DARWIN_WINDOW_MAX && !(size & 0x1fffffULL);
++}
++
++static inline unsigned long long DarwinWindowFit(unsigned long long request, unsigned long long avail) {
++  // Always leave at least 512 MiB free for UEFI DXE pool allocations before ExitBootServices.
++  unsigned long long usable = (avail > 0x20000000ULL) ? (avail - 0x20000000ULL) : 0;
++  unsigned long long fit = usable & ~0x1fffffULL;
++  if (usable >= request) { return request; }
++  if (request <= DARWIN_WINDOW_FLOOR || fit < DARWIN_WINDOW_FLOOR) { return 0; }
++  return fit;
+ }
+ #endif
+--- a/DarwinBootPkg/Driver/DarwinBoot.c
++++ b/DarwinBootPkg/Driver/DarwinBoot.c
+@@ -539,7 +539,7 @@
+ 
+ STATIC
+ EFI_STATUS
+-AllocateWindow (KERNEL *Kernel, UINT64 WindowSize, EFI_PHYSICAL_ADDRESS *Address)
++AllocateWindow (KERNEL *Kernel, UINT64 *WindowSizeInOut, EFI_PHYSICAL_ADDRESS *Address)
+ {
+   EFI_MEMORY_DESCRIPTOR *Map;
+   EFI_MEMORY_DESCRIPTOR *Descriptor;
+@@ -554,7 +554,12 @@
+   UINT64                BestStart;
+   UINT64                BestBytes;
+   UINT64                RunBytes;
++  UINT64                WindowSize;
++  UINT64                Fit;
++  UINT64                FitBytes;
++  UINT64                FitStart;
+ 
++  WindowSize = *WindowSizeInOut;
+   *Address = 0;
+   Map = NULL;
+   Capacity = 0;
+@@ -572,9 +577,46 @@
+     if (RunBytes > BestBytes) { BestBytes = RunBytes; BestStart = Descriptor->PhysicalStart; }
+     Candidate = ALIGN_VALUE (Descriptor->PhysicalStart, BLOCK_SIZE) + (Kernel->Base & (BLOCK_SIZE - 1));
+     if ((Candidate < Descriptor->PhysicalStart) || (End < Candidate) || (End - Candidate < WindowSize)) { continue; }
++    // XNU 0035 adopts memory below gPhysBase. Leave 256 MiB for DXE and
++    // retain the kernel's in-block offset when aligning the window down.
++    if ((WindowSize == DARWIN_WINDOW_FLOOR) && (RunBytes >= WindowSize + 0x20000000ULL)) {
++      UINT64 Bias = Kernel->Base & (BLOCK_SIZE - 1);
++      UINT64 Limit = End - 0x10000000ULL - WindowSize;
++      UINT64 High = ((Limit - Bias) & ~((UINT64)BLOCK_SIZE - 1)) + Bias;
++      if (High > Candidate) {
++        Status = gBS->AllocatePages (AllocateAddress, EfiLoaderCode, EFI_SIZE_TO_PAGES (WindowSize), &High);
++        if (!EFI_ERROR (Status)) {
++          *Address = High;
++          break;
++        }
++      }
++    }
+     Status = gBS->AllocatePages (AllocateAddress, EfiLoaderCode, EFI_SIZE_TO_PAGES (WindowSize), &Candidate);
+     if (!EFI_ERROR (Status)) { *Address = Candidate; break; }
+   }
++  if (EFI_ERROR (Status) && (WindowSize > DARWIN_WINDOW_FLOOR)) {
++    FitBytes = 0;
++    FitStart = 0;
++    for (Offset = 0; Offset + Stride <= Size; Offset += Stride) {
++      Descriptor = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)Map + Offset);
++      if ((Descriptor->Type != EfiConventionalMemory) || (Descriptor->NumberOfPages == 0)) { continue; }
++      End = RunEnd (Map, Size, Stride, Descriptor->PhysicalStart,
++                    Descriptor->PhysicalStart + EFI_PAGES_TO_SIZE (Descriptor->NumberOfPages));
++      Candidate = ALIGN_VALUE (Descriptor->PhysicalStart, BLOCK_SIZE) + (Kernel->Base & (BLOCK_SIZE - 1));
++      if ((Candidate < Descriptor->PhysicalStart) || (End < Candidate)) { continue; }
++      Fit = DarwinWindowFit (WindowSize, End - Candidate);
++      if (Fit > FitBytes) { FitBytes = Fit; FitStart = Candidate; }
++    }
++    if (FitBytes != 0) {
++      Candidate = FitStart;
++      Status = gBS->AllocatePages (AllocateAddress, EfiLoaderCode, EFI_SIZE_TO_PAGES (FitBytes), &Candidate);
++      if (!EFI_ERROR (Status)) {
++        Print (L"DARWINBOOT: window 0x%lx requested, 0x%lx taken (largest run) at 0x%lx\n", WindowSize, FitBytes, Candidate);
++        *Address = Candidate;
++        *WindowSizeInOut = FitBytes;
++      }
++    }
++  }
+   if (EFI_ERROR (Status)) {
+     CHAR16 Line[96];
+     UINTN  Row = 1;
+@@ -958,7 +1000,7 @@
+   if (EFI_ERROR (Status)) { goto Fail; }
+   RamdiskBytes = ALIGN_VALUE (KeepPacked ? Request->RamdiskSize : RamdiskExpandedSize, EFI_PAGE_SIZE);
+   if (ExcludedOffset == MAX_UINTN) {
+-    Status = AllocateWindow (&Kernel, WindowSize, &Address);
++    Status = AllocateWindow (&Kernel, &WindowSize, &Address);
+     Allocated = WindowSize;
+   } else {
+     PlaceImage (BLOCK_SIZE + (Kernel.Base & (BLOCK_SIZE - 1)), &Kernel, TreeSize, RamdiskBytes, TrustCacheSize, AddonSize, PolicySize, &Layout);

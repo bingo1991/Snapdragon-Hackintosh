@@ -1,0 +1,37 @@
+--- a/osfmk/arm64/proc_reg.h	2026-11-30 08:26:29.200570750 -0400
++++ b/osfmk/arm64/proc_reg.h	2026-12-08 07:17:44.780369497 -0400
+@@ -1167,18 +1167,18 @@
+ #define T0SZ_HW 17ULL
+ #endif
+ #define TCR_EL1_BASE \
+-	(TCR_IPS_VALUE | TCR_SH0_OUTER | TCR_ORGN0_WRITEBACK |         \
++	(TCR_IPS_VALUE | TCR_SH0_INNER | TCR_ORGN0_WRITEBACK |         \
+ 	 TCR_IRGN0_WRITEBACK | (T0SZ_HW << TCR_T0SZ_SHIFT) |          \
+-	 TCR_SH1_OUTER | TCR_ORGN1_WRITEBACK | \
++	 TCR_SH1_INNER | TCR_ORGN1_WRITEBACK | \
+ 	 TCR_IRGN1_WRITEBACK | (TCR_TG1_GRANULE_SIZE) |                 \
+ 	 TCR_TBI0_TOPBYTE_IGNORED | (TCR_TBID0_ENABLE) | TCR_E0PD_VALUE | \
+ 	 TCR_EL1_DTBI | TCR_EL1_ASID | TCR_EL1_EXTRA)
+ 
+ #if __ARM64_PMAP_SUBPAGE_L1__ && CONFIG_SPTM
+ #define TCR_EL1_BASE_BOOT \
+-	(TCR_IPS_VALUE | TCR_SH0_OUTER | TCR_ORGN0_WRITEBACK |         \
++	(TCR_IPS_VALUE | TCR_SH0_INNER | TCR_ORGN0_WRITEBACK |         \
+ 	 TCR_IRGN0_WRITEBACK | (T0SZ_EARLY_BOOT << TCR_T0SZ_SHIFT) |          \
+-	 TCR_SH1_OUTER | TCR_ORGN1_WRITEBACK | \
++	 TCR_SH1_INNER | TCR_ORGN1_WRITEBACK | \
+ 	 TCR_IRGN1_WRITEBACK | (TCR_TG1_GRANULE_SIZE) |                 \
+ 	 TCR_TBI0_TOPBYTE_IGNORED | (TCR_TBID0_ENABLE) | TCR_E0PD_VALUE | \
+ 	 TCR_EL1_DTBI | TCR_EL1_ASID | TCR_EL1_EXTRA)
+@@ -1858,7 +1858,10 @@
+ #define SH_NONE         0x0 /* Non shareable  */
+ #define SH_NONE         0x0 /* Device shareable */
+ #define SH_DEVICE       0x2 /* Normal memory Inner non shareable - Outer non shareable */
+-#define SH_OUTER_MEMORY 0x2 /* Normal memory Inner shareable - Outer shareable */
++/* X1E (M-1, 2026-12-08): Linux on the same X1E80100 maps normal memory Inner Shareable and walks tables Inner Shareable; XNU's
++ * Outer Shareable default measured 12.6 ns vs 7.8 ns for 8 MiB random access. Every normal-memory mapping here takes the Inner
++ * Shareable encoding (the name is kept so the many pmap / arm_vm_init call sites are unchanged). */
++#define SH_OUTER_MEMORY 0x3 /* X1E: Inner shareable (was 0x2, Outer shareable) */
+ #define SH_INNER_MEMORY 0x3 /* Normal memory Inner shareable - Outer non shareable */
+ 
+ #if HAS_MTE

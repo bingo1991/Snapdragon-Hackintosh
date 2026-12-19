@@ -1,0 +1,136 @@
+From: X1E Hackintosh <x1e@local>
+Subject: [PATCH] XnuCpuMetal: normalize lossless IO-surface row pitches
+
+WindowServer creates a 2880x1615 RGB10A8_2P_XR10 ('&b3a') IOSurface.  Its
+compressed accounting reports 16 tiled lines as one 184320-byte row
+(0x2d000).  XnuCpuMetal kept that row pitch, and syncToIOSurface scanned
+bpr * height (~297 MB) inside a ~23 MB mapping.  It also noticed that the
+linear minimum row fit the allocation without clamping the return value, so
+the oversized pitch still escaped the validity check.
+
+Undo the 16-line accounting for '&'-prefixed lossless formats when bpr / 16
+is a plausible plane row, keep plane 1 of b3a8 at one byte per pixel, and
+make the allocation clamp real.  Use the same normalized pitch for the
+IOSurface-backed texture used by the fast path, not just for the CPU sync
+fallback.
+---
+diff --git a/gpu/xnu-cpu-metal/src/xnu-cpu-metal-bundle/XnuCpuMetalPlugin.mm b/gpu/xnu-cpu-metal/src/xnu-cpu-metal-bundle/XnuCpuMetalPlugin.mm
+index 0eaf2d3..9f2124b 100644
+--- a/gpu/xnu-cpu-metal/src/xnu-cpu-metal-bundle/XnuCpuMetalPlugin.mm
++++ b/gpu/xnu-cpu-metal/src/xnu-cpu-metal-bundle/XnuCpuMetalPlugin.mm
+@@ -532,8 +532,45 @@ static NSUInteger xcmPixelFormatBpp(MTLPixelFormat fmt) {
+     }
+ }
+ 
++static size_t xcmIOSurfacePlaneBpp(uint32_t pf, NSUInteger plane, MTLPixelFormat fmt) {
++    // 'b3a8' / '&b3a' is the two-plane RGB10/XR10 + A8 surface (WindowServer's
++    // MTL format 550). Plane 1 is one byte per pixel even though Metal reports
++    // the combined format rather than an A8 view for that plane.
++    if ((pf == 0x62336138u || pf == 0x26623361u) && plane == 1) return 1;
++    return xcmPixelFormatBpp(fmt);
++}
++
++// '&'-prefixed lossless-compressed IOSurfaces account for AGX's tiled layout:
++// their reported pitch covers one 16-line tile row. Some Apple components
++// already describe the same surfaces with a linear pitch, so only undo the
++// accounting when bpr/16 is a plausible row for this plane and the allocation.
++static size_t xcmLosslessLinearRowBytes(uint32_t pf, NSUInteger plane, NSUInteger width, NSUInteger height,
++                                        MTLPixelFormat fmt, size_t bpr, size_t available) {
++    if ((pf >> 24) != '&' || bpr < 16u || (bpr % 16u) != 0u || !width || !height) return bpr;
++    const size_t linear = bpr / 16u;
++    const size_t bpp = xcmIOSurfacePlaneBpp(pf, plane, fmt);
++    const size_t minRow = (size_t)width * bpp;
++    const size_t maxRow = (((size_t)width + 15u) & ~(size_t)15u) * bpp + 64u;
++    if (linear < minRow || linear >= maxRow) return bpr;
++    if (available && linear > available / height) return bpr;
++    return linear;
++}
++
++// Keep an IOSurface plane view inside its allocation. The last padded row can
++// overhang just past allocSize, so prefer the padded width but fall back to
++// the exact linear row before giving up.
++static size_t xcmClampIOSurfaceRowBytes(uint32_t pf, NSUInteger plane, NSUInteger width, NSUInteger height,
++                                        MTLPixelFormat fmt, size_t bpr, size_t available) {
++    if (!available || !height || bpr <= available / height) return bpr;
++    const size_t minBpr = (size_t)width * xcmIOSurfacePlaneBpp(pf, plane, fmt);
++    const size_t paddedBpr = (minBpr + 63u) & ~(size_t)63u;
++    if (paddedBpr <= available / height) return paddedBpr;
++    if (minBpr <= available / height) return minBpr;
++    return 0;
++}
++
+ // Resolve linear base pointer and bytes-per-row for an IOSurface plane (while locked),
+-// treating '&'-prefixed lossless-compressed formats (&BGA, &b3a, &RhA, &R10, etc.) as linear
++// treating '&'-prefixed lossless-compressed formats (&BGA, &b3a, &RhA, &R10, etc.) as
+ // uncompressed rows and computing 64-byte aligned planes for 2-plane b3a8/&b3a when bpr==0.
+ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInteger width, NSUInteger height,
+                                     MTLPixelFormat fmt, void **outBase, size_t *outBpr) {
+@@ -544,9 +581,10 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
+     bool usePlane = (planeCount > 0 && plane < planeCount);
+     void *base = usePlane ? IOSurfaceGetBaseAddressOfPlane(surf, plane) : rootBase;
+     size_t bpr = usePlane ? IOSurfaceGetBytesPerRowOfPlane(surf, plane) : IOSurfaceGetBytesPerRow(surf);
++    const size_t reportedBpr = bpr;
++    const uint32_t pf = IOSurfaceGetPixelFormat(surf);
+ 
+     if (bpr == 0) {
+-        uint32_t pf = IOSurfaceGetPixelFormat(surf);
+         // 2-plane RGB10A8_2P_XR10 ('b3a8' or compressed '&b3a') reporting 0 plane row bytes.
+         if ((pf == 0x62336138u || pf == 0x26623361u) && plane < 2 && rootBase) {
+             size_t sw = IOSurfaceGetWidth(surf), sh = IOSurfaceGetHeight(surf);
+@@ -562,18 +600,26 @@ static bool xcmIOSurfacePlaneLayout(IOSurfaceRef surf, NSUInteger plane, NSUInte
+             bpr = IOSurfaceGetBytesPerRow(surf);
+         }
+         if (bpr == 0) {
+-            bpr = ((size_t)width * xcmPixelFormatBpp(fmt) + 63) & ~(size_t)63;
++            bpr = ((size_t)width * xcmIOSurfacePlaneBpp(pf, plane, fmt) + 63) & ~(size_t)63;
+         }
+     }
+     if (!base || bpr == 0) return false;
++
++    size_t available = 0;
+     if (rootBase && allocSz > 0) {
+         uintptr_t r = (uintptr_t)rootBase, b = (uintptr_t)base;
+-        if (b < r || (b - r) + bpr * (size_t)height > allocSz) {
+-            // Clamp to unaligned width*bpp if padded bpr slightly exceeds allocSz on last row.
+-            size_t minBpr = (size_t)width * xcmPixelFormatBpp(fmt);
+-            if (b < r || (b - r) + minBpr * (size_t)height > allocSz) return false;
+-        }
++        if (b < r || b - r > allocSz) return false;
++        available = allocSz - (size_t)(b - r);
+     }
++
++    // Normalize the IOSurface's tiled row accounting before validating or
++    // using the row pitch. Never normalize a pitch that was synthesized above.
++    if (reportedBpr) {
++        bpr = xcmLosslessLinearRowBytes(pf, plane, width, height, fmt, reportedBpr, available);
++    }
++
++    bpr = xcmClampIOSurfaceRowBytes(pf, plane, width, height, fmt, bpr, available);
++    if (!bpr) return false;
+     *outBase = base;
+     *outBpr = bpr;
+     return true;
+@@ -3112,9 +3158,21 @@ static XcmTexture *xcmNewTextureOverIOSurface(id self, MTLTextureDescriptor *des
+     size_t alloc = IOSurfaceGetAllocSize(surface), page = (size_t)getpagesize();
+     size_t planes = IOSurfaceGetPlaneCount(surface);
+     uint8_t *base = planes ? (uint8_t *)IOSurfaceGetBaseAddressOfPlane(surface, plane) : root;
+-    size_t bpr = planes ? IOSurfaceGetBytesPerRowOfPlane(surface, plane) : IOSurfaceGetBytesPerRow(surface);
++    const size_t reportedBpr = planes ? IOSurfaceGetBytesPerRowOfPlane(surface, plane) : IOSurfaceGetBytesPerRow(surface);
++    const uint32_t pf = IOSurfaceGetPixelFormat(surface);
++    size_t bpr = reportedBpr;
++    size_t available = 0;
++    if (root && base && (uintptr_t)base >= (uintptr_t)root && (uintptr_t)base - (uintptr_t)root <= alloc) {
++        available = alloc - (size_t)((uintptr_t)base - (uintptr_t)root);
++    }
++    if (bpr) {
++        bpr = xcmLosslessLinearRowBytes(pf, plane, desc.width, desc.height, desc.pixelFormat, reportedBpr, available);
++    } else {
++        bpr = ((size_t)desc.width * xcmIOSurfacePlaneBpp(pf, plane, desc.pixelFormat) + 63u) & ~(size_t)63u;
++    }
++    bpr = xcmClampIOSurfaceRowBytes(pf, plane, desc.width, desc.height, desc.pixelFormat, bpr, available);
+     IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, nullptr);
+-    if (!alloc || ((uintptr_t)root & (page - 1)) || (planes && plane >= planes) || base < root) return nil;
++    if (!alloc || !bpr || ((uintptr_t)root & (page - 1)) || (planes && plane >= planes) || base < root) return nil;
+     if (!root && plane) {
+         os_log_error(OS_LOG_DEFAULT, "XnuCpuMetal: surface %u has no address: no texture of its plane %lu", IOSurfaceGetID(surface), (unsigned long)plane);
+         return nil;

@@ -1,0 +1,74 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -2979,6 +2979,40 @@
+  *	<ex_imgact>:???			[anything an imgact can return]
+  *	EDEADLK				Process is being terminated
+  */
++#if defined(BCM2837)
++static bool k27_exec_denied(struct vnode *vp);
++/*
++ * k27-exec-stand-in=PATH (default /usr/local/libexec/x1e-absentd; after UniXNU's exec-stand-in, BSD-2-Clause-Patent): when that
++ * program exists, is a regular file owned by root and writable by no one else, a denied daemon's exec runs it instead, as the
++ * daemon's launchd job. It takes the job's Mach services and closes every connection, so a client gets "connection invalid" at
++ * once. With plain EPERM launchd retried the spawn every 10 s and kept the clients' requests queued for a daemon that never came:
++ * findmydeviced waited on mobileactivationd, so system_profiler SPHardwareDataType (System Information's Hardware overview) hung
++ * for 10-15 s in "Activation Lock Status check".
++ */
++static TUNABLE_STR(k27_exec_stand_in, 128, "k27-exec-stand-in", "/usr/local/libexec/x1e-absentd");
++
++static bool
++k27_exec_stand_in_present(vfs_context_t ctx)
++{
++	vnode_t vp = NULLVP;
++	struct vnode_attr va;
++	bool usable = false;
++
++	if (k27_exec_stand_in[0] != '/' || vnode_lookup(k27_exec_stand_in, 0, &vp, ctx) != 0) {
++		return false;
++	}
++	if (vnode_isreg(vp)) {
++		VATTR_INIT(&va);
++		VATTR_WANTED(&va, va_uid);
++		VATTR_WANTED(&va, va_mode);
++		usable = vnode_getattr(vp, &va, ctx) == 0 && VATTR_IS_SUPPORTED(&va, va_uid) &&
++		    VATTR_IS_SUPPORTED(&va, va_mode) && va.va_uid == 0 && (va.va_mode & (S_IWGRP | S_IWOTH)) == 0;
++	}
++	vnode_put(vp);
++	return usable;
++}
++#endif
++
+ static int
+ exec_activate_image(struct image_params *imgp)
+ {
+@@ -2987,6 +3021,9 @@
+ 	int error;
+ 	int resid;
+ 	int once = 1;   /* save SGUID-ness for interpreted files */
++#if defined(BCM2837)
++	int stood_in = 0;       /* the image was replaced by the k27-deny-exec stand-in */
++#endif
+ 	int i;
+ 	int itercount = 0;
+ 	proc_t p = vfs_context_proc(imgp->ip_vfs_context);
+@@ -3036,6 +3073,20 @@
+ 	imgp->ip_ndp = ndp;     /* successful namei(); call nameidone() later */
+ 	imgp->ip_vp = ndp->ni_vp;       /* if set, need to vnode_put() at some point */
+ 
++#if defined(BCM2837)
++	/* A daemon on the k27-deny-exec list runs as its stand-in when the board has one (k27_exec_stand_in above). */
++	if (!stood_in && k27_exec_denied(imgp->ip_vp) && k27_exec_stand_in_present(imgp->ip_vfs_context)) {
++		stood_in = 1;
++		nameidone(ndp);
++		vnode_put(imgp->ip_vp);
++		imgp->ip_vp = NULL;     /* already put */
++		imgp->ip_ndp = NULL;    /* already nameidone */
++		NDINIT(ndp, LOOKUP, OP_LOOKUP, FOLLOW | LOCKLEAF,
++		    UIO_SYSSPACE, CAST_USER_ADDR_T(k27_exec_stand_in), imgp->ip_vfs_context);
++		goto again;
++	}
++#endif
++
+ 	/*
+ 	 * Before we start the transition from binary A to binary B, make
+ 	 * sure another thread hasn't started exiting the process.  We grab

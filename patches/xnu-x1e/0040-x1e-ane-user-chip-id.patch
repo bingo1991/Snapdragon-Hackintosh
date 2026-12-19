@@ -1,0 +1,114 @@
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -49,6 +49,7 @@
+ #include <sys/kauth.h>
+ #include <sys/codesign.h>
+ #include <sys/code_signing.h>
++#include <sys/sysctl.h>
+ #include <vm/vm_kern_xnu.h>
+ 
+ #include <mach/sdt.h>
+@@ -3723,6 +3724,78 @@
+ }
+ 
+ 
++extern "C" void proc_selfname(char * buf, int size);
++
++#ifdef X1E_ANE_COMPAT
++static uint32_t x1e_ane_chipid_enable = 1;
++#else
++static uint32_t x1e_ane_chipid_enable = 0;
++#endif
++static uint32_t x1e_ane_chipid_hits = 0;
++
++SYSCTL_UINT(_debug, OID_AUTO, x1e_ane_chipid,
++    CTLFLAG_RW | CTLFLAG_LOCKED,
++    &x1e_ane_chipid_enable, 0,
++    "Return synthetic Apple chip-id on /chosen for non-desktop user processes");
++SYSCTL_UINT(_debug, OID_AUTO, x1e_ane_chipid_hits,
++    CTLFLAG_RD | CTLFLAG_LOCKED,
++    &x1e_ane_chipid_hits, 0,
++    "Count of synthetic /chosen chip-id lookups");
++
++/*
++ * Expose an Apple Silicon chip-id on IODeviceTree:/chosen to non-desktop
++ * user processes so Core ML / E5RT sees ANE support while WindowServer and
++ * core desktop compositing processes continue seeing the real 0xfe00 ADT value.
++ */
++static OSObject *
++x1e_copy_user_ane_chipid(IORegistryEntry * regEntry, const char * name)
++{
++	static const char * const desktopCoreProcs[] = {
++		"WindowServer",
++		"Dock",
++		"loginwindow",
++		"Finder",
++		"SystemUIServer",
++		"ControlCenter",
++		"WallpaperAgent",
++		"universalaccessd",
++	};
++
++	if (!x1e_ane_chipid_enable || !regEntry || !name || strcmp(name, "chip-id") != 0) {
++		return NULL;
++	}
++	if (current_task() == kernel_task) {
++		return NULL;
++	}
++	if (!gIODTPlane || !regEntry->inPlane(gIODTPlane)) {
++		return NULL;
++	}
++	const char * entryName = regEntry->getName(gIODTPlane);
++	if (!entryName || strcmp(entryName, "chosen") != 0) {
++		return NULL;
++	}
++	IORegistryEntry * parent = regEntry->copyParentEntry(gIODTPlane);
++	IORegistryEntry * grand = parent ? parent->copyParentEntry(gIODTPlane) : NULL;
++	bool isChosen = (grand == IORegistryEntry::getRegistryRoot());
++	OSSafeReleaseNULL(grand);
++	OSSafeReleaseNULL(parent);
++	if (!isChosen) {
++		return NULL;
++	}
++
++	char comm[64] = {0};
++	proc_selfname(comm, sizeof(comm));
++	for (size_t i = 0; i < sizeof(desktopCoreProcs) / sizeof(desktopCoreProcs[0]); ++i) {
++		if (strcmp(comm, desktopCoreProcs[i]) == 0) {
++			return NULL;
++		}
++	}
++
++	OSIncrementAtomic(reinterpret_cast<volatile SInt32 *>(&x1e_ane_chipid_hits));
++	const uint32_t chip_id = 0x00008132u;
++	return OSData::withBytes(&chip_id, sizeof(chip_id));
++}
++
+ static OSObject *
+ IOCopyPropertyCompatible(IORegistryEntry * regEntry, const char * name)
+ {
+@@ -3730,6 +3803,10 @@
+ 	OSObject     * compatProperties;
+ 	OSDictionary * props;
+ 
++	if ((obj = x1e_copy_user_ane_chipid(regEntry, name)) != NULL) {
++		return obj;
++	}
++
+ 	obj = regEntry->copyProperty(name);
+ 	if (obj) {
+ 		return obj;
+@@ -3895,8 +3972,11 @@
+ 	}
+ #endif
+ 
+-	obj = entry->copyProperty( property_name,
+-	    IORegistryEntry::getPlane( plane ), options );
++	obj = x1e_copy_user_ane_chipid(entry, property_name);
++	if (!obj) {
++		obj = entry->copyProperty( property_name,
++		    IORegistryEntry::getPlane( plane ), options );
++	}
+ 	if (!obj) {
+ 		return kIOReturnNotFound;
+ 	}

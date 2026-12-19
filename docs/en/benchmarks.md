@@ -1,0 +1,101 @@
+# Benchmarks and optimization (upstream Yoga reference)
+
+[简体中文](../zh-CN/benchmarks.md) · [繁體中文](../zh-TW/benchmarks.md) · **English**
+
+This page preserves upstream **Lenovo Yoga Slim 7x** measurements and the test method as a regression reference for the ASUS Vivobook S 15 port. The historical scores here are **not ASUS measurements**; ASUS does not yet have a stable 60 Hz GPU Native baseline. New ASUS PRs must be measured on ASUS and include before/after results (see [CONTRIBUTING.en.md](../../CONTRIBUTING.en.md)).
+
+## Best results to date (as of 2026-12-14, macOS 27.3 26C60)
+
+Upstream reference machine: Lenovo Yoga Slim 7x 83ED, X1E-78-100, 32 GB LPDDR5X-8448, on AC power, 90 Hz.
+
+### Geekbench 7.1
+
+| Test | macOS (this project) | Windows 11, same machine | Linux, same machine |
+| --- | ---: | ---: | ---: |
+| CPU single-core | **2,219** | 2,119 | — |
+| CPU multi-core | **16,025** | 14,967 | 12,404 |
+| GPU Metal | **20,999** | — | — |
+| GPU OpenCL | **15,984** | 15,910 | — |
+
+CPU results were measured on December 12. GPU scores are individual best runs from December 14. Metal used 5.52f. OpenCL used 5.52j with batching off and the camera briefly active, scoring about 0.5% above Windows on the same laptop.
+
+<a id="dec16"></a>
+
+### Hardware results from December 16
+
+These measurements come from several builds on the 32 GB Yoga Slim 7x 83ED.
+
+- **Compatibility kernel**. Build 5.57 used XNU 12377.121.6 with Darwin 27.3.0 compatibility and 26C60 drivers. One reset after the first boot remains unexplained. The same build reached the desktop on retry, all 94 loaded entries matched the KC and 21/21 pixel checks passed. On 5.59 both Live Text samples matched the then current reference in six runs each.
+- **Battery**. After a cold boot on 5.55d, health read Normal, maximum capacity was visible and `powerd` restored the 80% stop and 75% resume thresholds. With PowerLog enabled and SMC polling disabled, `PerfPowerServices` averaged 0.013% CPU over 301 seconds and battery records appeared. The 24-hour chart and repeated lid sleep cycles await verification.
+- **Camera**. A real scene yielded 294 frames in 10 seconds. The CMIO extension delivered frames to Photo Booth and FaceTime. In two shutter cycles in Photo Booth on 5.52k the sensor powered down, the light went off and the stream went black. Reopening restored capture. Call quality and image quality await verification.
+- **Hexagon**. The `cr_td` detection stage took 53.7 ms. After AIR metadata caching, warm median Live Text times on two images were 837 / 818 ms. Moving `cj_v3` W450 and W1000 to the NPU brought these to 832 / 816 ms. Both outputs differed from the reference and still had recognition errors. The Live Text times cover the entire mixed pipeline.
+
+### Microbenchmarks and smoothness
+
+| Metric | Result | Reference |
+| --- | ---: | --- |
+| GPU memory bandwidth (`BENCH_BW_VEC4`) | **97.05 GB/s** | Linux Mesa on the same machine: 74.69 GB/s |
+| CPU memory bandwidth | **115.2 GB/s** | On par with Win11 |
+| GPU SGEMM 1024 | **~97 GFLOPS** | — |
+| Safari frosted-glass window drag (90 Hz) | **avg 90.02 FPS**, 1% low 87.58 FPS, 0% of frames > 16 ms | Full rate is 90 FPS |
+| Window drag while Maps and Photos cold-launch | **avg 86.35 FPS** | — |
+| `pixel_regression` | **21/21 pass** | Golden images rendered on an Apple M1 Max |
+
+## Optimization history
+
+| Optimization | Before | After | Gain |
+| --- | ---: | ---: | ---: |
+| Per-cluster CPU DVFS + TSENS thermal control + memory-latency tuning (multi-core) | 13,242 | 16,025 | +21% |
+| CPU single-core | 2,042 | 2,219 | +8.7% |
+| Native Adreno Metal (replacing CPU software rendering) + GMU bandwidth vote + GPU LLCC + SMMU ACTLR | Metal 4,641 | 13,226 | +185% |
+| Fixed GMU LPDDR5x-8448 bandwidth vote | GPU BW 49.72 GB/s | 81.31 GB/s | +63.5% |
+| CPUCP SCMI MEMLAT lifts the memory-bandwidth wall | CPU BW 48.4 GB/s | 115.2 GB/s | +138% |
+| Same change, GPU side | GPU BW 81.31 GB/s | 97.05 GB/s | +19% |
+| NativeAdrenoMetalV2 compiler and runtime (`v31`–`v59`: structured control flow, native 8-bit loads/stores, loop strength reduction, UBO division specialization, large slab pools, read-only texture loop unrolling) | Metal 13,226 | 20,619 | +55.9% |
+| Same (OpenCL) | OpenCL 10,212 | 15,427 | +51.1% |
+| Display submit path and CoreAnimation pacing | Dropped frames dragging during Maps cold launch | 70% fewer dropped frames | — |
+
+## Test method
+
+### Ground rules
+
+1. On AC power with the battery above 80%. The table above was measured at Yoga's 90 Hz mode; new ASUS measurements use the currently verified 60 Hz GOP `macOS 27 (native GPU)` path and must state the actual refresh rate.
+2. **Wait 5 minutes** after reaching the desktop so background work such as Spotlight indexing finishes. Close every app except Terminal.
+3. Run each test **at least 3 times and report the median**. Include the model, RAM, macOS version and the commit you tested.
+4. Take both sets of numbers on **the same machine under the same conditions**: `main` first, then your branch.
+
+### Geekbench 7
+
+```bash
+/Applications/Geekbench\ 7.app/Contents/Resources/geekbench7 --cpu
+```
+
+```bash
+/Applications/Geekbench\ 7.app/Contents/Resources/geekbench7 --gpu Metal
+```
+
+```bash
+/Applications/Geekbench\ 7.app/Contents/Resources/geekbench7 --gpu OpenCL
+```
+
+Include the Geekbench Browser result links.
+
+### One-shot suite
+
+From the Linux dev machine, run the full suite over SSH (system info, GPU microbenchmarks, HiDPI modes, Safari window drag, optional Geekbench). The target needs Remote Login enabled and must allow `sudo -n sysctl`:
+
+```bash
+X1E_LAB_KEY=~/.ssh/id_ed25519 tools/perf-suite/run-full-benchmark.sh results/my-change --target user@asus.local --with-gb7
+```
+
+The `sysinfo.txt`, `microbench-*.txt` and drag JSON files in the output folder are the raw data your PR should attach.
+
+### Smoothness (frame pacing)
+
+- `tools/frame-pacing/`: measures frame intervals in a browser (`frame-pacing.html`) and builds a report (`report.py`).
+- `tools/perf-suite/ui_smoothness_6layer.py`: p50 / p95 / p99 for each layer, from input through compositing to display.
+- The key numbers are **average FPS, 1% low, and the share of frames over 16 ms**. At 90 Hz each frame has an 11.11 ms budget.
+
+### Correctness
+
+If your change touches the GPU or display, also run `tools/stage4-native-metal/probes/pixel_regression.m`; it must pass 21/21. A PR that raises scores but breaks rendering will not be accepted.

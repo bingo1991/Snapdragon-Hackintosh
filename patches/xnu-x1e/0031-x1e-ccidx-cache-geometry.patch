@@ -1,0 +1,105 @@
+diff --git i/osfmk/arm/cpuid.c w/osfmk/arm/cpuid.c
+index 2b838e7..331c4a8 100644
+--- i/osfmk/arm/cpuid.c
++++ w/osfmk/arm/cpuid.c
+@@ -411,6 +411,25 @@ arm_mvfp_info(void)
+ }
+ 
+ 
++
++static inline void
++x1e_decode_ccsidr(uint32_t *out_linesz, uint32_t *out_assoc, uint32_t *out_numsets, uint32_t *out_ctype)
++{
++	uint64_t mmfr2 = 0, ccsidr = 0;
++	__asm__ volatile ("mrs %0, ID_AA64MMFR2_EL1" : "=r" (mmfr2));
++	__asm__ volatile ("mrs %0, CCSIDR_EL1" : "=r" (ccsidr));
++	*out_linesz = 4u * (1u << ((uint32_t)(ccsidr & 0x7ULL) + 2u));
++	if (((mmfr2 >> 20) & 0xFULL) == 1ULL) {
++		*out_assoc = (uint32_t)((ccsidr >> 3) & 0x1FFFFFULL) + 1u;
++		*out_numsets = (uint32_t)((ccsidr >> 32) & 0xFFFFFFULL) + 1u;
++		*out_ctype = 0x4u;
++	} else {
++		*out_assoc = (uint32_t)((ccsidr >> 3) & 0x3FFULL) + 1u;
++		*out_numsets = (uint32_t)((ccsidr >> 13) & 0x7FFFULL) + 1u;
++		*out_ctype = (uint32_t)((ccsidr >> 28) & 0xFULL);
++	}
++}
++
+ void
+ do_cacheid(void)
+ {
+@@ -444,11 +463,12 @@ do_cacheid(void)
+ 	/* Select L1 data/unified cache */
+ 
+ 	machine_write_csselr(CSSELR_L1, CSSELR_DATA_UNIFIED);
+-	arm_cache_ccsidr_info.value = machine_read_ccsidr();
++	uint32_t x1e_lsz = 64, x1e_assoc = 1, x1e_nsets = 1, x1e_ctype = 0x4;
++	x1e_decode_ccsidr(&x1e_lsz, &x1e_assoc, &x1e_nsets, &x1e_ctype);
+ 
+ 	cpuid_cache_info_p->c_unified = (arm_cache_clidr_info.bits.Ctype1 == 0x4) ? 1 : 0;
+ 
+-	switch (arm_cache_ccsidr_info.bits.c_type) {
++	switch (x1e_ctype) {
+ 	case 0x1:
+ 		cpuid_cache_info_p->c_type = CACHE_WRITE_ALLOCATION;
+ 		break;
+@@ -465,14 +485,14 @@ do_cacheid(void)
+ 		cpuid_cache_info_p->c_type = CACHE_UNKNOWN;
+ 	}
+ 
+-	cpuid_cache_info_p->c_linesz = 4 * (1 << (arm_cache_ccsidr_info.bits.LineSize + 2));
+-	cpuid_cache_info_p->c_assoc = (arm_cache_ccsidr_info.bits.Assoc + 1);
++	cpuid_cache_info_p->c_linesz = x1e_lsz;
++	cpuid_cache_info_p->c_assoc = x1e_assoc;
+ 
+ 	/* I cache size */
+-	cpuid_cache_info_p->c_isize = (arm_cache_ccsidr_info.bits.NumSets + 1) * cpuid_cache_info_p->c_linesz * cpuid_cache_info_p->c_assoc;
++	cpuid_cache_info_p->c_isize = x1e_nsets * cpuid_cache_info_p->c_linesz * cpuid_cache_info_p->c_assoc;
+ 
+ 	/* D cache size */
+-	cpuid_cache_info_p->c_dsize = (arm_cache_ccsidr_info.bits.NumSets + 1) * cpuid_cache_info_p->c_linesz * cpuid_cache_info_p->c_assoc;
++	cpuid_cache_info_p->c_dsize = x1e_nsets * cpuid_cache_info_p->c_linesz * cpuid_cache_info_p->c_assoc;
+ 
+ 
+ 	if ((arm_cache_clidr_info.bits.Ctype3 == 0x4) ||
+@@ -485,11 +505,12 @@ do_cacheid(void)
+ 			/* Select L2 data cache */
+ 			machine_write_csselr(CSSELR_L2, CSSELR_DATA_UNIFIED);
+ 		}
+-		arm_cache_ccsidr_info.value = machine_read_ccsidr();
++		uint32_t x1e_l2_lsz = 64, x1e_l2_assoc = 1, x1e_l2_nsets = 1, x1e_l2_ctype = 0x4;
++		x1e_decode_ccsidr(&x1e_l2_lsz, &x1e_l2_assoc, &x1e_l2_nsets, &x1e_l2_ctype);
+ 
+-		cpuid_cache_info_p->c_linesz = 4 * (1 << (arm_cache_ccsidr_info.bits.LineSize + 2));
+-		cpuid_cache_info_p->c_assoc = (arm_cache_ccsidr_info.bits.Assoc + 1);
+-		cpuid_cache_info_p->c_l2size = (arm_cache_ccsidr_info.bits.NumSets + 1) * cpuid_cache_info_p->c_linesz * cpuid_cache_info_p->c_assoc;
++		cpuid_cache_info_p->c_linesz = x1e_l2_lsz;
++		cpuid_cache_info_p->c_assoc = x1e_l2_assoc;
++		cpuid_cache_info_p->c_l2size = x1e_l2_nsets * cpuid_cache_info_p->c_linesz * cpuid_cache_info_p->c_assoc;
+ 		cpuid_cache_info_p->c_inner_cache_size = cpuid_cache_info_p->c_dsize;
+ 		cpuid_cache_info_p->c_bulksize_op = cpuid_cache_info_p->c_l2size;
+ 
+@@ -507,7 +528,7 @@ do_cacheid(void)
+ 		 * TODO: Are there any special considerations for our unusual
+ 		 * cache geometries (3MB)?
+ 		 */
+-		vm_cache_geometry_colors = ((arm_cache_ccsidr_info.bits.NumSets + 1) * cpuid_cache_info_p->c_linesz) / PAGE_SIZE;
++		vm_cache_geometry_colors = (x1e_l2_nsets * cpuid_cache_info_p->c_linesz) / PAGE_SIZE;
+ 		kprintf(" vm_cache_geometry_colors: %d\n", vm_cache_geometry_colors);
+ 	} else {
+ 		cpuid_cache_info_p->c_l2size = 0;
+@@ -518,11 +539,10 @@ do_cacheid(void)
+ 
+ 	if (cpuid_cache_info_p->c_unified == 0) {
+ 		machine_write_csselr(CSSELR_L1, CSSELR_INSTR);
+-		arm_cache_ccsidr_info.value = machine_read_ccsidr();
+-		uint32_t c_linesz = 4 * (1 << (arm_cache_ccsidr_info.bits.LineSize + 2));
+-		uint32_t c_assoc = (arm_cache_ccsidr_info.bits.Assoc + 1);
++		uint32_t c_linesz = 64, c_assoc = 1, c_nsets = 1, c_ctype = 0x4;
++		x1e_decode_ccsidr(&c_linesz, &c_assoc, &c_nsets, &c_ctype);
+ 		/* I cache size */
+-		cpuid_cache_info_p->c_isize = (arm_cache_ccsidr_info.bits.NumSets + 1) * c_linesz * c_assoc;
++		cpuid_cache_info_p->c_isize = c_nsets * c_linesz * c_assoc;
+ 	}
+ 
+ 	if (cpuid_cache_info_p == cpuid_cache_info_boot_cpu) {

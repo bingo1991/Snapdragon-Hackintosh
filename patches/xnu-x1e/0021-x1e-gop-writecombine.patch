@@ -1,0 +1,15 @@
+Allow true Normal Non-Cacheable (CACHE_ATTRINDX_WRITECOMB) mapping for the X1E80100
+UEFI GOP framebuffer (0xe4800000..0xe6c00000) instead of downgrading to DEVICE_GRE.
+
+diff --git a/osfmk/arm/pmap/pmap.c b/osfmk/arm/pmap/pmap.c
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -6056,7 +6056,7 @@ pmap_get_arm_pte_attr(
+ 		pte |= ARM_PTE_NX | ARM_PTE_PNX;
+ 		break;
+ 	case VM_WIMG_WCOMB:
+-		if (is_dram_addr(pa)) {
++		if (is_dram_addr(pa) || (pa >= 0xe4800000ULL && pa < 0xe6c00000ULL)) {
+ 			pte = ARM_PTE_ATTRINDX(CACHE_ATTRINDX_WRITECOMB);
+ 		} else {
+ #if HAS_FEAT_XS

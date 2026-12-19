@@ -1,0 +1,285 @@
+# ASUS Vivobook S 15 port and Linux-only workflow
+
+[简体中文](../zh-CN/asus-vivobook-s15.md) · [繁體中文](../zh-TW/asus-vivobook-s15.md) · **English**
+
+Status date: 2026-12-19. Target: **ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / no touchscreen / active cooling**.
+
+The core optimization of this fork is that **neither system-disk construction nor userland builds require an extra Apple Silicon Mac**. “Measured” below means verified on ASUS or its Linux host; “built/simulated” means compiled or host-tested but not yet confirmed on ASUS hardware.
+
+## 1. Current status
+
+<p align="center">
+  <img src="../../.images/info.png" alt="About This Mac and System Information on an ASUS Vivobook S 15 running macOS 27" width="100%">
+</p>
+
+<p align="center">
+  <sub>ASUS Vivobook S 15 running macOS 27: the product name and Qualcomm CPU are visible; the compatibility Name field remains MacBook Pro for now.</sub>
+</p>
+
+| Item | Evidence | Result |
+| --- | :---: | --- |
+| GPU Native reaches desktop | ASUS measured | Default entry 1 reaches the desktop with graphics acceleration |
+| 32 GB memory | ASUS measured | System Information reports 32 GB |
+| 2880×1620 OLED and display modes | Partly measured | Panel and 120 Hz are measured; the dedicated ProductID, 1920×1080 default and 16:9 HiDPI override are implemented and deployed, pending a reboot check |
+| Visible device/CPU branding | Partly measured | The About This Mac title and System Information Chip field show ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100; the compatibility Name field still shows MacBook Pro and the internal identity remains MacBookPro17,1 |
+| Internal NVMe p19/p20 boot | ASUS measured | p19 APFS root and p20 iSC; p1–p18 untouched |
+| Keyboard and pointer | ASUS measured | GENI I²C streaming fix makes basic keyboard and pointer input usable; Fn/media keys, brightness/volume and keyboard backlight remain broken |
+| TimeSync / clocksyncd | ASUS measured | `timesync_local=0` plus clearing the absent Apple PMU temperature-sensor mapping lets WindowServer initialize; persistent hardware RTC time is not wired yet |
+| Wi-Fi | ASUS measured | Scans and associates with a 5 GHz network; an occasional first-boot `en0`/radio race requires a restart |
+| Audio | Not working | ASUS one WSA bus, 2× WSA884x, shared GPIO12 reset and stereo are adapted, but macOS still has no real audio output |
+| Camera | Not working | OV02C10 → CSIPHY4 → full CSID0 → IFE0 is adapted and host-simulated; stable KC does not yet activate hardware capture or CMIO |
+| USB-C×2 / USB-A×2 / TF | Built | ASUS DWC3 topology implemented; full peripheral regression incomplete |
+| Multi-step 16:9 display modes | Pending | Logical 1920×1080 is the default, with common 16:9 HiDPI modes from 1024×576 through 2880×1620 available for validation in System Settings |
+| ASUS fan/EC | Not ported | Yoga EC access disabled; ASUS fan has not been read |
+| Privacy, Location and Screen Recording settings | Not working (root cause found) | SecurityPrivacyExtension blocks after launch waiting synchronously for `com.apple.communicationtrustd.service`; the TCC database and `tccd` are healthy |
+| WorkBuddy, Weather and other apps | Under investigation | Launch crashes remain; system logs are retained for follow-up |
+| Bluetooth, sleep/wake, external display | Pending | Outside the currently verified main path |
+
+> [!NOTE]
+> `radio request failed: -19` is the startup race when the system requests radio-on before `en0` has registered. The driver later prints `radio on applied` and reaches stage 4; it is not evidence of failed Wi‑Fi hardware.
+
+The key 2026-12-19 boot fix: `timesync_local=0` allowed `IOTimeSyncClockManager` to register, but the `MacBookPro17,1` target type `J293` is mapped by Apple's `IOgPTPPlugin` to the absent `PMU tdev7` HID temperature sensor, which made `IOTimeSyncgPTPManager::start` abort. Clearing that platform-specific `TemperatureSensor` map during KC assembly makes gPTP/clocksyncd register and allows the GPU Native default entry to reach the desktop. Wall-clock time is still seeded by a fixed value; reading PMK8350 RTC plus the UEFI `RTCInfo` offset remains pending.
+
+## 2. Hardware differences from upstream Yoga
+
+| Subsystem | ASUS S5507QAD | Upstream Yoga Slim 7x |
+| --- | --- | --- |
+| Panel | 2880×1620, 340×190 mm, no notch or touch; multi-step HiDPI modes implemented, pending reboot confirmation | 2944×1840, 90 Hz, touch and notch |
+| Keyboard | GENI `0x00B94000`, address `0x3A`, 0B05:4543, HID reports `0x36/0x37` | GENI `0x00B80000`, 048D:8987, `0x32/0x33` |
+| Touchpad | GENI `0x00B80000`, address `0x15`, 093A:3016, desc reg `0x01` | Same bus, address `0x2C`, desc reg `0x20` |
+| Touchscreen | Absent on this SKU; no ADT node | Goodix 27C6:0123 |
+| USB | MP `0x0A400000` (two right USB-A), C0 `0x0A600000`, C1 `0x0A800000`, TF `0x0A200000` | Upstream three-controller table |
+| Audio | One WSA bus `0x06B10000`; WSA884x dev2=left, dev1=right; shared active-low reset GPIO12; stereo mask `0x3` | Two WSA buses, four channels |
+| Camera | OV02C10 on CCI1/i2c1 `0x36` → CSIPHY4 → full CSID0 → IFE0 RDI0; no shutter GPIO99 or privacy LED GPIO110 | CSID-lite0 → IFE-lite0; shutter/LED |
+| Firmware path | `qcom/x1e80100/ASUSTeK/vivobook-s15/` | `LENOVO/83ED/` |
+| Cooling | Hardware has an active fan, but ASUS EC protocol is not ported | Yoga EC reader verified |
+
+ASUS ADT data lives in `MACHINES["asus-vivobook-s15"]` in `tools/stage1-kernel/build_x1e_adt.py`; compile-time macros live in `tools/stage1-kc/X1EMachineDefs.h`; `X1E_MACHINE=asus-vivobook-s15` selects them.
+
+## Linux-only system disk construction
+
+The upstream Mac dependency exists because Apple Installer creates the iSC/Preboot/Data layout. This fork replaces that step with auditable Linux operations. The following recipe booted ASUS hardware with 27.2 components; it is not an unverified one-command claim.
+
+### Inputs and boundaries
+
+Required:
+
+- a self-supplied, verified UniversalMac IPSW;
+- outputs from DVM `scripts/product.py inputs`;
+- `apfsprogs`, `linux-apfs-rw`, QEMU and a Linux kernel able to run `linux-apfs-rw`;
+- operations only on unmounted image files or dedicated APFS/iSC partitions.
+
+Do not mount several APFS volumes simultaneously and write through the host `linux-apfs-rw`. The ASUS build used QEMU with `linux-apfs-rw`, one volume mounted at a time.
+
+### 1. Components and trustcache
+
+```bash
+cd "$WORKSPACE/xnulinux-dvm"
+python3 scripts/product.py inputs
+
+cd "$WORKSPACE/Snapdragon-Hackintosh"
+tools/build-trustcache.py --ipsw "$WORKSPACE/deps/ipsw/<your>.ipsw"
+```
+
+`artifacts/27.2/` must contain `os.raw`, decrypted SystemOS/AppOS DMGs and root hashes. The trustcache must match the final system disk version.
+
+### 2. Main APFS container
+
+Grow the original OS container to 55 GiB and add Data in the System volume group plus Preboot, VM and Update:
+
+```bash
+cd "$WORKSPACE"
+cp --sparse=always xnulinux-dvm/artifacts/27.2/os.raw deps/work/main.apfs
+truncate -s 55G deps/work/main.apfs
+python3 xnulinux-dvm/scripts/apfs-add-volumes.py add deps/work/main.apfs \
+  --grow-to $((55 * 1024 * 1024 * 1024)) --group-with 0 \
+  Data:D Preboot:B VM:V Update:E
+```
+
+Copy `System/Library/Templates/Data/` into Data, preserving numeric ownership `0:0`/`0:80` and permissions. QEMU APFS tools add users, debug settings and offline components later.
+
+### 3. Bootable cryptex layout
+
+Placing SystemOS only at `Preboot/<BOOT_UUID>/cryptex1/current/os.dmg` failed on ASUS:
+
+```text
+shared cache not found: root = system volume, path = System/Library/dyld/
+ignition boot failed: 19
+```
+
+The working ASUS layout is:
+
+1. merge decrypted `Cryptex1,SystemOS` into `System` so `/System/Library/dyld/` exists before ignition;
+2. create `Preboot/Cryptexes/OS -> /`;
+3. place `Cryptex1,AppOS` in `Preboot/Cryptexes/App`;
+4. create `Preboot/com.apple.security.cryptexd/Cryptexes`;
+5. rename the old `Preboot/<BOOT_UUID>/cryptex1` to `cryptex1.disabled` for evidence/rollback.
+
+Finish with `apfsck`. This layout is an ASUS measurement; re-check ignition behavior after changing macOS builds.
+
+### 4. iSC container
+
+```bash
+cd "$WORKSPACE/deps/work"
+truncate -s 1536M isc.apfs
+unshare -r "$WORKSPACE/xnulinux-dvm/sources/apfsprogs/mkapfs/mkapfs" \
+  -L xART isc.apfs 393216
+python3 "$WORKSPACE/Snapdragon-Hackintosh/tools/apfs-set-role.py" isc.apfs xART 0x100
+python3 "$WORKSPACE/xnulinux-dvm/scripts/apfs-add-volumes.py" add isc.apfs \
+  iSCPreboot:B Hardware:H
+"$WORKSPACE/xnulinux-dvm/sources/apfsprogs/apfsck/apfsck" isc.apfs
+```
+
+Use a 2 GiB GPT iSC partition: the first 1536 MiB hold the container and the tail includes the 1 MiB kernel log ring. `apfsck` must return 0.
+
+### 5. GPT and writing
+
+On the current ASUS disk, p1–p18 remain untouched and only new free space is used:
+
+- p19: Apple APFS, 253 GiB;
+- p20: Apple Silicon boot/iSC, 2 GiB.
+
+Confirm `sgdisk -p`, the backup and `lsblk` agree before writing:
+
+```bash
+sudo dd if="$IMAGE" of="$TARGET_PARTITION" bs=16M \
+  iflag=fullblock oflag=direct conv=fsync status=progress
+```
+
+Then run `sudo tools/detect-disk-layout.py /dev/nvme0n1 --write` so the KC whitelist, log-ring LBA and container UUID match the real partitions.
+
+### 6. Offline modification and QEMU loop
+
+The QEMU APFS tools treat the target partition as an unmounted block device and do not depend on host APFS mounting:
+
+- `tools/qemu-apfs-inspect.sh`: read-only listing/extraction;
+- `tools/qemu-apfs-install-files.py`: copy files with mode/uid/gid preservation;
+- `tools/qemu-apfs-gpu-install.sh`: install a GPU bundle;
+- `tools/qemu-apfs-seed-user.py`: create an auto-login user; `--password` must be provided explicitly;
+- `tools/apfs-repair-cloneinfo.py --repair`: repair the stale `cloneinfo_xid` after offline writes.
+
+**Hard rule:** after every QEMU/linux-apfs-rw write to p19, run before booting macOS:
+
+```bash
+sudo tools/apfs-repair-cloneinfo.py /dev/nvme0n1p19 --repair
+```
+
+After the first offline GPU install this issue stopped boot before `/sbin/launchd`; repairing the Data volume superblock `cloneinfo_xid` restored boot.
+
+### 7. What QEMU proves and does not prove
+
+QEMU + AAVMF attached read-only to the real ESP can verify:
+
+- `UniXNU.efi` loads the menu TOML;
+- `DarwinBoot.efi` validates args and loads KC/ADT/trustcache/addon;
+- `ExitBootServices` and hand-off to the kernel.
+
+QEMU `virt` lacks ASUS GIC/DWC3/SMMU/display hardware, so it cannot replace real APFS, userland, GPU, Wi-Fi, audio or camera validation.
+
+## Why Linux builds are sufficient
+
+### DVM and XNU/KC
+
+```bash
+export DVM_DIR="$WORKSPACE/xnulinux-dvm"
+export X1E_FW_ROOT="$WORKSPACE/deps/firmware"
+export X1E_CAMERA_LINUX="$WORKSPACE/linux-v7.3.8"
+export X1E_MACHINE=asus-vivobook-s15
+
+tools/fetch-refs.sh
+tools/build-unixnu-efi.sh
+tools/stage1-kernel/prepare-tree.sh
+tools/stage5-wifi/prepare-ath12k.sh
+tools/stage1-kc/build-kc-x1e.sh
+```
+
+The ASUS aarch64 Ubuntu host uses DVM's native `toolchains/linux-aarch64`; EDK2 `GenFw` is rebuilt for the local aarch64 architecture.
+
+### GPU plugin
+
+- `tools/build-xnucpu-metal-linux.py`: builds arm64/arm64e `XnuCpuMetal.bundle` with LLVM 21 and cctools, creating link-only stubs for arm64e Objective-C metadata.
+- `tools/stage4-native-metal/link-bundle-linux.py`: links `NativeAdrenoMetalV2.bundle` with cctools, Mesa static libraries and exact symbol stubs, then refreshes the ad-hoc CodeDirectory.
+- `tools/add-gpu-bundle-trustcache.py`: adds every Mach-O slice CDHash as a local module in the KC trustcache.
+
+### Audio, Wi-Fi and camera
+
+- `tools/stage5-wifi/build-supplicant-macos.sh` cross-builds macOS arm64 `wpa_supplicant` on Linux and packages its offline installer.
+- `tools/stage1-kc/native-audio/hal/build-hal-linux.sh` builds the arm64 `X1EAudio.driver`.
+- `tools/stage5-camera/build-macos.sh` and `cmio/build.sh` cross-build camera tools, viewer and CMIO extension on Linux.
+- The target's built-in `codesign` only signs/activates local extensions; no second Mac is required.
+
+The main remaining signing risk is that the audio HAL currently has only an arm64 slice. If ASUS `coreaudiod` requires arm64e, the next step is to add that slice on Linux with cctools and system stubs, not to introduce a Mac.
+
+## KC layout regression guard
+
+On ASUS, adding the camera kext or changing code size in `X1EAudioEngine.h` can shift later kexts and break the GPU Native boot. The known-good layout is maintained by 215 NOPs in `X1EGopDisplay.cpp`:
+
+- `GopDisplay.__TEXT = 0xf530`
+- `GopDisplay.__TEXT_EXEC = 0x83eb0`
+- `GopDisplay.__text = 0x83ea8`
+
+After every audio/display change or new kext:
+
+1. Keep the last KC/ADT/trustcache that reaches the GPU Native desktop.
+2. Compare `kc-x1e.natives.json`/symbol maps: every existing kext header address must be identical.
+3. Only new kexts may appear after all old kexts.
+4. Check the three section sizes above.
+5. Replace the ESP only after the check; store backups on Linux because ESP space is tight.
+
+Known-good GPU Native backup hashes from 2026-12-18:
+
+- KC: `57f02958ac2610133c45ae9e24e57524401fd73d801c1ec5982f066b8a7c5f7a`
+- ADT: `6f6a7adb698212f0cb86e5d1effc63b68ba00759a473c83c207fafbb1d8cca50`
+- trustcache: `e12db1f110a2187510057b003dd229df1c94620c6d1528b22c73e80ce31fb74d`
+
+The build including ASUS audio/camera kept every old kext address and appended only `com.x1e.driver.Camera`.
+
+## Safety boundaries and backups
+
+| Range | Rule |
+| --- | --- |
+| p1–p18 | Windows, Ubuntu and existing ESP: never move or rewrite |
+| p19 | macOS APFS only; verify the `detect-disk-layout.py` range |
+| p20 | iSC/log ring only; final 512 KiB is the kernel ring |
+| ESP | Add/update only `EFI/UniXNU/`; leave `EFI/ubuntu` and `EFI/Microsoft` intact |
+| UEFI | Preserve existing entries; test with one-shot `BootNext` |
+| Firmware | Never write |
+| `config/machine.env` | Never commit or share |
+
+Store backups on Linux, not in a full ESP. Back up Data-volume critical blocks before offline changes and repair `cloneinfo_xid` immediately afterward.
+
+## ASUS local Ubuntu workflow
+
+### Responsibilities
+
+| Stage | Location |
+| --- | --- |
+| Development and native build | ASUS Ubuntu: aarch64 toolchain, KC/ADT/bootloader, userland components and offline QEMU checks |
+| Disk and deployment | ASUS Ubuntu: ESP/p19/p20 writes, backups, rollback and one-shot `BootNext` |
+| Hardware validation | ASUS macOS: desktop, display, input, Wi-Fi, audio, camera, system logs and crash reports |
+| Log analysis | ASUS Ubuntu: p20 kernel ring and offline APFS inspection and repair |
+
+Everything runs on the same ASUS by switching between its Ubuntu and macOS installations. No second Linux or Mac host is required.
+
+### Recommended loop
+
+1. Edit and review source directly in the local fork checkout under ASUS Ubuntu.
+2. Run the native aarch64 build, host tests and offline QEMU boot-chain validation on ASUS Ubuntu.
+3. Back up the ESP, KC/ADT/trustcache and critical blocks to the Ubuntu filesystem; update only `EFI/UniXNU/` and arm one-shot `BootNext`.
+4. Reboot the ASUS into macOS and complete desktop and hardware validation.
+5. Reboot to ASUS Ubuntu, extract the previous p20 kernel ring and APFS DiagnosticReports/preferences, then continue analysis.
+6. Record the commit, boot entry, KC/ADT/trustcache SHA-256, p20 summary, reproduction and rollback version for every experiment.
+
+### Reproducibility
+
+Repository source, documentation, commit history and redacted log summaries are the reproducible authority. Each machine generates its own `config/machine.env` locally; never publish passwords, private keys, IPs, `machine.env`, firmware or IPSW.
+
+## Next priorities
+
+1. Run `x1e-audio-bringup.sh`, verify `debug.x1e_audio_status`, and bring up WSA884x/SoundWire plus the macOS audio HAL; add an arm64e HAL slice on Linux if required.
+2. Reboot and validate the dedicated `a550` ProductID, 1920×1080 default, and 16:9 modes including 2560×1440/2880×1620.
+3. Wire PMK8350 RTC and the UEFI `RTCInfo` offset to replace the fixed boot time.
+4. Fix Fn/media keys, brightness, volume and keyboard-backlight controls.
+5. Fix the `communicationtrustd` XPC blockage, restore the Privacy & Security pane, and continue investigating WorkBuddy/Weather launch crashes.
+6. Complete camera, BLE, sleep/wake, USB-C×2, USB-A×2, TF and fan/EC regression.
+7. Establish ASUS-specific benchmarks before comparing against Yoga.

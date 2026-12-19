@@ -1,0 +1,20 @@
+Third-party code
+
+This license covers the original work of this project. Files adapted from or
+patching third-party projects keep their own licenses, as stated in each
+file's header or in the upstream project, for example:
+
+- upstream fork source: sqlsec/Snapdragon-Hackintosh
+  (https://github.com/sqlsec/Snapdragon-Hackintosh), owner: @sqlsec
+  (https://github.com/sqlsec)
+- patches/xnu-x1e/*: patches to Apple XNU (APSL-2.0)
+- tools/stage1-kc/native-input/: based on Snapintosh SnapI2CHID (MIT, see its LICENSE)
+- files adapted from xnulinux / UniXNU (BSD-2-Clause-Patent, APSL-2.0, MIT)
+- tools/stage4-native-metal/: patches to UniXNU NativeMetal (MIT, NativeMetal-x1e-v59.patch
+  against f884d7e) and Mesa (MIT, mesa-85fda3b-x1e-ir3.patch)
+- patches/drivers/Ath12kWifi-*: patches to UniXNU Ath12kWifi (GPL-2.0;
+  Ath12kWifi-x1e-overlay.patch against 61c3fac), built as a separate component
+  under its own license; tools/stage5-wifi/prepare-ath12k.sh fetches upstream
+  and applies them
+
+No Apple, Qualcomm, Lenovo or ASUS binaries are included or licensed here.

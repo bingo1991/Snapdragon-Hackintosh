@@ -1,0 +1,72 @@
+From 29a494d57932a3cf6dad524e634a08c29844b91a Mon Sep 17 00:00:00 2001
+From: sqlsec <25379234+sqlsec@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 23:39:45 -0400
+Subject: [PATCH] x1e: report PID 1 exceptions and keep nested panics readable
+
+Stage 1.3's launchd faults on its first user stack store and init's
+death panics; with no panic region in the ADT, panic_info is NULL and
+PE_update_panicheader_nestedpanic()'s DEVELOPMENT assert makes every
+nested panic the same assert, scrolling the real one away. Return
+quietly there, and print ESR/FAR/PC/SP/LR when PID 1 takes an exception.
+---
+ osfmk/kern/exception.c | 19 +++++++++++++++++++
+ pexpert/arm/pe_init.c  |  6 ++++--
+ 2 files changed, 23 insertions(+), 2 deletions(-)
+
+diff --git a/osfmk/kern/exception.c b/osfmk/kern/exception.c
+index 1b6e765..11ab310 100644
+--- a/osfmk/kern/exception.c
++++ b/osfmk/kern/exception.c
+@@ -59,6 +59,9 @@
+ #include <mach/mach_types.h>
+ #include <mach/boolean.h>
+ #include <mach/kern_return.h>
++#if defined(__arm64__)
++#include <arm/thread.h>          /* x1e: get_user_regs() for the PID 1 exception report */
++#endif
+ #include <mach/message.h>
+ #include <mach/port.h>
+ #include <mach/mig_errors.h>
+@@ -1561,6 +1564,22 @@ exception_triage(
+ 
+ 	assert(codeCnt > 0);
+ 
++#if defined(__arm64__)
++	/* x1e: no serial on the target; show why PID 1 (our stage-1 launchd) takes a fatal exception */
++	if (task_pid(task) == 1) {
++		static int x1e_init_exc_reports;
++		if (x1e_init_exc_reports++ < 8) {
++			arm_saved_state_t *uss = get_user_regs(thread);
++			if (uss) {
++				printf("[x1e] pid 1 exception %d codes 0x%llx 0x%llx esr=0x%x far=0x%llx pc=0x%llx sp=0x%llx lr=0x%llx\n",
++				    exception, code[0], codeCnt > 1 ? code[1] : 0, (unsigned)get_saved_state_esr(uss),
++				    (unsigned long long)get_saved_state_far(uss), (unsigned long long)get_saved_state_pc(uss),
++				    (unsigned long long)get_saved_state_sp(uss), (unsigned long long)get_saved_state_lr(uss));
++			}
++		}
++	}
++#endif
++
+ 	if (VM_MAP_PAGE_SIZE(task->map) < PAGE_SIZE) {
+ 		DEBUG4K_EXC("thread %p task %p map %p exception %d codes 0x%llx 0x%llx\n",
+ 		    thread, task, task->map, exception, code[0], codeCnt > 1 ? code[1] : 0);
+diff --git a/pexpert/arm/pe_init.c b/pexpert/arm/pe_init.c
+index b8d03d4..f1a9ee8 100644
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -825,8 +825,10 @@ PE_update_panicheader_nestedpanic()
+ 	 * if the panic header pointer is bogus (e.g. someone stomped on it) then bail.
+ 	 */
+ 	if (!panic_info) {
+-		/* if this happens in development then blow up bigly */
+-		assert(panic_info);
++		/*
++		 * x1e: no panic region in our ADT, so panic_info stays NULL. Upstream asserts here on DEVELOPMENT,
++		 * which turns every nested panic into the same assert and scrolls the real panic off the screen.
++		 */
+ 		return;
+ 	}
+ 
+-- 
+2.56.1
+

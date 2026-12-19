@@ -1,0 +1,149 @@
+#include <assert.h>
+#include <stdio.h>
+
+#define X1E_TRACKPAD_TEST 1
+#include "X1ETrackpad.h"
+#include "hid-mt2.h"
+
+static void testSchedule()
+{
+    X1ETrackpadSchedule schedule;
+    assert(!schedule.observe(0, false, false, false, false));
+    assert(schedule.nextCheckUs == 250000);
+    assert(schedule.observe(250000, true, false, false, false));
+    assert(!schedule.observe(500000, true, false, false, false));
+    assert(!schedule.observe(750000, true, true, true, false));
+    assert(schedule.nextCheckUs == 1750000);
+    assert(!schedule.observe(1750000, true, true, false, true));
+    assert(schedule.nextCheckUs == 2000000);
+    assert(!schedule.observe(2000000, true, false, false, true));
+    assert(schedule.kicks == 1);
+    for (uint32_t step = 0; step < 9; ++step)
+        assert(schedule.observe(2250000 + 1000000 * step, true, false, false, false));
+    assert(!schedule.observe(12000000, true, false, false, false));
+    assert(!schedule.observe(5000000000ull, true, true, true, false));
+    assert(schedule.nextCheckUs == 5001000000ull);
+}
+
+static struct hid_ptp_layout makeLayout()
+{
+    struct hid_ptp_layout layout = {};
+    layout.report_id = 1;
+    layout.report_bytes = 20;
+    layout.width_um = 133000;
+    layout.height_um = 78000;
+    layout.x_max = 13300;
+    layout.y_max = 7800;
+    layout.fingers = 3;
+    layout.has_confidence = 1;
+    layout.buttons = 1;
+    for (uint16_t slot = 0; slot < layout.fingers; ++slot) {
+        const uint16_t start = 40 * slot;
+        auto &fields = layout.finger[slot];
+        fields.tip = {start, 1, 0, 0, 1};
+        fields.confidence = {uint16_t(start + 1), 1, 0, 0, 1};
+        fields.id = {uint16_t(start + 2), 6, 0, 0, 63};
+        fields.x = {uint16_t(start + 8), 16, 0, 0, layout.x_max};
+        fields.y = {uint16_t(start + 24), 16, 0, 0, layout.y_max};
+    }
+    layout.contact_count = {120, 8, 0, 0, 5};
+    layout.scan_time = {128, 16, 0, 0, 65535};
+    layout.button[0] = {144, 1, 0, 0, 1};
+    return layout;
+}
+
+struct TestTrackpad {
+    struct hid_mt2 sensor = {};
+    uint8_t report[HID_MT2_MAX_REPORT] = {};
+    uint64_t nowUs = 1000000u;
+    uint32_t frames = 0;
+    int32_t lastY = 7800;
+
+    void checkStage(uint32_t expected) const
+    {
+        assert(report[0] == HID_MT2_REPORT_ID);
+        assert(report[8] == HID_MT2_FRAME_ID);
+        assert(!(report[9] & HID_MT2_FLAG_BUTTON));
+        for (unsigned finger = 0; finger < 4; ++finger) {
+            const auto *contact = report + 12 + HID_MT2_CONTACT_BYTES * finger;
+            assert(contact[3] >> 5 == expected);
+            assert((contact[8] & 15u) == finger + 1);
+        }
+    }
+
+    static void decoded(void *context, const struct hid_ptp_contact *contacts, uint32_t count,
+                        uint32_t buttons, uint32_t scan, int hasScan)
+    {
+        auto &pad = *static_cast<TestTrackpad *>(context);
+        assert(count == 4 && !buttons && hasScan);
+        for (uint32_t finger = 0; finger < count; ++finger) {
+            assert(contacts[finger].id == finger);
+            assert(contacts[finger].tip == (pad.frames < X1ETrackpadSwipe::kLift));
+            assert(contacts[finger].confident && contacts[finger].y <= pad.lastY);
+        }
+        pad.lastY = contacts[0].y;
+        assert(hid_mt2_frame(&pad.sensor, contacts, count, buttons, scan, hasScan, pad.nowUs,
+                             pad.report, sizeof(pad.report)) == 48);
+        pad.checkStage(!pad.frames ? HID_MT2_STAGE_MAKE :
+                       pad.frames == X1ETrackpadSwipe::kLift ? HID_MT2_STAGE_BREAK : HID_MT2_STAGE_TOUCH);
+        ++pad.frames;
+    }
+};
+
+static void testFourFingerSwipe(bool interrupt)
+{
+    TestTrackpad pad;
+    struct hid_ptp_engine engine = {};
+    struct hid_ptp_sink sink = {
+        &pad,
+        [](void *, int32_t, int32_t, uint32_t) { assert(false); },
+        [](void *, int32_t, int32_t, uint32_t) { assert(false); },
+        TestTrackpad::decoded
+    };
+    auto layout = makeLayout();
+    assert(X1ETrackpadSwipe::compatible(layout));
+    hid_ptp_engine_init(&engine, &layout);
+    assert(hid_mt2_init(&pad.sensor, &layout) == HID_MT2_OK);
+    X1ETrackpadSwipe swipe;
+    swipe.startedUs = pad.nowUs;
+    while (swipe.index <= X1ETrackpadSwipe::kLift) {
+        assert(pad.nowUs >= swipe.nextFrameUs);
+        swipe.issue(layout, pad.nowUs, [&](const uint8_t *packet, uint32_t length) {
+            assert(hid_ptp_engine_report(&engine, packet, length, pad.nowUs, 0, &sink) == HID_PTP_FRAME);
+        });
+        assert(!engine.pending_want && pad.frames == swipe.index);
+        if (interrupt && swipe.index == 10) {
+            hid_mt2_reset(&pad.sensor);
+            hid_ptp_engine_reset(&engine, pad.nowUs, &sink);
+            pad.nowUs += 8000;
+            assert(hid_mt2_tick(&pad.sensor, pad.nowUs, pad.report, sizeof(pad.report)) == 48);
+            pad.checkStage(HID_MT2_STAGE_BREAK);
+            break;
+        }
+        pad.nowUs += 8000;
+    }
+    if (!interrupt) {
+        assert(pad.lastY == 1950);
+        assert(engine.stats.reports == 68 && engine.stats.frames == 34);
+        assert(engine.stats.hybrid_partial == 34 && !engine.stats.hybrid_dropped);
+        assert(engine.stats.max_fingers == 4 && !engine.stats.bad_length);
+        assert(!pad.sensor.stats.dropped && !pad.sensor.stats.jumps);
+        assert(!pad.sensor.stats.duplicate_ids && !pad.sensor.stats.vanished && pad.sensor.stats.lifts == 4);
+    } else {
+        pad.nowUs += 8000;
+    }
+    assert(hid_mt2_tick(&pad.sensor, pad.nowUs, pad.report, sizeof(pad.report)) == 48);
+    pad.checkStage(HID_MT2_STAGE_OUT);
+    assert(hid_mt2_tick(&pad.sensor, pad.nowUs + 8000, pad.report, sizeof(pad.report)) == 12);
+    assert(!hid_mt2_busy(&pad.sensor));
+    layout.fingers = 2;
+    assert(!X1ETrackpadSwipe::compatible(layout));
+}
+
+int main()
+{
+    testSchedule();
+    testFourFingerSwipe(false);
+    testFourFingerSwipe(true);
+    puts("trackpad PASS: idle handover, bounded kicks, four-finger PTP merge, MT stages, interrupted release");
+}

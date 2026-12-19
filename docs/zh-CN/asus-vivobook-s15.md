@@ -1,0 +1,285 @@
+# ASUS Vivobook S 15 移植与 Linux-only 工作流
+
+**简体中文** · [繁體中文](../zh-TW/asus-vivobook-s15.md) · [English](../en/asus-vivobook-s15.md)
+
+状态日期：2026-12-19。目标机：**ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / 无触摸屏 / 主动散热**。
+
+本分支的核心优化点是：**从系统盘构造到用户态构建都不依赖额外的 Apple Silicon Mac**。本页只把在 ASUS 或 Linux 宿主上验证过的结果标为“实测”，把“已构建/宿主模拟通过”和“未移植”明确区分开。
+
+## 1. 当前结论
+
+<p align="center">
+  <img src="../../.images/info.png" alt="ASUS Vivobook S 15 实机运行 macOS 27 的关于本机与系统信息截图" width="100%">
+</p>
+
+<p align="center">
+  <sub>ASUS Vivobook S 15 实机运行 macOS 27：产品名与 Qualcomm CPU 已显示；兼容性“名称”字段暂时保留 MacBook Pro。</sub>
+</p>
+
+| 项目 | 证据等级 | 当前结论 |
+| --- | :---: | --- |
+| GPU Native 进桌面 | ASUS 实测 | 默认第 1 项已进入桌面，图形加速工作 |
+| 32 GB 内存 | ASUS 实测 | 系统信息识别 32 GB |
+| 2880×1620 OLED 与显示模式 | 部分实测 | 面板与 120 Hz 已实测；新的专用 ProductID、默认 1920×1080 与 16:9 HiDPI Override 已实现并部署，待重启验证 |
+| 可见设备名称与 CPU 品牌 | 部分实测 | “关于本机”大标题与系统信息“芯片”已显示 ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100；兼容性“名称”仍显示 MacBook Pro，内部身份保留 MacBookPro17,1 |
+| 内部 NVMe p19/p20 启动 | ASUS 实测 | p19 APFS 根盘、p20 iSC；p1–p18 未移动 |
+| 键盘与指针 | ASUS 实测 | GENI I²C 流修复后基础键盘与指针可用；Fn/媒体键、亮度和音量键、键盘背光待修 |
+| TimeSync / clocksyncd | ASUS 实测 | `timesync_local=0` 与清除不存在的 Apple PMU 温度传感器映射后，WindowServer 正常初始化；硬件 RTC 持久时间未接入 |
+| Wi-Fi | ASUS 实测 | 可扫描并关联 5 GHz 网络；首次启动偶有 `en0`/radio 竞态，重启后恢复 |
+| 音频 | 未可用 | ASUS 单 WSA 总线、2× WSA884x、共享 GPIO12 复位和 2 声道已适配；macOS 实机仍无音频输出 |
+| 摄像头 | 未可用 | OV02C10 → CSIPHY4 → 完整 CSID0 → IFE0 已适配并做过宿主模拟；稳定 KC 尚未激活实机取流和 CMIO |
+| USB-C×2 / USB-A×2 / TF | 已构建 | ASUS DWC3 拓扑已实现；完整外设回归未完成 |
+| 多档 16:9 显示模式 | 待验证 | 默认逻辑 1920×1080，并提供 1024×576 到 2880×1620 的常用 16:9 HiDPI 档位；待系统设置页实测 |
+| ASUS 风扇/EC | 未移植 | 已禁用 Yoga EC 访问，未读取 ASUS 风扇 |
+| 隐私管理、定位、录屏权限 | 未可用（已定位） | SecurityPrivacyExtension 启动后同步等待 `com.apple.communicationtrustd.service`，主线程卡在 `mach_msg2_trap`；TCC 数据库与 `tccd` 运行正常 |
+| WorkBuddy、天气等 App | 未排查完 | 有启动崩溃日志，待桌面链路稳定后逐项定位 |
+| 蓝牙、睡眠/唤醒、外接显示 | 待验证 | 不在当前已确认主路径内 |
+
+> [!NOTE]
+> `radio request failed: -19` 是系统第一次请求开启无线电时 `en0` 还没注册的启动竞态。驱动之后仍会打印 `radio on applied` 并进入 stage 4；它不是 Wi‑Fi 硬件已损坏的证据。
+
+2026-12-19 的关键启动修复：`timesync_local=0` 已让 `IOTimeSyncClockManager` 完成注册，但 `MacBookPro17,1` 的 `target-type=J293` 会被 Apple `IOgPTPPlugin` 映射到不存在的 `PMU tdev7` HID 温度传感器，导致 `IOTimeSyncgPTPManager::start` 中止。构建时清空该机型的 `TemperatureSensor` 映射后，gPTP/clocksyncd 正常注册，GPU Native 默认项进入桌面。当前仍使用固定时间种子；读取 PMK8350 RTC 与 UEFI `RTCInfo` offset 的持久时间修复尚未接入。
+
+## 2. ASUS 与上游 Yoga 的硬件差异
+
+| 子系统 | ASUS S5507QAD | 上游 Yoga Slim 7x |
+| --- | --- | --- |
+| 面板 | 2880×1620，340×190 mm，无刘海、无触控；多档 HiDPI 已实现，待重启确认 | 2944×1840，90 Hz，有触控与刘海 |
+| 键盘 | GENI `0x00B94000`，地址 `0x3A`，0B05:4543，HID report `0x36/0x37` | GENI `0x00B80000`，048D:8987，`0x32/0x33` |
+| 触控板 | GENI `0x00B80000`，地址 `0x15`，093A:3016，desc reg `0x01` | 同总线，地址 `0x2C`，desc reg `0x20` |
+| 触摸屏 | 本 SKU 没有，ADT 不生成节点 | Goodix 27C6:0123 |
+| USB | MP `0x0A400000`（右侧 A×2）、C0 `0x0A600000`、C1 `0x0A800000`、TF `0x0A200000` | 上游三控制器表 |
+| 音频 | 单 WSA 总线 `0x06B10000`；WSA884x dev2=左、dev1=右；共用低有效复位 GPIO12；2 声道 mask `0x3` | 两条 WSA 总线、4 声道 |
+| 摄像头 | OV02C10 经 CCI1/i2c1 `0x36` → CSIPHY4 → 完整 CSID0 → IFE0 RDI0；无快门 GPIO99/隐私灯 GPIO110 | CSID-lite0 → IFE-lite0，有快门/LED |
+| 固件目录 | `qcom/x1e80100/ASUSTeK/vivobook-s15/` | `LENOVO/83ED/` |
+| 散热 | 硬件有主动风扇，但 ASUS EC 协议未移植 | Yoga EC 读取已验证 |
+
+ADT 的 ASUS 配置位于 `tools/stage1-kernel/build_x1e_adt.py` 的 `MACHINES["asus-vivobook-s15"]`；机型宏在 `tools/stage1-kc/X1EMachineDefs.h`；构建由 `X1E_MACHINE=asus-vivobook-s15` 选择。
+
+## Linux-only 系统盘构造
+
+上游依赖 Mac 的真正原因是“用 Apple 安装器生成带 iSC/Preboot/Data 的磁盘”。本分支把这一步拆成可审计的 Linux 操作。以下方法已在 27.2 组件上于 ASUS 实测启动到用户态；它不是依赖未经验证的一键脚本。
+
+### 输入与边界
+
+需要：
+
+- 自备且已校验的 UniversalMac IPSW；
+- DVM 的 `scripts/product.py inputs` 产物；
+- `apfsprogs`、`linux-apfs-rw`、QEMU 与一个能运行 `linux-apfs-rw` 的 Linux 内核；
+- 只能在未挂载的镜像文件或独立 APFS/iSC 分区上操作。
+
+不要在 Ubuntu 宿主机直接 `mount -t apfs` 后同时挂载多个卷并写入；ASUS 上的实测构建改用 QEMU 内的 `linux-apfs-rw`，并且一次只挂一个卷。
+
+### 1. 取组件和 trustcache
+
+```bash
+cd "$WORKSPACE/xnulinux-dvm"
+python3 scripts/product.py inputs
+
+cd "$WORKSPACE/Snapdragon-Hackintosh"
+tools/build-trustcache.py --ipsw "$WORKSPACE/deps/ipsw/<your>.ipsw"
+```
+
+`artifacts/27.2/` 中至少要有 `os.raw`、解密后的 SystemOS DMG、AppOS DMG 和 root hash。trustcache 必须与最终系统盘版本一致。
+
+### 2. 主 APFS 容器
+
+以 OS 原始容器为起点，扩到 55 GiB，并加入与 System 同组的 Data 以及 Preboot、VM、Update：
+
+```bash
+cd "$WORKSPACE"
+cp --sparse=always xnulinux-dvm/artifacts/27.2/os.raw deps/work/main.apfs
+truncate -s 55G deps/work/main.apfs
+python3 xnulinux-dvm/scripts/apfs-add-volumes.py add deps/work/main.apfs \
+  --grow-to $((55 * 1024 * 1024 * 1024)) --group-with 0 \
+  Data:D Preboot:B VM:V Update:E
+```
+
+Data 卷先复制 `System/Library/Templates/Data/`，保留数值属主 `0:0`/`0:80` 和权限。之后用户、调试设置和离线组件都由 QEMU APFS 工具继续写入。
+
+### 3. 实测可启动的 cryptex 布局
+
+只把 SystemOS 放在 `Preboot/<BOOT_UUID>/cryptex1/current/os.dmg` 的方案在 ASUS 上失败：
+
+```text
+shared cache not found: root = system volume, path = System/Library/dyld/
+ignition boot failed: 19
+```
+
+当前 ASUS 可启动布局：
+
+1. 把解密的 `Cryptex1,SystemOS` 内容合并到 `System` 卷，让 `/System/Library/dyld/` 在 ignition 前存在。
+2. 在 Preboot 建立 `Cryptexes/OS -> /`。
+3. 把 `Cryptex1,AppOS` 放到 `Preboot/Cryptexes/App`。
+4. 建立 `Preboot/com.apple.security.cryptexd/Cryptexes`。
+5. 把旧 `Preboot/<BOOT_UUID>/cryptex1` 改名为 `cryptex1.disabled`，保留回退证据。
+
+完成后用 `apfsck` 确认主容器无错误。该布局是 ASUS 的实测结果；换 macOS 版本后要重新核对 ignition 行为。
+
+### 4. iSC 容器
+
+```bash
+cd "$WORKSPACE/deps/work"
+truncate -s 1536M isc.apfs
+unshare -r "$WORKSPACE/xnulinux-dvm/sources/apfsprogs/mkapfs/mkapfs" \
+  -L xART isc.apfs 393216
+python3 "$WORKSPACE/Snapdragon-Hackintosh/tools/apfs-set-role.py" isc.apfs xART 0x100
+python3 "$WORKSPACE/xnulinux-dvm/scripts/apfs-add-volumes.py" add isc.apfs \
+  iSCPreboot:B Hardware:H
+"$WORKSPACE/xnulinux-dvm/sources/apfsprogs/apfsck/apfsck" isc.apfs
+```
+
+iSC GPT 分区用 2 GiB：前 1536 MiB 是容器，剩余空间包含 p20 尾部 1 MiB 的内核日志环。`apfsck` 必须返回 0。
+
+### 5. GPT 与写入
+
+当前 ASUS 内盘保留 p1–p18 不变，只在空闲空间新增：
+
+- p19：Apple APFS，253 GiB；
+- p20：Apple Silicon boot/iSC，2 GiB。
+
+`sgdisk -p`、备份和 `lsblk` 三者核对一致后再写入。实际写入使用：
+
+```bash
+sudo dd if="$IMAGE" of="$TARGET_PARTITION" bs=16M \
+  iflag=fullblock oflag=direct conv=fsync status=progress
+```
+
+随后运行 `sudo tools/detect-disk-layout.py /dev/nvme0n1 --write`，让 KC 的白名单、日志环 LBA 与容器 UUID 匹配真实分区。
+
+### 6. 离线修改与 QEMU 闭环
+
+仓库内的 QEMU APFS 工具把目标分区当作未挂载块设备处理，不依赖宿主 APFS 实现：
+
+- `tools/qemu-apfs-inspect.sh`：只读列出/提取文件；
+- `tools/qemu-apfs-install-files.py`：复制文件并保留 mode/uid/gid；
+- `tools/qemu-apfs-gpu-install.sh`：安装 GPU bundle；
+- `tools/qemu-apfs-seed-user.py`：创建自动登录用户，`--password` 必须显式提供；
+- `tools/apfs-repair-cloneinfo.py --repair`：修复离线写后落后的 `cloneinfo_xid`。
+
+**硬规则：** 每次通过 QEMU/linux-apfs-rw 写 p19 后，启动 macOS 前执行：
+
+```bash
+sudo tools/apfs-repair-cloneinfo.py /dev/nvme0n1p19 --repair
+```
+
+该问题曾在第一次离线写 GPU bundle 后让系统停在 `/sbin/launchd` 之前；修复 Data 卷超级块的 `cloneinfo_xid` 后恢复。
+
+### 7. QEMU 能验证什么、不能验证什么
+
+用 QEMU + AAVMF 以只读方式接入真实 ESP，可以验证：
+
+- `UniXNU.efi` 读取菜单 TOML；
+- `DarwinBoot.efi` 校验命令行并加载 KC/ADT/trustcache/addon；
+- `ExitBootServices` 与 hand-off 到内核。
+
+QEMU `virt` 没有 ASUS 的 GIC/DWC3/SMMU/显示控制器，所以不能替代真机的 APFS、用户态、GPU、Wi‑Fi、音频和摄像头验证。
+
+## Linux 编译链：为什么不需要 Mac
+
+### DVM 与 XNU/KC
+
+```bash
+export DVM_DIR="$WORKSPACE/xnulinux-dvm"
+export X1E_FW_ROOT="$WORKSPACE/deps/firmware"
+export X1E_CAMERA_LINUX="$WORKSPACE/linux-v7.3.8"
+export X1E_MACHINE=asus-vivobook-s15
+
+tools/fetch-refs.sh
+tools/build-unixnu-efi.sh
+tools/stage1-kernel/prepare-tree.sh
+tools/stage5-wifi/prepare-ath12k.sh
+tools/stage1-kc/build-kc-x1e.sh
+```
+
+ASUS 的 aarch64 Ubuntu 使用 DVM 原生 `toolchains/linux-aarch64`；EDK2 `GenFw` 也按本机 aarch64 架构重建。
+
+### GPU 插件
+
+- `tools/build-xnucpu-metal-linux.py`：用 LLVM 21 与 cctools 构建 `XnuCpuMetal.bundle` 的 arm64/arm64e slice，并为 arm64e Objective-C 元数据生成链接桩。
+- `tools/stage4-native-metal/link-bundle-linux.py`：用 cctools、Mesa 静态库和精确符号桩链接 `NativeAdrenoMetalV2.bundle`，再刷新 ad-hoc CodeDirectory。
+- `tools/add-gpu-bundle-trustcache.py`：把 bundle 中所有 Mach-O slice 的 CDHash 加入 KC trustcache 的本地模块。
+
+### 音频、Wi-Fi 与相机
+
+- `tools/stage5-wifi/build-supplicant-macos.sh`：在 Linux 交叉编译 macOS arm64 `wpa_supplicant`，并随 addon 提供离线安装脚本。
+- `tools/stage1-kc/native-audio/hal/build-hal-linux.sh`：在 Linux 构建 arm64 `X1EAudio.driver`。
+- `tools/stage5-camera/build-macos.sh` 与 `cmio/build.sh`：在 Linux 交叉编译相机工具、查看器和 CMIO 扩展。
+- 目标 macOS 内的 `codesign` 仅用于本机 ad-hoc 签名和系统扩展激活；不需要第二台 Mac。
+
+当前唯一较明显的签名风险是：音频 HAL 目前只有 arm64 slice。如果 ASUS 的 `coreaudiod` 强制要求 arm64e，下一步是在 Linux 端复用 cctools + 系统链接桩补 arm64e slice，而不是增加 Mac 主机。
+
+## KC 布局防回归规则
+
+ASUS 上观察到：新增摄像头 kext 或修改 `X1EAudioEngine.h` 改变代码体积后，若后续 kext 的地址整体漂移，GPU Native 启动可能失败。当前稳定布局通过 `X1EGopDisplay.cpp` 中 215 条 NOP 保持：
+
+- `GopDisplay.__TEXT = 0xf530`
+- `GopDisplay.__TEXT_EXEC = 0x83eb0`
+- `GopDisplay.__text = 0x83ea8`
+
+每次修改音频、显示或新增 kext 后：
+
+1. 保留最后一份能进入 GPU Native 桌面的 KC/ADT/trustcache。
+2. 对比两份 `kc-x1e.natives.json`/符号表：所有原有 kext 的 header 地址必须一致。
+3. 只允许新 kext 位于所有旧 kext 之后。
+4. 核对上述三个段大小。
+5. 通过后才替换 ESP；ESP 空间有限，备份放 Linux 文件系统。
+
+2026-12-18 的稳定 GPU Native 备份哈希：
+
+- KC：`57f02958ac2610133c45ae9e24e57524401fd73d801c1ec5982f066b8a7c5f7a`
+- ADT：`6f6a7adb698212f0cb86e5d1effc63b68ba00759a473c83c207fafbb1d8cca50`
+- trustcache：`e12db1f110a2187510057b003dd229df1c94620c6d1528b22c73e80ce31fb74d`
+
+加入 ASUS 音频/摄像头后的构建，原有 kext 地址仍与稳定版一致，仅新增 `com.x1e.driver.Camera` 且位于末尾。
+
+## 安全边界与备份
+
+| 范围 | 规则 |
+| --- | --- |
+| p1–p18 | Windows、Ubuntu、保留分区和原 ESP：不移动、不改写 |
+| p19 | 仅 macOS APFS；写前确认 `detect-disk-layout.py` 区间 |
+| p20 | 仅 iSC/日志环；尾部 512 KiB 为内核日志环 |
+| ESP | 只新增/更新 `EFI/UniXNU/`；不覆盖 `EFI/ubuntu`、`EFI/Microsoft` |
+| UEFI | 保留现有启动项；测试通过一次性 `BootNext` 启动 |
+| 固件分区 | 永不写入 |
+| `config/machine.env` | 不入库、不外传 |
+
+备份放 Linux 文件系统，不要塞进空间紧张的 ESP。离线写 APFS 后，备份 Data 卷超级块和关键块，再执行 `cloneinfo` 修复。
+
+## ASUS 本机 Ubuntu 工作流
+
+### 分工
+
+| 阶段 | 执行位置 |
+| --- | --- |
+| 开发与原生构建 | ASUS Ubuntu：aarch64 原生工具链、KC/ADT/bootloader、用户态组件和 QEMU 离线检查 |
+| 磁盘与部署 | ASUS Ubuntu：ESP/p19/p20 写入、备份、回退和一次性 `BootNext` |
+| 真机验证 | ASUS macOS：桌面功能、显示/输入/Wi‑Fi/音频/相机以及系统日志与崩溃报告 |
+| 日志分析 | ASUS Ubuntu：p20 日志环与离线 APFS 文件的检查和修复 |
+
+所有工作都在同一台 ASUS 的 Ubuntu 与 macOS 之间切换完成，不需要第二台 Linux 或 Mac 主机。
+
+### 推荐闭环
+
+1. 直接在 ASUS Ubuntu 的本地 fork 工作区修改和检查源码。
+2. 在 ASUS Ubuntu 执行 aarch64 原生构建、相关宿主测试和 QEMU 离线装载链验证。
+3. 写盘前把 ESP、KC/ADT/trustcache 和关键块备份到 Ubuntu 文件系统；只更新 `EFI/UniXNU/` 并设置一次性 `BootNext`。
+4. 重启 ASUS 进入 macOS，完成桌面和硬件验证。
+5. 重启回 ASUS Ubuntu，从 p20 提取上一轮内核日志环，再从 APFS 提取 DiagnosticReports 和系统偏好，继续分析。
+6. 每个实验至少记录：提交、启动项、KC/ADT/trustcache SHA-256、p20 日志摘要、复现步骤和回退版本。
+
+### 可复现性
+
+仓库中的代码、文档、提交历史和脱敏日志摘要构成可复现的权威状态。每台机器都在自己的 Ubuntu 中生成 `config/machine.env`，不要提交或传播密码、私钥、IP、`machine.env`、固件或 IPSW。
+
+## 下一步优先级
+
+1. 执行 `x1e-audio-bringup.sh`，确认 `debug.x1e_audio_status`，修通 WSA884x/SoundWire 与 macOS 音频 HAL；若 HAL 只有 arm64 被拒绝，在 Linux 端补 arm64e slice。
+2. 重启验证专用 `a550` ProductID、默认 1920×1080 以及 2560×1440/2880×1620 等 16:9 档位，并复测稳定合成。
+3. 接入 PMK8350 RTC 与 UEFI `RTCInfo` offset，替换固定启动时间。
+4. 修复 Fn/媒体键、屏幕亮度、音量与键盘背光控制。
+5. 修复 `communicationtrustd` XPC 阻塞，恢复“隐私与安全性”面板，并继续处理 WorkBuddy、天气等 App 启动崩溃。
+6. 继续完成摄像头、BLE、睡眠/唤醒、USB-C×2、USB-A×2、TF 和风扇/EC 回归。
+7. 补 ASUS 自己的性能与流畅度基线；在此之前不要用 Yoga 成绩代替 ASUS 结果。

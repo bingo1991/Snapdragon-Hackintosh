@@ -1,0 +1,466 @@
+diff --git c/osfmk/arm/arm_init.c w/osfmk/arm/arm_init.c
+index 79dc5d2..df6bca4 100644
+--- c/osfmk/arm/arm_init.c
++++ w/osfmk/arm/arm_init.c
+@@ -349,6 +349,140 @@ arm_auxkc_init(void *mh, void *base)
+  *		Function:		Runs on the boot CPU, once, on entry from iBoot.
+  */
+ 
++#if defined(BCM2837)
++extern vm_offset_t ml_io_map_wcomb(vm_offset_t phys_addr, vm_size_t size);
++static volatile uint32_t *x1e_early_fb_va = NULL;
++static uint64_t x1e_fb_pa = 0;
++static uint32_t x1e_fb_stride_px = 0;
++static volatile bool x1e_vm_done = false;
++static volatile bool x1e_console_ready = false;
++
++static volatile uint32_t *
++x1e_get_fb_ptr(void)
++{
++	if (x1e_early_fb_va != NULL) {
++		return x1e_early_fb_va;
++	}
++	if (!x1e_vm_done && x1e_fb_pa != 0) {
++		return (volatile uint32_t *)(uintptr_t)x1e_fb_pa;
++	}
++	return NULL;
++}
++
++bool
++x1e_is_early_boot(void)
++{
++	return !x1e_console_ready && x1e_get_fb_ptr() != NULL && x1e_fb_stride_px != 0;
++}
++
++static void
++x1e_draw_rect(volatile uint32_t *fb, uint32_t y_start, uint32_t rows, uint32_t bgra)
++{
++	if (fb == NULL || x1e_fb_stride_px == 0) {
++		return;
++	}
++	for (uint32_t y = y_start; y < y_start + rows && y < 520; y++) {
++		volatile uint32_t *row = fb + (size_t)y * x1e_fb_stride_px;
++		for (uint32_t x = 0; x < x1e_fb_stride_px; x++) {
++			row[x] = bgra;
++		}
++	}
++	__asm__ volatile ("dsb sy" ::: "memory");
++}
++
++static void
++x1e_early_fb_bar_early(uint32_t y_start, uint32_t rows, uint32_t bgra)
++{
++	x1e_draw_rect(x1e_get_fb_ptr(), y_start, rows, bgra);
++}
++
++void
++x1e_early_crash_screen(uint64_t tag, uint64_t v0, uint64_t v1, uint64_t v2, uint64_t v3)
++{
++	static const uint16_t kHexFont[16] = {
++		0x7B6F, /* 0 */
++		0x2492, /* 1 */
++		0x73E7, /* 2 */
++		0x73CF, /* 3 */
++		0x5BC9, /* 4 */
++		0x79CF, /* 5 */
++		0x79EF, /* 6 */
++		0x7249, /* 7 */
++		0x7BEF, /* 8 */
++		0x7BCF, /* 9 */
++		0x7BED, /* A */
++		0x6BEB, /* B */
++		0x7927, /* C */
++		0x6B6E, /* D */
++		0x79E7, /* E */
++		0x79E4  /* F */
++	};
++	volatile uint32_t *fb = x1e_get_fb_ptr();
++	if (fb == NULL || x1e_fb_stride_px == 0) {
++		return;
++	}
++	/* Bright red banner y=324..504 (below all progress bars) */
++	x1e_draw_rect(fb, 324, 180, 0xFF990000U);
++	uint64_t vals[5] = { tag, v0, v1, v2, v3 };
++	for (uint32_t line = 0; line < 5; line++) {
++		uint32_t y0 = 330 + line * 34;
++		uint64_t val = vals[line];
++		for (int nib = 0; nib < 16; nib++) {
++			uint32_t digit = (uint32_t)((val >> ((15 - nib) * 4)) & 0xfU);
++			uint16_t bits = kHexFont[digit];
++			uint32_t x0 = 40 + (uint32_t)nib * 24;
++			for (uint32_t r = 0; r < 5; r++) {
++				for (uint32_t c = 0; c < 3; c++) {
++					if ((bits >> (14 - (r * 3 + c))) & 1U) {
++						for (uint32_t dy = 0; dy < 5; dy++) {
++							volatile uint32_t *p = fb + (size_t)(y0 + r * 5 + dy) * x1e_fb_stride_px + x0 + c * 5;
++							for (uint32_t dx = 0; dx < 5; dx++) {
++								p[dx] = 0xFFFFFFFFU;
++							}
++						}
++					}
++				}
++			}
++		}
++	}
++	__asm__ volatile ("dsb sy" ::: "memory");
++
++	/* Wait 15s using CNTPCT_EL0 and PSCI SYSTEM_RESET2 / SYSTEM_RESET back to Windows 11 */
++	uint64_t freq = 0, start = 0;
++	__asm__ volatile ("mrs %0, CNTFRQ_EL0" : "=r" (freq));
++	if (freq == 0) {
++		freq = 19200000ULL;
++	}
++	__asm__ volatile ("isb; mrs %0, CNTPCT_EL0" : "=r" (start));
++	uint64_t target = start + 15ULL * freq;
++	for (;;) {
++		uint64_t now = 0;
++		__asm__ volatile ("isb; mrs %0, CNTPCT_EL0" : "=r" (now));
++		if (now >= target) {
++			break;
++		}
++		__asm__ volatile ("yield");
++	}
++	{
++		register uint64_t r0 __asm__("x0") = 0xC4000012ULL;
++		register uint64_t r1 __asm__("x1") = 0;
++		register uint64_t r2 __asm__("x2") = 0;
++		register uint64_t r3 __asm__("x3") = 0;
++		__asm__ volatile ("smc #0" : "+r" (r0) : "r" (r1), "r" (r2), "r" (r3) : "memory");
++	}
++	{
++		register uint64_t x0 __asm__("x0") = 0x84000009ULL;
++		register uint64_t x1 __asm__("x1") = 0;
++		register uint64_t x2 __asm__("x2") = 0;
++		register uint64_t x3 __asm__("x3") = 0;
++		__asm__ volatile ("smc #0" : "+r" (x0) : "r" (x1), "r" (x2), "r" (x3) : "memory");
++	}
++	for (;;) {
++		__asm__ volatile ("wfe");
++	}
++}
++#endif /* defined(BCM2837) */
++
+ __startup_func
+ void
+ arm_init(
+@@ -362,13 +496,24 @@ arm_init(
+ 	unsigned int dt_entry_size = 0;
+ 
+ 	port_crumb = 100;
++#if defined(BCM2837)
++	if (args != NULL && args->Video.v_baseAddr != 0 && args->Video.v_rowBytes != 0) {
++		x1e_fb_pa = args->Video.v_baseAddr & ~3UL;
++		x1e_fb_stride_px = (uint32_t)(args->Video.v_rowBytes / 4);
++		x1e_early_fb_bar_early(200, 16, 0xFFFFFFFFU); /* White: entered _arm_init */
++	}
++#endif
+ 	arm_slide_rebase_and_sign_image();
+ 	port_crumb = 101;
+ 
+ 	arm_static_if_init(args);
+ 	port_crumb = 102;
++#if defined(BCM2837)
++	x1e_early_fb_bar_early(220, 16, 0xFF66FF66U); /* Light Green: slide + static_if done */
++#endif
+ 
+ 	/* If kernel integrity is supported, use a constant copy of the boot args. */
++	port_crumb = 103;
+ 	const_boot_args = *args;
+ 	BootArgs = args = &const_boot_args;
+ 
+@@ -383,10 +528,15 @@ arm_init(
+ 	BootCpuData.jop_key = ml_default_jop_pid();
+ #endif /* defined(HAS_APPLE_PAC) */
+ 
++	port_crumb = 104;
+ 	PE_init_platform(FALSE, args); /* Get platform expert set up */
++#if defined(BCM2837)
++	x1e_early_fb_bar_early(240, 16, 0xFFFF44AAU); /* Pink: PE_init_platform(FALSE) done */
++#endif
+ 	boot_progress_init();
+ 
+ #if __arm64__
++	port_crumb = 105;
+ 	configure_timer_apple_regs();
+ 	wfe_timeout_configure();
+ 	wfe_timeout_init();
+@@ -477,6 +627,7 @@ arm_init(
+ 	}
+ #endif
+ 
++	port_crumb = 106;
+ 	ml_parse_cpu_topology();
+ 
+ 
+@@ -495,6 +646,7 @@ arm_init(
+ 	    + ((uintptr_t)&BootCpuData
+ 	    - (uintptr_t)(args->virtBase)));
+ 
++	port_crumb = 107;
+ 	thread = thread_bootstrap();
+ 	thread->machine.CpuDatap = &BootCpuData;
+ 	thread->machine.pcpu_data_base_and_cpu_number =
+@@ -510,6 +662,7 @@ arm_init(
+ 	thread->machine.preemption_count = 0;
+ 	cpu_bootstrap();
+ 
++	port_crumb = 108;
+ 	rtclock_early_init();
+ 
+ 	kernel_debug_string_early("kernel_startup_bootstrap");
+@@ -518,6 +671,7 @@ arm_init(
+ 	/*
+ 	 * Initialize the timer callout world
+ 	 */
++	port_crumb = 109;
+ 	timer_call_init();
+ 
+ 	cpu_init();
+@@ -557,6 +711,7 @@ arm_init(
+ 	PE_parse_boot_argn("immediate_NMI", &force_immediate_debug_halt, sizeof(force_immediate_debug_halt));
+ 
+ #if __ARM_PAN_AVAILABLE__
++	port_crumb = 110;
+ 	__builtin_arm_wsr("pan", 1);
+ #endif  /* __ARM_PAN_AVAILABLE__ */
+ 
+@@ -590,7 +745,20 @@ arm_init(
+ 
+ 	boot_progress_stage("arm_vm_init enter");
+ 	port_crumb = 1;
++#if defined(BCM2837)
++	x1e_early_fb_bar_early(260, 16, 0xFF44CCFFU); /* Sky Blue: about to call arm_vm_init */
++#endif
+ 	arm_vm_init(xmaxmem, args);
++#if defined(BCM2837)
++	x1e_vm_done = true;
++	if (x1e_fb_pa != 0 && args->Video.v_rowBytes != 0) {
++		vm_offset_t va = ml_io_map_wcomb((vm_offset_t)x1e_fb_pa, (vm_size_t)args->Video.v_rowBytes * 520);
++		if (va != 0) {
++			x1e_early_fb_va = (volatile uint32_t *)va;
++		}
++	}
++	x1e_early_fb_bar_early(280, 16, 0xFF00FFFFU); /* Cyan: arm_vm_init returned */
++#endif
+ 	boot_progress_stage("arm_vm_init returned");
+ 	port_crumb = 2;
+ 
+@@ -650,6 +818,10 @@ arm_init(
+ 		disableConsoleOutput = FALSE;     /* Allow printfs to happen */
+ 	}
+ 	PE_create_console();
++#if defined(BCM2837)
++	x1e_console_ready = true;
++	x1e_draw_rect(x1e_early_fb_va, 300, 16, 0xFFCC44FFU); /* Purple: PE_create_console returned */
++#endif
+ 	port_crumb = 6;
+ 
+ 	/* setup console output */
+diff --git c/osfmk/arm64/sleh.c w/osfmk/arm64/sleh.c
+index d8f1b19..5cf253d 100644
+--- c/osfmk/arm64/sleh.c
++++ w/osfmk/arm64/sleh.c
+@@ -628,6 +628,16 @@ panic_with_thread_kernel_state(const char *msg, arm_saved_state_t *ss)
+ 	ss_valid = is_saved_state64(ss);
+ 	arm_saved_state64_t *state = saved_state64(ss);
+ 
++#if defined(BCM2837)
++	extern bool x1e_is_early_boot(void);
++	extern void x1e_early_crash_screen(uint64_t tag, uint64_t v0, uint64_t v1, uint64_t v2, uint64_t v3);
++	extern volatile unsigned long long port_crumb;
++	if (x1e_is_early_boot() && ss_valid) {
++		x1e_early_crash_screen(0xE100000000000000ULL | (uint64_t)port_crumb,
++		    state->esr, state->pc, state->far, state->lr);
++	}
++#endif
++
+ 	os_atomic_cmpxchg(&original_faulting_state, NULL, state, seq_cst);
+ 
+ 	// rdar://80659177
+@@ -772,6 +782,15 @@ is_platform_error(uint64_t esr)
+ void
+ sleh_synchronous(arm_context_t *context, uint64_t esr, vm_offset_t far, __unused bool did_initiate_panic_lockdown)
+ {
++#if defined(BCM2837)
++	extern bool x1e_is_early_boot(void);
++	extern void x1e_early_crash_screen(uint64_t tag, uint64_t v0, uint64_t v1, uint64_t v2, uint64_t v3);
++	extern volatile unsigned long long port_crumb;
++	if (x1e_is_early_boot()) {
++		x1e_early_crash_screen(0xE500000000000000ULL | (uint64_t)port_crumb,
++		    esr, (uint64_t)get_saved_state_pc(&context->ss), (uint64_t)far, (uint64_t)get_saved_state_lr(&context->ss));
++	}
++#endif
+ 	esr_exception_class_t  class   = ESR_EC(esr);
+ 	arm_saved_state_t    * state   = &context->ss;
+ 	thread_t               thread  = current_thread();
+@@ -3351,6 +3370,15 @@ sleh_fiq(arm_saved_state_t *state)
+ void
+ sleh_serror(arm_context_t *context, uint64_t esr, vm_offset_t far)
+ {
++#if defined(BCM2837)
++	extern bool x1e_is_early_boot(void);
++	extern void x1e_early_crash_screen(uint64_t tag, uint64_t v0, uint64_t v1, uint64_t v2, uint64_t v3);
++	extern volatile unsigned long long port_crumb;
++	if (x1e_is_early_boot()) {
++		x1e_early_crash_screen(0xE200000000000000ULL | (uint64_t)port_crumb,
++		    esr, (uint64_t)get_saved_state_pc(&context->ss), (uint64_t)far, (uint64_t)get_saved_state_lr(&context->ss));
++	}
++#endif
+ 	task_vtimer_check(current_thread());
+ 
+ 	KDBG_RELEASE(MACHDBG_CODE(DBG_MACH_EXCP_SERR_ARM, 0) | DBG_FUNC_START,
+diff --git c/osfmk/arm64/start.s w/osfmk/arm64/start.s
+index 12bc511..001b02f 100644
+--- c/osfmk/arm64/start.s
++++ w/osfmk/arm64/start.s
+@@ -326,6 +326,7 @@ start_cpu:
+ 	ldr		x26, [x20, BA_BOOT_FLAGS]			// Get the kernel boot flags
+ 
+ 
++
+ 	// Set TPIDR_EL0 with cached CPU info
+ 	ldr		x0, [x21, CPU_TPIDR_EL0]
+ 	msr		TPIDR_EL0, x0
+@@ -494,6 +495,34 @@ LEXT(start_first_cpu)
+ 	adrp	x25, EXT(bootstrap_pagetables)@page	// Get the start of the page tables
+ 	ldr		x26, [x20, BA_BOOT_FLAGS]			// Get the kernel boot flags
+ 
++#if defined(BCM2837)
++	// X1E Stage 1 early diagnostic: draw solid BGRA bar (MMU OFF, preserves x20-x26, lr)
++.macro X1E_EARLY_FB_BAR row_start, row_count, color_lo, color_hi
++	ldr		x9, [x20, #0x28]					// Video.v_baseAddr
++	cbz		x9, 9f
++	ldr		x10, [x20, #0x38]					// Video.v_rowBytes
++	cbz		x10, 9f
++	mov		x11, #\row_start
++	madd	x9, x11, x10, x9					// ptr = base + row_start * rowBytes
++	mov		x12, #\row_count
++	mul		x11, x12, x10						// total_bytes = row_count * rowBytes
++	lsr		x11, x11, #2						// total_pixels = total_bytes / 4
++	mov		w12, #\color_lo
++	movk	w12, #\color_hi, lsl #16
++8:
++	cbz		x11, 7f
++	str		w12, [x9], #4
++	subs	x11, x11, #1
++	b.ne	8b
++7:
++	dsb		sy
++9:
++.endmacro
++
++	// Blue bar (y=120..144): entered XNU _start_first_cpu (MMU OFF)
++	X1E_EARLY_FB_BAR 120, 24, 0x88FF, 0xFF00
++#endif /* defined(BCM2837) */
++
+ 	// Clear the registers that will be used to store the userspace thread pointer and CPU number.
+ 	// We may not actually be booting from ordinal CPU 0, so this register will be updated
+ 	// in ml_parse_cpu_topology(), which happens later in bootstrap.
+@@ -627,8 +656,58 @@ Lkernelcache_base_found:
+ 	lsr		x5,  x24, #(ARM_TT_L2_SHIFT)
+ 	create_bootstrap_mapping x14, x15, x5, x3, x2, x9, x10, x11, x12, x13
+ 
++#if defined(BCM2837)
++	/* Map first 4 MiB of GOP framebuffer (Video.v_baseAddr) in TTBR0 V=P as Write-Combining */
++	ldr		x9, [x20, #0x28]
++	cbz		x9, Lskip_early_fb_map
++	add		x2, x2, PGBYTES
++	add		x10, x25, #(BOOTSTRAP_TABLE_BYTES >> 12), lsl #12
++	sub		x10, x10, PGBYTES
++	cmp		x2, x10
++	b.hs	Lbootstrap_tables_exhausted
++	create_l1_table_entry x9, x1, x2, x10, x11, x12
++	and		x10, x9, #(ARM_TT_L2_INDEX_MASK)
++	lsr		x10, x10, #(ARM_TTE_BLOCK_L2_SHIFT)
++	lsl		x10, x10, #(TTE_SHIFT)
++	add		x10, x2, x10
++	mov		x11, #0x609
++	orr		x11, x11, #(ARM_TTE_BOOT_BLOCK_UPPER)
++	and		x12, x9, #(ARM_TTE_BLOCK_L2_MASK)
++	orr		x12, x11, x12
++	str		x12, [x10]
++	mov		x13, #(ARM_TT_L2_SIZE)
++	add		x12, x12, x13
++	str		x12, [x10, #8]
++	add		x12, x12, x13
++	str		x12, [x10, #16]
++Lskip_early_fb_map:
++#endif
++
+ 	b Lbootstrap_tables_ready
+ Lbootstrap_tables_exhausted:
++#if defined(BCM2837)
++	// Red bar (y=148..172) + 10s wait + PSCI SYSTEM_RESET
++	X1E_EARLY_FB_BAR 148, 24, 0x2222, 0xFFFF
++	mrs		x9, CNTFRQ_EL0
++	cbnz	x9, 1f
++	movz	x9, #0xf600
++	movk	x9, #0x0124, lsl #16				// 19,200,000 Hz fallback
++1:
++	mov		x10, #10
++	mul		x9, x9, x10
++	mrs		x10, CNTVCT_EL0
++	add		x9, x10, x9
++2:
++	mrs		x10, CNTVCT_EL0
++	cmp		x10, x9
++	b.lo	2b
++	movz	x0, #0x0009
++	movk	x0, #0x8400, lsl #16				// PSCI_SYSTEM_RESET
++	mov		x1, xzr
++	mov		x2, xzr
++	mov		x3, xzr
++	smc		#0
++#endif
+ 	// MMU is still off. Stop with the offending cursor/end preserved for
+ 	// the early debugger rather than corrupting memory or forging a map.
+ 	b Lbootstrap_tables_exhausted
+@@ -786,6 +865,10 @@ common_start:
+ 	PAC_INIT_KEY_STATE tmp=x0, tmp2=x1
+ #endif /* HAS_APPLE_PAC */
+ 
++#if defined(BCM2837)
++	// Yellow bar (y=148..172): bootstrap pagetables ready, about to enable MMU
++	X1E_EARLY_FB_BAR 148, 24, 0xDD00, 0xFFFF
++#endif
+ 	// Enable caches, MMU, ROP and JOP
+ 	MOV64   x0, SCTLR_EL1_DEFAULT
+ 	MSR_SCTLR_EL1_X0
+@@ -809,6 +892,11 @@ common_start:
+ 	msr		CPACR_EL1, x0
+ #endif
+ 
++#if defined(BCM2837)
++	// Orange bar (y=176..196): MMU + caches + PAC keys active, about to enter _arm_init
++	X1E_EARLY_FB_BAR 176, 20, 0x8800, 0xFFFF
++#endif
++
+ 	// Clear thread pointer
+ 	msr		TPIDR_EL1, xzr						// Set thread register
+ 
+diff --git c/osfmk/kern/debug.c w/osfmk/kern/debug.c
+index 0eae1f6..42666a9 100644
+--- c/osfmk/kern/debug.c
++++ w/osfmk/kern/debug.c
+@@ -1105,6 +1105,21 @@ register_additional_panic_data_buffer(const char *producer_name, void *buf, int
+ void
+ panic(const char *str, ...)
+ {
++#if defined(BCM2837)
++	extern bool x1e_is_early_boot(void);
++	extern void x1e_early_crash_screen(uint64_t tag, uint64_t v0, uint64_t v1, uint64_t v2, uint64_t v3);
++	extern volatile unsigned long long port_crumb;
++	if (x1e_is_early_boot()) {
++		uint64_t msg8 = 0;
++		if (str != NULL) {
++			for (int i = 0; i < 8 && str[i] != '\0'; i++) {
++				msg8 = (msg8 << 8) | (uint8_t)str[i];
++			}
++		}
++		x1e_early_crash_screen(0xFA00000000000000ULL | (uint64_t)port_crumb,
++		    (uint64_t)(uintptr_t)__builtin_return_address(0), msg8, (uint64_t)(uintptr_t)str, 0);
++	}
++#endif
+ 	va_list panic_str_args;
+ 
+ 	va_start(panic_str_args, str);

@@ -1,0 +1,555 @@
+#!/usr/bin/env python3
+"""Generate a minimal Apple Device Tree (ADT) for X1E80100 laptops.
+
+ADT binary encoding and CHRP NVRAM proxy structure follow UniXNU
+(`refs/UniXNU_UniXNU/scripts/unixnu/devicetree.py`, BSD-2-Clause-Patent).
+Hardware values come from on-device Stage 0 measurements on Yoga Slim 7x
+(and Linux devicetree/HID enumeration for ASUS Vivobook S 15 S5507QAD;
+select with X1E_MACHINE in config/machine.env):
+  - 12x Oryon CPUs across 3 clusters (MPIDR Aff2 = 0..2), 19.2 MHz CNTVCT
+  - GICv3: GICD 0x17000000 (64 KiB), GICR 0x17080000 (3 MiB), stride 0x40000
+  - PSCI method: smc
+  - Contiguous ConventionalMemory window: 0x880000000 .. 0x1000000000 (30 GiB)
+"""
+import argparse
+import os
+import re
+import struct
+import zlib
+from pathlib import Path
+
+
+def adt_node(name: str, properties=(), children=()) -> bytes:
+    props = [("name", name.encode("ascii") + b"\0"), *properties]
+    out = struct.pack("<II", len(props), len(children))
+    for key, data in props:
+        kbytes = key.encode("ascii")
+        if len(kbytes) > 31:
+            raise ValueError(f"ADT property name exceeds 31 bytes: {key}")
+        out += struct.pack("<32sI", kbytes, len(data))
+        out += data + bytes((-len(data)) % 4)
+    return out + b"".join(children)
+
+
+def u32(val: int) -> bytes:
+    return struct.pack("<I", val)
+
+
+def u64(val: int) -> bytes:
+    return struct.pack("<Q", val)
+
+
+def cstr(text: str) -> bytes:
+    return text.encode("ascii") + b"\0"
+
+
+_UUID_RE = re.compile(r"^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$")
+
+
+def _load_machine_env() -> dict:
+    """Read KEY=VALUE pairs from $X1E_MACHINE_ENV or <repo>/config/machine.env; the environment wins."""
+    path = Path(os.environ.get("X1E_MACHINE_ENV", Path(__file__).resolve().parents[2] / "config" / "machine.env"))
+    values = {}
+    if path.is_file():
+        for line in path.read_text().splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, val = line.split("=", 1)
+                values[key.strip()] = val.strip().strip('"').strip("'")
+    for key in list(values) + [k for k in os.environ if k.startswith("X1E_")]:
+        if key in os.environ:
+            values[key] = os.environ[key]
+    return values
+
+
+def machine_identity() -> dict:
+    env = _load_machine_env()
+    machine = (env.get("X1E_MACHINE") or DEFAULT_MACHINE).strip()
+    if machine not in MACHINES:
+        raise SystemExit(f"unknown X1E_MACHINE={machine!r} in config/machine.env (choices: {', '.join(MACHINES)})")
+    missing = [k for k in ("X1E_SERIAL", "X1E_MLB", "X1E_ECID", "X1E_MAC_PREFIX", "X1E_ROOT_UUID", "X1E_BOOT_UUID")
+               if not env.get(k)]
+    if missing:
+        raise SystemExit("config/machine.env is missing " + ", ".join(missing) +
+                         " (run tools/gen-identity.py and tools/detect-disk-layout.py, see docs/*/install.md)")
+    mac = bytes(int(b, 16) for b in env["X1E_MAC_PREFIX"].split(":"))
+    if len(mac) != 4 or not (mac[0] & 0x02) or (mac[0] & 0x01):
+        raise SystemExit("X1E_MAC_PREFIX must be 4 locally administered unicast bytes, e.g. 02:ab:cd:ef")
+    out = {
+        "serial": env["X1E_SERIAL"],
+        "mlb": env["X1E_MLB"],
+        "ecid": int(env["X1E_ECID"], 16),
+        "mac_prefix": mac,
+        "root_uuid": env["X1E_ROOT_UUID"].upper(),
+        "boot_uuid": env["X1E_BOOT_UUID"].upper(),
+        "machine": machine,
+    }
+    for key in ("root_uuid", "boot_uuid"):
+        if not _UUID_RE.match(out[key]):
+            raise SystemExit(f"X1E_{key.upper()} is not a UUID: {out[key]}")
+    return out
+
+
+def empty_nvram_proxy():
+    def header(name: bytes, size: int) -> bytearray:
+        raw = bytearray(struct.pack("<BBH12s", 0x70, 0, size // 16, name))
+        checksum = sum(raw)
+        while checksum > 255:
+            checksum = (checksum & 255) + (checksum >> 8)
+        raw[1] = checksum
+        return raw
+
+    image = bytearray(8192)
+    image[:16] = header(b"nvram", 32)
+    image[32:48] = header(b"common", 16 + 2048)
+    free_at = 32 + 16 + 2048
+    image[free_at : free_at + 16] = header(b"free", len(image) - free_at)
+    struct.pack_into("<I", image, 16, zlib.adler32(image[20:]))
+    return [
+        ("nvram-bank-size", u32(len(image))),
+        ("nvram-bank-count", u32(1)),
+        ("nvram-current-bank", u32(0)),
+        ("nvram-proxy-data", bytes(image)),
+    ]
+
+
+# Model identity presets. Mac17,9 = MacBook Pro 14-inch M5 Pro: inferred (2026-12-08) from macOS 27.2.1 (26B131)'s
+# AppleTopCaseDriverV2 actuator revisions, which follow the M4 Pro/Max order (Mac16,5..8 = 16" Max, 14" Max, 16" Pro, 14" Pro,
+# revisions 11/10/11/10) for Mac17,6..9 (11/10/11/10). The model / regulatory numbers of the M5 Pro are not known: kept from Mac16,1.
+IDENTITIES = {
+    # ASUS Vivobook S 15 has a non-notched 16:9 panel and active cooling.
+    # macOS 27.3's ProductKit still knows MacBookPro17,1 (M1 13-inch Pro):
+    # an ARM64 Pro identity with a fan, no notch and no touchscreen.  There is
+    # no 15-inch Apple Silicon MacBook Pro; the Intel 15/16-inch identities
+    # are not present in the 27.x shared-cache product tables.
+    "MacBookPro17,1": dict(
+        root_model="MacBookPro17,1",
+        product_name="MacBook Pro",
+        desc="MacBook Pro (13-inch, M1, 2020)",
+        soc="Apple M1",
+        gpu="Apple M1 GPU",
+        target_type="J293",
+        target_sub_type="J293AP",
+        unique_model="J293AP",
+        fallback="MacBookPro17,1",
+        regulatory="A2338",
+        model_number="MYDA2",
+        generic_mac_props=True,
+    ),
+    "Mac16,1": dict(desc="MacBook Pro (14-inch, Nov 2024)", soc="Apple M4 Pro", gpu="Apple M4 Pro GPU (Adreno X1-85)"),
+    "Mac17,9": dict(desc="MacBook Pro (14-inch, M5 Pro)", soc="Apple M5 Pro", gpu="Apple M5 Pro GPU (Adreno X1-85)"),
+    # 4.86/4.94 (2026-12-09): 完整 Mac17,11 / K114cAP (14-inch PROLED XDR Display) 外形与 MobileGestalt 属性，
+    # 来自 UniXNU profiles/os/macos-27.3-26C5035r/profile.toml (BSD-2-Clause-Patent) 与 26B8132/26C60 官方 DeviceTree.k114cap.im4p；
+    # 随着 26C60 CoreTypes.bundle 已补齐 Mac17,11 静态 UTType 与灵动岛笔记本图标，root_model 直接设为原生 "Mac17,11"。
+    "Mac17,11": dict(
+        root_model="Mac17,11",
+        product_name="MacBook Pro (14-inch PROLED XDR Display)",
+        desc="MacBook Pro (14-inch PROLED XDR Display)",
+        soc="Apple M5 Pro",
+        gpu="Apple M5 Pro GPU (Adreno X1-85)",
+        target_type="K114c",
+        target_sub_type="K114cAP",
+        unique_model="K114cAP",
+        fallback="Mac17,7",
+        regulatory="A3375",
+        product_id=bytes.fromhex("d7d8c529da92e037b5c4ef4d7b51765b657f1de5"),
+        front_cam_offset=bytes.fromhex("00000000e12a0000e20000006400000000000000"),
+        gamut="Rec2020",
+        proled_k114=True,
+    ),
+}
+
+# Board wiring measured on each machine (Linux devicetree, HID enumeration).
+# snapintosh,geni-phys / snapintosh,gpio-phys are physical MMIO addresses; the
+# TLMM page for GPIO n is 0x0F100000 + n * 0x1000 (GPIO_IN_OUT at +0x4).
+MACHINES = {
+    "lenovo-yoga-slim7x": {
+        "compat": "lenovo,yoga-slim7x",
+        "keyboard": dict(name="i2c-hid-kbd", geni_phys=0x00B80000, gpio_phys=0x0F143000, addr=0x3A,
+                         desc_reg=0x01, vidpid=(0x048D, 0x8987), product="Yoga Slim 7x Keyboard"),
+        "touchpad": dict(name="i2c-hid-tpd", geni_phys=0x00B80000, gpio_phys=0x0F103000, addr=0x2C,
+                         desc_reg=0x20, vidpid=None, product="Yoga Slim 7x Touchpad"),
+        "touchscreen": dict(name="i2c-hid-ts", geni_phys=0x00A80000, gpio_phys=0x0F133000, addr=0x14,
+                            desc_reg=0x01, vidpid=None, product="Yoga Slim 7x Touchscreen"),
+    },
+    "asus-vivobook-s15": {
+        # x1-asus-vivobook-s15.dtsi: touchpad@15 on i2c0 (0xb80000) and keyboard@3a on i2c5
+        # (0xb94000), both hid-descr-addr 0x1, interrupts on TLMM GPIO 3 / GPIO 67.
+        # This S5507QAD SKU has no touchscreen (no HID-over-I2C device on the panel bus).
+        # Its 2880x1620 panel has no camera notch either: do not expose the
+        # Mac17,11 notch/camera-offset properties to WindowServer.
+        "no_notch": True,
+        "compat": "asus,vivobook-s15",
+        # User-visible identity only.  Keep the Apple compatibility identity
+        # (MacBookPro17,1 / J293AP / board-id 0x20 / root compatible entries)
+        # untouched so ProductKit, WindowServer and native drivers keep their
+        # established match paths.  product-soc-name also feeds XNU's
+        # machdep.cpu.brand_string sysctl.
+        "visible_product_name": "ASUS Vivobook S 15",
+        "visible_product_description": "ASUS Vivobook S 15 S5507QAD (X1E-78-100)",
+        "visible_soc_name": "Qualcomm Snapdragon X Elite X1E-78-100",
+        "keyboard": dict(name="i2c-hid-kbd", geni_phys=0x00B94000, gpio_phys=0x0F143000, addr=0x3A,
+                         desc_reg=0x01, vidpid=(0x0B05, 0x4543), product="Vivobook S15 Keyboard"),
+        "touchpad": dict(name="i2c-hid-tpd", geni_phys=0x00B80000, gpio_phys=0x0F103000, addr=0x15,
+                         desc_reg=0x01, vidpid=(0x093A, 0x3016), product="Vivobook S15 Touchpad"),
+        "touchscreen": None,
+    },
+}
+DEFAULT_MACHINE = "lenovo-yoga-slim7x"
+
+
+def build_adt(window_gib: int = 4, for_kc: bool = False, lp_sip0: int = 0, include_ramdisk: bool = True, include_addon: bool = False,
+              display_gamut: str = "", ecore_count: int = 4, identity: str = "Mac17,9", root_model: str = "") -> bytes:
+    ident = IDENTITIES[identity]
+    if not (1 <= window_gib <= 30) or (window_gib * 1024) % 2 != 0:
+        raise ValueError("DarwinBoot window must be 1..30 GiB")
+    window_bytes = window_gib * 1024 * 1024 * 1024
+
+    # Per-machine identity (serial / MLB / ECID / MACs) comes from config/machine.env, generated by
+    # tools/gen-identity.py. Every install must use its own values; nothing is hard-coded here.
+    mid = machine_identity()
+    machine = MACHINES[mid["machine"]]
+    serial_number = mid["serial"]
+    mlb_serial = mid["mlb"]
+    ecid = mid["ecid"]
+    prov_udid = f"00008132-{ecid:016X}"
+    en0_mac = mid["mac_prefix"] + bytes([0x00, 0x01])
+    wifi_mac = mid["mac_prefix"] + bytes([0x00, 0x02])
+    bt_mac = mid["mac_prefix"] + bytes([0x00, 0x03])
+
+    chosen_props = [
+        ("random-seed", os.urandom(256)),
+        ("dram-base", u64(0x880000000)),
+        ("dram-size", u64(0x780000000)),
+        ("dram-type", cstr("LPDDR5X")),
+        ("dram-vendor", cstr("Samsung")),
+        ("darwinboot-memory-size", u64(window_bytes)),
+        ("darwinboot-memory-outside", bytes(16 * 16)),
+        *empty_nvram_proxy(),
+        ("debug-enabled", u32(1)),
+        ("chip-id", u32(0xfe00)),
+        ("board-id", u32(0x20)),
+        ("unique-chip-id", u64(ecid)),
+        ("die-id", u64(ecid)),
+        ("mlb-serial-number", cstr(mlb_serial)),
+        ("provisioning-udid", cstr(prov_udid)),
+        ("mac-address-en0", en0_mac),
+        # Like iBoot on a Mac: MobileGestalt's Wi-Fi address (UDID inputs) reads /chosen mac-address-wifi0 first; without it every
+        # process computing the UDID waited 5 s for an IONetworkController match ("giving up waiting for match", then "Could not
+        # get wifi address"), e.g. system_profiler SPHardwareDataType / System Information. Locally administered, stable.
+        ("mac-address-wifi0", wifi_mac),
+        ("mac-address-bluetooth0", bt_mac),
+        ("osenvironment", cstr("main")),
+        ("crypto-hash-method", cstr("sha2-384")),
+        ("security-domain", u32(1)),
+        ("certificate-production-status", u32(0)),
+        ("effective-production-status-ap", u32(0)),
+        ("certificate-security-mode", u32(0)),
+        ("effective-security-mode-ap", u32(0)),
+        ("gpu-model", cstr(ident["gpu"])),
+        ("gpu-core-count", u32(12)),
+    ]
+    memmap_props = []
+    if for_kc:
+        # macOS 27 AppleImage4 requires /chosen/boot-manifest-hash (48-byte SHA-384)
+        # to initialize its nonce magazine; DarwinBoot fills 16-byte {pa, len} in memory-map.
+        chosen_props.append(("boot-manifest-hash", bytes(48)))
+        # Stage 2.2b: APFS root volume matching + preboot UUID + minimal SysCfg v2 ('SCfg')
+        # Note: explicit rd=md0 boot-arg still overrides root-matching for Stage 1.3/2.2a RAMDisk entries.
+        root_uuid = mid["root_uuid"]   # APFS System volume ("Macintosh HD") UUID
+        boot_uuid = mid["boot_uuid"]   # APFS Volume Group / Data volume UUID (Preboot/<uuid>)
+        root_matching = (
+            "<dict><key>IOProviderClass</key><string>IOMedia</string>"
+            "<key>IOPropertyMatch</key><dict><key>UUID</key>"
+            f"<string>{root_uuid}</string></dict></dict>"
+        )
+        chosen_props.extend([
+            ("root-matching", cstr(root_matching)),
+            ("boot-uuid", cstr(boot_uuid)),
+            ("apfs-preboot-uuid", cstr(boot_uuid)),
+            ("syscfg-v2-data", b"\xff" * 24),
+            ("firmware-version", cstr("iBoot-13822.61.12")),
+            ("system-firmware-version", cstr("iBoot-13822.61.12")),
+            ("booter-version", cstr("iBoot-13822.61.12")),
+            ("chip-epoch", u32(0)),
+            ("mix-n-match-prevention-status", u32(0)),
+        ])
+        memmap_props = [
+            ("TrustCache", bytes(16)),
+        ]
+        if include_ramdisk:
+            memmap_props.append(("RAMDisk", bytes(16)))
+        if include_addon:
+            # Stage 5 W4: DarwinBoot fills {pa, len} of <kernel>.gpuaddon here (WCN7850 firmware for X1EWifi).
+            # Must be present exactly when the .gpuaddon file is next to the kernel, or DarwinBoot refuses to boot.
+            memmap_props.append(("GpuAddon", bytes(16)))
+
+    asmb_node = adt_node("asmb", properties=[("lp-sip0", u64(lp_sip0)), ("lp-sip1", u32(1))])
+    chosen_node = adt_node(
+        "chosen",
+        properties=chosen_props,
+        children=[adt_node("memory-map", properties=memmap_props), adt_node("manifest-properties"), asmb_node],
+    )
+
+    mpidrs = [
+        0x00000, 0x00100, 0x00200, 0x00300,
+        0x10000, 0x10100, 0x10200, 0x10300,
+        0x20000, 0x20100, 0x20200, 0x20300,
+    ]
+    cpu_children = []
+    # XNU's AMP scheduler (sched_amp) routes QOS_CLASS_UTILITY and QOS_CLASS_BACKGROUND
+    # exclusively to E-cores via sched_amp_qos_max_parallelism() -> ecore_set->cpu_set_count.
+    # If all 12 Oryon cores are marked 'P', ecore_set is NULL (ecount == 0), so workqueue
+    # sets wq_max_parallelism[UTILITY/BG] = 0 and no UTILITY/BACKGROUND dispatch blocks ever run
+    # (breaking System Information.app and other macOS services). Mark the last cluster
+    # (cpu8..cpu11 by default, matching 12-core M4 Pro 8P+4E) as 'E'.
+    pcore_count = max(1, len(mpidrs) - max(0, ecore_count))
+    for idx, mpidr in enumerate(mpidrs):
+        ctype = ord("P") if idx < pcore_count else ord("E")
+        cpu_children.append(
+            adt_node(
+                f"cpu{idx}",
+                properties=[
+                    ("reg", u32(mpidr)),
+                    ("state", cstr("running" if idx == 0 else "waiting")),
+                    ("device_type", cstr("cpu")),
+                    ("compatible", cstr("qcom,oryon")),
+                    ("timebase-frequency", u32(19200000)),
+                    ("cluster-type", u32(ctype)),
+                ],
+            )
+        )
+    cpus_node = adt_node("cpus", children=cpu_children)
+
+    psci_node = adt_node(
+        "psci",
+        properties=[
+            ("compatible", cstr("arm,psci-1.0")),
+            ("method", cstr("smc")),
+        ],
+    )
+
+    # arm-io base = 0x17000000, size = 0x01000000 (16 MiB)
+    # GICD: offset 0x0, size 0x10000 -> 0x17000000
+    # GICR: offset 0x80000, size 0x300000 -> 0x17080000
+    intc_node = adt_node(
+        "intc",
+        properties=[
+            ("compatible", cstr("arm,gic-v3")),
+            ("reg", struct.pack("<QQQQ", 0x0, 0x10000, 0x80000, 0x300000)),
+            ("redistributor-stride", u64(0x40000)),
+            ("#interrupt-cells", u32(4)),
+            ("#address-cells", u32(0)),
+            ("interrupt-controller", b""),
+        ],
+    )
+    gpu_node = adt_node(
+        "gpu",
+        properties=[
+            ("compatible", cstr("paravirtualizedgraphics,gpu")),
+        ],
+    )
+    # NOTE: Keep /arm-io ranges as a single 24-byte entry (ArmCpu requires ranges->getLength() == 24),
+    # and pass physical MMIO addresses via snapintosh,geni-phys / snapintosh,gpio-phys.
+    def i2c_hid_node(spec):
+        props = [
+            ("compatible", cstr("snapintosh,geni-i2c-hid")),
+            ("snapintosh,geni-phys", u64(spec["geni_phys"])),
+            ("snapintosh,gpio-phys", u64(spec["gpio_phys"])),
+            ("snapintosh,hid-address", u32(spec["addr"])),
+            ("snapintosh,hid-descriptor-reg", u32(spec["desc_reg"])),
+        ]
+        if spec.get("vidpid"):
+            props.append(("snapintosh,hid-vendor-product", struct.pack("<II", *spec["vidpid"])))
+        props += [
+            ("snapintosh,bus-hz", u32(400000)),
+            ("snapintosh,poll-us", u32(8000)),
+            ("snapintosh,irq-policy", u32(1)),
+            ("snapintosh,attention", struct.pack("<II", 0x4, 1)),
+            ("snapintosh,hid-product", cstr(spec["product"])),
+        ]
+        return adt_node(spec["name"], properties=props)
+
+    kbd_node = i2c_hid_node(machine["keyboard"])
+    tpd_node = i2c_hid_node(machine["touchpad"])
+    ts_node = i2c_hid_node(machine["touchscreen"]) if machine["touchscreen"] else None
+    bt_node = adt_node(
+        "bluetooth",
+        properties=[
+            ("device_type", cstr("bluetooth")),
+            ("compatible", cstr("qcom,wcn7850-bt")),
+            ("transport-encoding", u32(1)),
+            ("transport-speed", u32(3200000)),
+            ("local-mac-address", bt_mac),
+        ],
+    )
+    devices = [intc_node, gpu_node, kbd_node, tpd_node]
+    if ts_node is not None:
+        devices.append(ts_node)
+    devices.append(bt_node)
+    if os.environ.get("X1E_KC_PROFILE") in ("26C60", "26C60-control"):
+        devices.append(adt_node(
+            "ane",
+            properties=[
+                ("device_type", cstr("ane")),
+                ("compatible", cstr("ane,t8132")),
+                ("ane-type", u32(0xd0)),
+            ],
+        ))
+    arm_io_node = adt_node(
+        "arm-io",
+        properties=[
+            ("device_type", cstr("arm-io")),
+            ("soc-generation", cstr("H16G")),
+            ("#address-cells", u32(2)),
+            ("#size-cells", u32(2)),
+            ("ranges", struct.pack("<QQQ", 0, 0x17000000, 0x01000000)),
+        ],
+        children=devices,
+    )
+
+    product_props = [
+        ("product-name", cstr(machine.get("visible_product_name", ident.get("product_name", "MacBook Pro")))),
+        ("product-description", cstr(machine.get("visible_product_description", ident["desc"]))),
+        ("product-soc-name", cstr(machine.get("visible_soc_name", ident["soc"]))),
+        ("sub-product-type", cstr(identity)),
+        ("unique-model", cstr(ident.get("unique_model", identity))),
+        *([("fdr-product-type", cstr(identity)), ("compatible-device-fallback", cstr(ident["fallback"]))]
+          if "fallback" in ident else []),
+        ("partition-style", cstr("macOS")),
+    ]
+    if ident.get("proled_k114"):
+        gamut_val = display_gamut if display_gamut else ident["gamut"]
+        no_notch = bool(machine.get("no_notch"))
+        product_props.append(("product-id", ident["product_id"]))
+        if not no_notch:
+            product_props.append(("front-cam-offset-from-center", ident["front_cam_offset"]))
+        product_props.extend([
+            ("compatible-app-variant", cstr("MacFamily20,1")),
+            ("app-macho-architecture", cstr("arm64")),
+            ("artwork-device-idiom", cstr("mac")),
+            ("artwork-display-gamut", cstr(gamut_val)),
+            ("ideal-screen-colorspace", cstr("P3A")),
+            ("artwork-dynamic-displaymode", cstr("0")),
+            ("framebuffer-identifier", cstr("0")),
+            ("chrome-identifier", cstr("0")),
+            ("graphics-featureset-class", cstr("APPLE10")),
+            ("graphics-featureset-fallbacks", cstr("APPLE9:APPLE8:APPLE7:APPLE6:APPLE5:APPLE4:APPLE3:APPLE3v1:APPLE2:APPLE1:GLES2,0")),
+            ("mobiledevice-min-ver", cstr("1857")),
+            ("udid-version", u32(2)),
+            ("artwork-scale-factor", u32(2)),
+            ("artwork-device-subtype", u32(1986)),
+            ("device-perf-memory-class", u32(16)),
+            ("allow-32bit-apps", u32(1)),
+            ("oled-display", u32(1)),
+            ("has-round-cornered-mac-display", u32(1)),
+            ("partially-occluded-display", u32(0 if no_notch else 1)),
+            ("supports-burnin-mitigation", u32(1)),
+            ("display-mirroring", u32(1)),
+            ("sandman-support", u32(1)),
+            ("lockdown-certtype", u32(1)),
+            ("has-virtualization", u32(1)),
+            ("upgradeable-memory", u32(0)),
+            ("single-stage-boot", u32(1)),
+            ("dual-iboot-support", u32(1)),
+            ("atomic-firmware-update-support", u32(1)),
+            ("ptp-large-files", u32(1)),
+        ])
+    elif ident.get("generic_mac_props"):
+        gamut_val = display_gamut if display_gamut else ident.get("gamut", "sRGB")
+        product_props.extend([
+            ("compatible-app-variant", cstr("MacFamily20,1")),
+            ("app-macho-architecture", cstr("arm64")),
+            ("artwork-device-idiom", cstr("mac")),
+            ("artwork-display-gamut", cstr(gamut_val)),
+            ("ideal-screen-colorspace", cstr("P3A")),
+            ("artwork-dynamic-displaymode", cstr("0")),
+            ("framebuffer-identifier", cstr("0")),
+            ("chrome-identifier", cstr("0")),
+            ("mobiledevice-min-ver", cstr("1857")),
+            ("udid-version", u32(2)),
+            ("artwork-scale-factor", u32(2)),
+            ("has-round-cornered-mac-display", u32(1)),
+            ("partially-occluded-display", u32(0)),
+            ("display-mirroring", u32(1)),
+            ("sandman-support", u32(1)),
+            ("lockdown-certtype", u32(1)),
+            ("has-virtualization", u32(1)),
+            ("upgradeable-memory", u32(0)),
+            ("single-stage-boot", u32(1)),
+            ("dual-iboot-support", u32(1)),
+            ("atomic-firmware-update-support", u32(1)),
+            ("ptp-large-files", u32(1)),
+        ])
+    elif display_gamut:
+        # CoreAnimation picks a 10-bit 2-plane 'b3a8' framebuffer for a wide-gamut display (MobileGestalt's ArtworkDisplayGamut,
+        # Mac16,1's table entry is wide); "sRGB" asks for plain 8-bit 'BGRA' (4 B/px, one plane, cheaper to compose and copy).
+        product_props.append(("artwork-display-gamut", cstr(display_gamut)))
+    product_node = adt_node("product", properties=product_props)
+
+    effective_root_model = root_model if root_model else ident.get("root_model", identity)
+    board_compat = machine["compat"].encode() + b"\0"
+    root_compat = board_compat + identity.encode() + b"\0qcom,x1e80100\0"
+    if "target_sub_type" in ident:
+        # 将 target_sub_type (如 K114cAP) 放到 compatible[0] 使 hw.target 与 HWModelStr 匹配真机分支；切勿放入 AppleARM。
+        root_compat = ident["target_sub_type"].encode() + b"\0" + identity.encode() + b"\0"
+        if effective_root_model != identity:
+            root_compat += effective_root_model.encode() + b"\0"
+        root_compat += board_compat + b"qcom,x1e80100\0"
+    target_props = ([("target-type", cstr(ident["target_type"])), ("target-sub-type", cstr(ident["target_sub_type"]))]
+                    if "target_type" in ident else [])
+    return adt_node(
+        "device-tree",
+        properties=[
+            ("compatible", root_compat),
+            ("#address-cells", u32(2)),
+            ("#size-cells", u32(2)),
+            ("model", cstr(effective_root_model)),
+            *target_props,
+            ("manufacturer", cstr("Apple Inc.")),
+            ("serial-number", cstr(serial_number)),
+            ("model-number", cstr(ident.get("model_number", "MX2H3"))),
+            ("region-info", cstr("CH/A")),
+            ("mlb-serial-number", cstr(mlb_serial)),
+            ("regulatory-model-number", cstr(ident.get("regulatory", "A3112"))),
+            ("secure-root-prefix", cstr("md")),
+        ],
+        children=[
+            chosen_node,
+            cpus_node,
+            psci_node,
+            arm_io_node,
+            adt_node("defaults", properties=[("sleep-disabled", u32(1)), ("vmm-present", u32(0))]),
+            adt_node("options"),
+            product_node,
+        ],
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--window-gib", type=int, default=4)
+    parser.add_argument("--for-kc", action="store_true", help="Include boot-manifest-hash, TrustCache and RAMDisk placeholders")
+    parser.add_argument("--no-ramdisk", action="store_true", help="Omit /chosen/memory-map/RAMDisk (required for real APFS libignition boot)")
+    parser.add_argument("--addon", action="store_true", help="Add /chosen/memory-map/GpuAddon (needs <kernel>.gpuaddon on the ESP)")
+    parser.add_argument("--lp-sip0", type=lambda s: int(s, 0), default=None)
+    parser.add_argument("--display-gamut", default="", help='/product artwork-display-gamut, e.g. "sRGB" (empty: omit)')
+    parser.add_argument("--identity", default="Mac17,9", choices=sorted(IDENTITIES), help="Model identity (default Mac17,9 = 14-inch M5 Pro)")
+    parser.add_argument("--root-model", default="", help="Override root device-tree 'model' property (default: identity preset)")
+    parser.add_argument("--ecore-count", type=int, default=4, help="Number of trailing CPUs marked cluster-type 'E' for sched_amp (default 4 = 8P+4E)")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=Path(__file__).resolve().parents[2] / "build/efi/kernel-x1e.macho.adt",
+    )
+    args = parser.parse_args()
+    lp_sip0 = args.lp_sip0 if args.lp_sip0 is not None else (0x2 if args.for_kc else 0x0)
+    adt_bytes = build_adt(args.window_gib, for_kc=args.for_kc, lp_sip0=lp_sip0, include_ramdisk=not args.no_ramdisk, include_addon=args.addon,
+                          display_gamut=args.display_gamut, ecore_count=args.ecore_count, identity=args.identity, root_model=args.root_model)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_bytes(adt_bytes)
+    print(f"Built ADT: {args.output} ({len(adt_bytes)} bytes, window={args.window_gib} GiB, for_kc={args.for_kc}, lp_sip0={lp_sip0:#x}, ecores={args.ecore_count}, identity={args.identity})")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,48 @@
+From: X1E Hackintosh <x1e@local>
+Subject: [PATCH 0044] x1e: report VMM presence to watchdogd so it exits cleanly
+
+watchdogd looks up IOWatchdog on physical machines and executes brk #0 when
+the service is absent.  Launchd spawns it with POSIX_SPAWN_PANIC_ON_CRASH, so
+the resulting SIGTRAP triggers a kernel panic on the third restart.
+
+Apple's watchdogd has an explicit virtual-machine path: when it reads
+kern.hv_vmm_present == 1 and IOWatchdog is absent, it exits with status 0.
+Expose VMM presence only to watchdogd, leaving every other process with the
+real device-tree value.  x1e-watchdogd-vmm=0 disables the workaround.
+---
+diff --git a/bsd/kern/hvg_sysctl.c b/bsd/kern/hvg_sysctl.c
+--- a/bsd/kern/hvg_sysctl.c
++++ b/bsd/kern/hvg_sysctl.c
+@@ -153,6 +153,32 @@
+ 	vmm_present = !!vmm_present;
+ #if defined(BCM2837)
+ 	/*
++	 * On X1E there is no IOWatchdog backend yet.  Apple's watchdogd treats a
++	 * VMM as having no hardware watchdog and exits cleanly when it reads
++	 * kern.hv_vmm_present == 1.  Without that hint it takes the physical
++	 * path, fails to find IOWatchdog and executes brk #0 (SIGTRAP), which
++	 * launchd's POSIX_SPAWN_PANIC_ON_CRASH policy turns into a panic.
++	 *
++	 * Report VMM presence only to watchdogd; every other process keeps the
++	 * real device-tree value.  Boot with x1e-watchdogd-vmm=0 to disable.
++	 */
++	if (!vmm_present) {
++		uint32_t watchdogd_vmm = 1;
++		proc_t caller = (req != NULL && req->p != NULL) ? req->p : current_proc();
++
++		(void) PE_parse_boot_argn("x1e-watchdogd-vmm", &watchdogd_vmm,
++		    sizeof(watchdogd_vmm));
++		if (watchdogd_vmm != 0 && caller != PROC_NULL &&
++		    strcmp(proc_best_name(caller), "watchdogd") == 0) {
++			static int watchdogd_vmm_logged;
++			vmm_present = 1;
++			if (__atomic_exchange_n(&watchdogd_vmm_logged, 1,
++			    __ATOMIC_RELAXED) == 0) {
++				printf("[x1e-watchdogd] reporting vmm_present=1 for watchdogd\n");
++			}
++		}
++	}
++	/*
+ 	 * The board's processes that read no VMM (boot-arg vmm-hidden=NAME[,NAME...], default Weather; empty for none), as VMHide's
+ 	 * filter answers them: under kern.hv_vmm_present VFX makes no argument encoder, so Weather's materials bind no sampler or
+ 	 * texture and its sky draws no cloud. Every other process, the render server among them, still reads 1.

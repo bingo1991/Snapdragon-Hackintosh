@@ -1,0 +1,58 @@
+# 0030: Allow NativeSandboxGrantProcess services (AppleARMBacklight) in is_io_registry_entry_set_properties
+diff --git i/iokit/Kernel/IOUserClient.cpp w/iokit/Kernel/IOUserClient.cpp
+index e92c3a1..e30e567 100644
+--- i/iokit/Kernel/IOUserClient.cpp
++++ w/iokit/Kernel/IOUserClient.cpp
+@@ -4176,6 +4176,7 @@ is_io_registry_entry_get_property_bin(
+ }
+ 
+ 
++static bool native_sandbox_grant(IOService * service);
+ /* Routine io_registry_entry_set_properties */
+ kern_return_t
+ is_io_registry_entry_set_properties
+@@ -4211,7 +4212,8 @@ is_io_registry_entry_set_properties
+ 			res = kIOReturnBadArgument;
+ 		}
+ #if CONFIG_MACF
+-		else if (0 != mac_iokit_check_set_properties(kauth_cred_get(),
++		else if (!(OSDynamicCast(IOService, entry) && native_sandbox_grant(OSDynamicCast(IOService, entry))) &&
++		    0 != mac_iokit_check_set_properties(kauth_cred_get(),
+ 		    registry_entry, obj)) {
+ 			res = kIOReturnNotPermitted;
+ 		}
+@@ -4456,13 +4458,31 @@ extern "C" void proc_selfname(char * buf, int size);
+ static bool
+ native_sandbox_grant(IOService * service)
+ {
+-	OSString * process = OSDynamicCast(OSString, service->getProperty("NativeSandboxGrantProcess"));
++	OSString * list = OSDynamicCast(OSString, service->getProperty("NativeSandboxGrantProcess"));
+ 	char name[17] = {};
+-	if (!process) {
++	if (!list) {
+ 		return false;
+ 	}
++	const char * spec = list->getCStringNoCopy();
++	if (spec[0] == '*' && spec[1] == '\0') {
++		return true;
++	}
+ 	proc_selfname(name, sizeof(name));
+-	return 0 == strncmp(name, process->getCStringNoCopy(), sizeof(name) - 1);
++	for (const char * at = spec; *at;) {
++		size_t length = 0;
++		while (at[length] && at[length] != ',') {
++			++length;
++		}
++		if (length == 1 && at[0] == '*') {
++			return true;
++		}
++		if (length && 0 == strncmp(name, at, length < sizeof(name) - 1 ? length : sizeof(name) - 1)
++		    && (length >= sizeof(name) - 1 || name[length] == 0)) {
++			return true;
++		}
++		at += length + (at[length] == ',' ? 1 : 0);
++	}
++	return false;
+ }
+ 
+ kern_return_t

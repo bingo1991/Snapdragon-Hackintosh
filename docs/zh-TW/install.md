@@ -1,0 +1,338 @@
+# 安裝教學（ASUS Vivobook S 15，Linux-only）
+
+[简体中文](../zh-CN/install.md) · **繁體中文** · [English](../en/install.md)
+
+本教學針對 **ASUS Vivobook S 15 S5507QAD（X1E-78-100，32 GB，2880×1620 OLED，無觸控螢幕，主動散熱）**。從解開 IPSW、建構系統碟、編譯開機程式與原生驅動，到離線寫入 APFS 與實機驗證，全部在 Linux 完成；**不需要第二台 Apple Silicon Mac**。
+
+Lenovo Yoga Slim 7x 僅保留為上游參考與回歸基準，不是本教學的預設目標。硬體差異、證據等級與 ASUS 本機工作流程見 [ASUS 移植與 Linux-only 工作流程](asus-vivobook-s15.md)。
+
+> [!WARNING]
+> - 只在已備份的備用機實驗。修改 GPT、ESP 或離線 APFS 映像可能造成無法開機或資料遺失。
+> - 不寫入韌體分割區、不移動或覆蓋既有 Windows/Ubuntu 分割區，也不在白名單外寫入。
+> - 儲存庫政策是使用一次性 `BootNext`；不要為了測試改寫 `BootOrder`，必須保留 Ubuntu 與 Windows 開機項目。
+> - 本專案不散布 IPSW、KDK、Apple 系統檔案或 Qualcomm/ASUS 韌體，請自行取得並在本機使用。
+
+## 1. 環境與分割區
+
+### 硬體與系統
+
+- ASUS Vivobook S 15 S5507QAD，X1E-78-100，32 GB。
+- 建置/維護環境：ASUS 自身的 aarch64 Ubuntu；在本機即可完成原生建置、部署、日誌擷取和 QEMU 驗證。
+- macOS APFS 分割區建議至少 100 GiB，iSC 分割區 2 GiB。以下以新增 `p19`（APFS）與 `p20`（iSC）為例；**絕不能改動 p1–p18**。
+- 另需約 60–100 GiB 暫存空間放 IPSW、解開元件、APFS 映像與建置輸出。空間不足時不要保留多份解壓副本。
+
+### 韌體
+
+韌體只從本機讀取，永不提交：
+
+```text
+<FWDIR>/qcom/gen70500_gmu.bin
+<FWDIR>/qcom/gen70500_sqe.fw
+<FWDIR>/qcom/x1e80100/ASUSTeK/vivobook-s15/qcdxkmsuc8380.mbn
+<FWDIR>/qcom/x1e80100/ASUSTeK/vivobook-s15/...
+<FWDIR>/ath12k/WCN7850/hw2.0/...
+<FWDIR>/qca/...
+```
+
+可使用 `/lib/firmware` 或設定 `X1E_FW_ROOT=<路徑>`。ASUS 板級目錄必須是 `ASUSTeK/vivobook-s15`。
+
+## 2. 備份
+
+先確認 Ubuntu 與 Windows 都能正常開機，再備份 GPT、ESP 與 UEFI 項目：
+
+```bash
+sudo tools/backup-boot.sh
+sudo sgdisk --backup=gpt-before.bin /dev/nvme0n1
+efibootmgr -v > efibootmgr-before.txt
+```
+
+把備份複製到其他裝置。後續必須把 `/dev/nvme0n1` 與分割區編號換成你已確認的值。
+
+## 3. Linux 工作區與相依套件
+
+建議讓各倉庫位於同一層，腳本會自動尋找相鄰的 `xnulinux-dvm`：
+
+```text
+<WORKSPACE>/
+  Snapdragon-Hackintosh/
+  xnulinux-dvm/
+  deps/firmware/
+```
+
+安裝 Linux 建置相依：
+
+```bash
+sudo apt-get install \
+  clang-21 lld-21 llvm-21 llvm-21-tools \
+  cmake ninja-build python3 git make patch \
+  gptfdisk efibootmgr rsync zstd busybox \
+  qemu-system-arm qemu-system-common \
+  unifdef tcsh pax pkg-config libuuid1 uuid-dev
+```
+
+準備 DroidVM、macOS/iOS SDK、KDK 與完整的 Linux v7.3.8 原始碼。DVM 可依鎖定設定下載 SDK/KDK，也可把已驗證檔案放入其快取；這些都不入庫。參考組合為 macOS 27.2 元件 + KDK 26.5.2（25F84）與 MacOSX26.1 SDK；換版本時必須同步重新核對 DVM 輸入、KC 與 trustcache。
+
+```bash
+git clone https://github.com/Droid-VM/macOS-DroidVM.git "$WORKSPACE/xnulinux-dvm"
+cd "$WORKSPACE/xnulinux-dvm"
+python3 scripts/setup-env.py toolchain
+python3 scripts/setup-env.py x12377
+python3 scripts/setup-env.py sources
+```
+
+ASUS 的 aarch64 主機使用 DVM 的 `cctools-port-linux` 與 `bootstrap_cmds-linux` 建置原生 `toolchains/linux-aarch64/`。`tools/check-asus-env.sh` 會檢查本機架構的 Darwin 連結器。
+
+## 4. 從 IPSW 準備 Apple 元件
+
+自行下載相符的 UniversalMac IPSW 並放到 `deps/ipsw/`。先執行 DVM 輸入階段，按 Apple 清單驗證、解密並抽出所需成員：
+
+```bash
+cd "$WORKSPACE/xnulinux-dvm"
+python3 scripts/product.py inputs
+```
+
+典型 `artifacts/27.2/` 產物：
+
+- `os.raw`：IPSW 內的 OS 原始 APFS 容器；
+- `dec/*.dmg`：解密後的 `Cryptex1,SystemOS`；
+- `app-cryptex/*.dmg`：`Cryptex1,AppOS`；
+- `root_hash/`：對應 root hash；
+- `kernelcache.release.vma2`、`out/kc/kc27.bin` 等核心輸入。
+
+產生專案使用的 trustcache：
+
+```bash
+cd "$WORKSPACE/Snapdragon-Hackintosh"
+tools/build-trustcache.py --ipsw "$WORKSPACE/deps/ipsw/<your>.ipsw"
+```
+
+## 5. 產生 ASUS 設定
+
+```bash
+cp config/machine.env.example config/machine.env
+tools/gen-identity.py --machine asus-vivobook-s15
+```
+
+確認 `config/machine.env` 含有本機獨立產生序號/MLB/ECID/MAC 前綴、`X1E_MACHINE=asus-vivobook-s15`、APFS 卷 UUID、NVMe 安全寫入區間與日誌環 LBA。**不要提交或分享 `config/machine.env`。**
+
+分割完成並寫入 APFS/iSC 後執行：
+
+```bash
+sudo tools/detect-disk-layout.py /dev/nvme0n1 --write
+```
+
+工具會填入安全區間、日誌環 LBA 與 APFS 容器 UUID。NVMe 驅動只允許寫入這兩個 Apple 分割區內的安全範圍；其他區域必須保持唯讀。
+
+## 6. 在 Linux 建構系統碟
+
+此步取代上游的 `tart` 與 Apple 安裝器。完整流程見 [ASUS 文件的系統碟章節](asus-vivobook-s15.md#linux-only-系統碟建構)。
+
+### 6.1 主 APFS 容器
+
+把 `os.raw` 擴充到 55 GiB，並在 `System` 後加入 `Data`、`Preboot`、`VM`、`Update`：
+
+```bash
+cd "$WORKSPACE"
+cp --sparse=always xnulinux-dvm/artifacts/27.2/os.raw deps/work/main.apfs
+truncate -s 55G deps/work/main.apfs
+python3 xnulinux-dvm/scripts/apfs-add-volumes.py add deps/work/main.apfs \
+  --grow-to $((55 * 1024 * 1024 * 1024)) --group-with 0 \
+  Data:D Preboot:B VM:V Update:E
+```
+
+把 System 卷的 `System/Library/Templates/Data/` 複製到 `Data`，保留數值擁有者。使用 `linux-apfs-rw` 時一次只掛一個卷；同時掛多個卷曾使宿主核心崩潰。
+
+ASUS 上最終實測可開機的 cryptex 佈局：
+
+- 將解密後的 `Cryptex1,SystemOS` 內容合併到 `System`，使 `/System/Library/dyld/` 在 ignition 前可見；
+- `Preboot/Cryptexes/OS` 指向 `/`；
+- `Cryptex1,AppOS` 放在 `Preboot/Cryptexes/App`；
+- 建立 `Preboot/com.apple.security.cryptexd/Cryptexes`；
+- 舊的 `Preboot/<BOOT_UUID>/cryptex1` 路徑停用。
+
+早期只放 `Preboot/<BOOT_UUID>/cryptex1/current/os.dmg` 的佈局在 ASUS 以 `ignition boot failed: 19` 失敗（找不到 dyld shared cache），不要回退。
+
+### 6.2 iSC 容器
+
+先用 `mkapfs` 建 xART 空卷，再設定 role 並加入其餘兩卷：
+
+```bash
+cd "$WORKSPACE/deps/work"
+truncate -s 1536M isc.apfs
+unshare -r "$WORKSPACE/xnulinux-dvm/sources/apfsprogs/mkapfs/mkapfs" \
+  -L xART isc.apfs 393216
+python3 "$WORKSPACE/Snapdragon-Hackintosh/tools/apfs-set-role.py" isc.apfs xART 0x100
+python3 "$WORKSPACE/xnulinux-dvm/scripts/apfs-add-volumes.py" add isc.apfs \
+  iSCPreboot:B Hardware:H
+"$WORKSPACE/xnulinux-dvm/sources/apfsprogs/apfsck/apfsck" isc.apfs
+```
+
+`apfsck` 必須回傳 0。iSC GPT 分割區建議 2 GiB：前 1536 MiB 放容器，尾部留給核心日誌環。
+
+### 6.3 分割與寫入
+
+只在新增空間建立兩個相鄰分割區：
+
+```bash
+sudo sgdisk -n 0:0:+253G -t 0:7C3457EF-0000-11AA-AA11-00306543ECAC -c 0:"macOS" /dev/nvme0n1
+sudo sgdisk -n 0:0:+2G   -t 0:69646961-6700-11AA-AA11-00306543ECAC -c 0:"iSC" /dev/nvme0n1
+```
+
+再次核對 `lsblk`、`sgdisk -p` 與備份後，只把兩個容器寫到**新增的兩個分割區**。優先使用 `bs=16M iflag=fullblock oflag=direct conv=fsync`；也可先用 QEMU 工具修改稀疏映像再整塊寫入。不得覆蓋 Ubuntu/Windows 或 ESP。
+
+## 7. 建置 UniXNU、DarwinBoot 與 KC
+
+```bash
+cd "$WORKSPACE/Snapdragon-Hackintosh"
+export DVM_DIR="$WORKSPACE/xnulinux-dvm"
+export X1E_FW_ROOT="$WORKSPACE/deps/firmware"
+export X1E_CAMERA_LINUX="$WORKSPACE/linux-v7.3.8"
+
+tools/fetch-refs.sh
+tools/build-unixnu-efi.sh
+tools/stage1-kernel/prepare-tree.sh
+tools/stage5-wifi/prepare-ath12k.sh
+export X1E_MACHINE=asus-vivobook-s15
+tools/stage1-kc/build-kc-x1e.sh
+```
+
+- `X1E_CAMERA_LINUX` 僅作 ASUS 裝置樹與暫存器規格參考，不把 Linux 驅動程式碼複製進 Darwin。
+- 本機 ASUS aarch64 Ubuntu 使用原生 `linux-aarch64` 工具鏈。
+- 產物包括 `kc-x1e.macho`、`.adt`、`.trustcache`、`.gpuaddon`、`UniXNU.efi`、`DarwinBoot.efi`。
+- 修改前應保留能進 GPU Native 桌面的 KC 備份。修改 `X1EAudioEngine.h` 或 `X1EGopDisplay.cpp` 後，必須比較所有既有 kext header 位址與 `GopDisplay` 的 `__TEXT` / `__TEXT_EXEC` / `__text` 大小；ASUS 已知可開機佈局為 `0xf530` / `0x83eb0` / `0x83ea8`。
+
+## 8. 在 Linux 建置使用者空間並離線安裝
+
+### GPU
+
+```bash
+tools/build-xnucpu-metal-linux.py
+python3 tools/stage4-native-metal/link-bundle-linux.py
+sudo tools/qemu-apfs-gpu-install.sh \
+  --image /dev/nvme0n1p19 \
+  --bundle deps/native-metal/build-bundle/NativeAdrenoMetalV2.bundle
+python3 tools/add-gpu-bundle-trustcache.py \
+  --bundle deps/native-metal/build-bundle/NativeAdrenoMetalV2.bundle \
+  --original build/efi/kc-x1e.macho.trustcache \
+  --output build/efi/kc-x1e.macho.trustcache.new
+```
+
+確認結果後才替換 KC trustcache。`NativeAdrenoMetalV2.bundle` 安裝到 Data 卷 `/Library/GPUBundles/`；`XnuCpuMetal.bundle` 要保留作 CPU 回退與 GPU 開機相依。
+
+### 音訊 HAL
+
+```bash
+bash tools/stage1-kc/native-audio/hal/build-hal-linux.sh
+sudo tools/qemu-apfs-install-files.py \
+  --image /dev/nvme0n1p19 \
+  --file build/stage5-audio/X1EAudio.driver/Contents/Info.plist=/Library/Audio/Plug-Ins/HAL/X1EAudio.driver/Contents/Info.plist:0644 \
+  --file build/stage5-audio/X1EAudio.driver/Contents/MacOS/X1EAudio=/Library/Audio/Plug-Ins/HAL/X1EAudio.driver/Contents/MacOS/X1EAudio:0755
+```
+
+目前 Linux 連結器產出 arm64 slice；若目標 `coreaudiod` 强制要求 arm64e，應在 Linux 端以 cctools + 連結樁補 slice，而不是新增 Mac 建置機。實機音訊仍待驗證。
+
+### Wi-Fi 與相機
+
+Wi-Fi supplicant 隨 KC addon 建置並離線安裝到 p19；相機使用者空間可在 Linux 交叉編譯：
+
+```bash
+bash tools/stage5-camera/build-macos.sh
+bash tools/stage5-camera/cmio/build.sh
+```
+
+系統延伸功能需在 macOS 內本機簽署與核准；`tools/macos/x1e-camera-setup.sh` 只使用目標機內建 `codesign`，不需要另一台 Mac。
+
+### 離線寫入後的必要修復
+
+以 QEMU + `linux-apfs-rw` 寫入 Data 卷後可能留下落後的 `cloneinfo_xid`。每次離線寫 p19 後、開機進入 macOS 前執行：
+
+```bash
+sudo tools/apfs-repair-cloneinfo.py /dev/nvme0n1p19 --repair
+```
+
+## 9. 部署 ESP 並開機
+
+內建 NVMe ESP 使用同時可鏈式啟動 Ubuntu 與 Windows 的 ASUS 選單：
+
+```bash
+sudo tools/install-nvme-esp.sh
+```
+
+腳本會備份舊 `EFI/UniXNU/`、校驗 SHA-256，並保留既有開機項目與 `BootOrder`。測試時用一次性 `BootNext`：
+
+```bash
+sudo efibootmgr --bootnext <UniXNU 四位編號>
+```
+
+重開機後：
+
+1. 第 1 項 **macOS 27 (native GPU)** 是目前實機驗證目標。
+2. 第 2 項 **macOS 27 (CPU graphics, 60 Hz)** 是回退。
+3. Ubuntu 與 Windows 仍由原 ESP 檔案鏈式啟動。
+
+若新 KC 進不到桌面，直接從 Linux 還原上一份穩定 KC/ADT/trustcache，不要反覆改寫其他分割區。
+
+## 10. 進入 macOS 後的驗證
+
+### 開機日誌
+
+強制關機回到 Ubuntu，讀取 p20 尾部 512 KiB 日誌環：
+
+```bash
+sudo tools/fetch-xnu-log.sh
+```
+
+日誌可能含序號、UUID、MAC；對外分享前必須遮除。
+
+### Wi-Fi
+
+```bash
+sysctl -n debug.x1e_wifi_status
+sudo launchctl print system/org.x1e.wifi.supplicant
+/sbin/ifconfig en0
+```
+
+`radio request failed: -19` 發生在 `en0` 註冊前，不是 Wi-Fi 最終判定。真正要看掃描、關聯、DHCP 與重開機自動重連。
+
+### 音訊
+
+`x1e-audio=1` 只讓引擎休眠。進桌面後手動執行：
+
+```bash
+sudo /usr/local/libexec/x1e-audio-bringup.sh
+sysctl -n debug.x1e_audio_status
+system_profiler SPAudioDataType
+```
+
+程式依 ASUS 單 WSA 匯流排、左右兩個 WSA884x、共用 GPIO12 重設與 2 聲道輸出實作；實機音訊尚未確認。
+
+### 相機
+
+```bash
+sudo sysctl -w debug.x1e_camera=2
+sysctl -n debug.x1e_camera_status
+sudo sysctl -w debug.x1e_camera=3
+open "/Applications/X1E Camera.app"
+sudo /usr/local/libexec/x1e-camera-setup.sh
+/usr/local/bin/x1e-avcapture-test 5 /tmp/camera.png 720
+```
+
+ASUS 路徑為 `OV02C10 → CSIPHY4 → CSID0 → IFE0`，不碰 Yoga 專用快門 GPIO99 與隱私燈 GPIO110；實機取流與系統延伸啟用仍待驗證。
+
+### 遠端診斷
+
+在 macOS 啟用 Remote Login，之後可在本機 Terminal 或區域網路 SSH 用戶端取得日誌及執行唯讀診斷：
+
+```bash
+sudo /usr/local/libexec/x1e-enable-remote.sh
+```
+
+## 11. 還原與疑難排解
+
+- **黑畫面 / WindowServer 卡住**：回 Linux 還原穩定 KC/ADT/trustcache；可先用第 2 項 CPU 回退檢查根卷與使用者空間。
+- **iSC/日誌環不可用**：重新檢查 `tools/detect-disk-layout.py`，確認 p20 為 iSC 類型且相鄰 APFS。
+- **離線寫入後進不了使用者空間**：先在 Linux 執行 `tools/apfs-repair-cloneinfo.py --repair`。
+- **還原 ESP/開機項目**：使用 `tools/backup-boot.sh` 產生的 `RESTORE.md`；還原備份內容，不要移動既有分割區。
+- **移除實驗系統**：刪除 ESP 上的 `EFI/UniXNU/` 與獨立 UniXNU 項目，再只刪除你建立的 APFS/iSC 分割區；不要刪 p1–p18。
+
+更完整的硬體狀態、風險與排錯流程見 [ASUS 移植與 Linux-only 工作流程](asus-vivobook-s15.md)。

@@ -1,0 +1,210 @@
+x1e: make the GOP video console scalable and avoid VRAM read-modify-write
+
+The ASUS X1E GOP scanout is write-combined and not safely readable. The old
+32-bit character painter also skipped unchanged 32-bit glyph words, which left
+old glyph and colour data behind after terminal colours changed, while cursor
+inversion and pixel scrolling read the same write-only scanout back.
+
+Always paint complete 8x16 ISO cells, suppress the non-interactive early cursor,
+and avoid pixel copy scrolling. Add vc-scale=N (1..3, default 1) to enlarge
+the cell geometry and clear/scroll calculations; the ASUS boot entry selects 2.
+
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -149,6 +149,18 @@
+ static uint32_t gc_buffer_rows;
+ static uint32_t gc_buffer_size;
+ 
++#if defined(BCM2837)
++/*
++ * The X1E UEFI GOP framebuffer is mapped write-combined and is not safely
++ * readable. Keep text cells in the generic-console RAM buffers and always
++ * paint complete cells; never scroll or invert pixels by reading VRAM.
++ * vc-scale=N enlarges each 8x16 ISO cell by an integer factor, default 1.
++ */
++static uint32_t vc_text_scale = 1;
++static uint32_t vc_cell_width = ISO_CHAR_WIDTH;
++static uint32_t vc_cell_height = ISO_CHAR_HEIGHT;
++#endif
++
+ 
+ LCK_GRP_DECLARE(vconsole_lck_grp, "vconsole");
+ static lck_ticket_t vcputc_lock;
+@@ -1353,14 +1365,19 @@
+     unsigned int scrreg_bottom, int which)
+ {
+ 	uint32_t *p, *endp, *row;
+-	int      linelongs, col;
++	int      linelongs, col, cell_height;
+ 	int      rowline, rowlongs;
+ 
+ 	if (!vinfo.v_depth) {
+ 		return;
+ 	}
+ 
+-	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
++#if defined(BCM2837)
++	cell_height = (int)vc_cell_height;
++#else
++	cell_height = ISO_CHAR_HEIGHT;
++#endif
++	linelongs = vinfo.v_rowbytes * (cell_height >> 2);
+ 	rowline = vinfo.v_rowscanbytes >> 2;
+ 	rowlongs = vinfo.v_rowbytes >> 2;
+ 
+@@ -1397,6 +1414,9 @@
+ 			*(row + col) = vc_color_back;
+ 		}
+ 	}
++#if defined(BCM2837)
++	__asm__ volatile("dsb sy" ::: "memory");
++#endif
+ }
+ 
+ static void
+@@ -1573,6 +1593,56 @@
+ 	uint32_t *where;
+ 	int i;
+ 
++#if defined(BCM2837)
++	/*
++	 * Scale the ISO cell into the native GOP size and write every pixel of
++	 * the cell. The old same-glyph-word shortcut was invalid here: it also
++	 * skipped the write when only foreground/background colours changed,
++	 * leaving coloured ghost text behind on the write-combined scanout.
++	 */
++	{
++		const unsigned char *glyph = iso_font + (ch * ISO_CHAR_HEIGHT);
++		uint8_t *cell = (uint8_t *)vinfo.v_baseaddr +
++		    (size_t)yy * vc_cell_height * vinfo.v_rowbytes +
++		    (size_t)xx * vc_cell_width * 4u;
++
++		for (int source_y = 0; source_y < ISO_CHAR_HEIGHT; source_y++) {
++			unsigned char bits = glyph[source_y];
++			int previous_on = 0;
++
++			for (uint32_t dy = 0; dy < vc_text_scale; dy++) {
++				uint8_t *row = cell +
++				    (size_t)(source_y * vc_text_scale + dy) * vinfo.v_rowbytes;
++				uint32_t *pixels = (uint32_t *)row;
++
++				for (int source_x = 0; source_x < ISO_CHAR_WIDTH; source_x++) {
++					int source_on = (bits >> source_x) & 1u;
++					int on = source_on;
++					uint32_t pixel;
++
++					if ((attrs & ATTR_BOLD) && previous_on && !source_on) {
++						on = 1;
++					}
++					previous_on = source_on;
++					if (attrs & ATTR_REVERSE) {
++						on = !on;
++					}
++					if ((attrs & ATTR_UNDER) && source_y == ISO_CHAR_HEIGHT - 1) {
++						on = !on;
++					}
++
++					pixel = on ? vc_color_fore : vc_color_back;
++					for (uint32_t dx = 0; dx < vc_text_scale; dx++) {
++						*pixels++ = pixel;
++					}
++				}
++			}
++		}
++		__asm__ volatile("dsb sy" ::: "memory");
++		return;
++	}
++#endif
++
+ 	if (vc_rendered_font) {
+ 		theChar = (uint32_t*)(vc_rendered_font + (ch * vc_rendered_char_size));
+ 		theCharPrevious = (uint32_t*)(vc_rendered_font + (ch_previous * vc_rendered_char_size));
+@@ -1731,6 +1801,21 @@
+ 		return;
+ 	}
+ 
++#if defined(BCM2837)
++	/*
++	 * A cursor inversion used to read the write-combined GOP back. That is
++	 * unreliable and leaves stale blocks after every character. The early
++	 * console is non-interactive and the GUI takes over the scanout later,
++	 * so suppress the cursor rather than risk corrupting the frame.
++	 */
++	(void)xx;
++	(void)yy;
++	(void)where;
++	(void)line;
++	(void)col;
++	return;
++#endif
++
+ 	where = (uint32_t*)(vinfo.v_baseaddr +
+ 	    (yy * ISO_CHAR_HEIGHT * vinfo.v_rowbytes) +
+ 	    (xx /** ISO_CHAR_WIDTH*/ * vinfo.v_depth));
+@@ -1764,6 +1849,20 @@
+ 		return;
+ 	}
+ 
++#if defined(BCM2837)
++	(void)num;
++	(void)scrreg_top;
++	(void)scrreg_bottom;
++	(void)from;
++	(void)to;
++	(void)linelongs;
++	(void)i;
++	(void)line;
++	(void)rowline;
++	(void)rowscanline;
++	return;
++#endif
++
+ 	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
+ 	rowline = vinfo.v_rowbytes >> 2;
+ 	rowscanline = vinfo.v_rowscanbytes >> 2;
+@@ -1798,6 +1897,20 @@
+ 		return;
+ 	}
+ 
++#if defined(BCM2837)
++	(void)num;
++	(void)scrreg_top;
++	(void)scrreg_bottom;
++	(void)from;
++	(void)to;
++	(void)linelongs;
++	(void)i;
++	(void)line;
++	(void)rowline;
++	(void)rowscanline;
++	return;
++#endif
++
+ 	linelongs = vinfo.v_rowbytes * (ISO_CHAR_HEIGHT >> 2);
+ 	rowline = vinfo.v_rowbytes >> 2;
+ 	rowscanline = vinfo.v_rowscanbytes >> 2;
+@@ -2806,8 +2919,24 @@
+ static void
+ vc_initialize(__unused struct vc_info * vinfo_p)
+ {
++#if defined(BCM2837)
++	uint32_t scale = 1;
++	if (PE_parse_boot_argn("vc-scale", &scale, sizeof(scale))) {
++		if (scale < 1u) {
++			scale = 1u;
++		} else if (scale > 3u) {
++			scale = 3u;
++		}
++	}
++	vc_text_scale = scale;
++	vc_cell_width = ISO_CHAR_WIDTH * vc_text_scale;
++	vc_cell_height = ISO_CHAR_HEIGHT * vc_text_scale;
++	vinfo.v_rows = vinfo.v_height / vc_cell_height;
++	vinfo.v_columns = vinfo.v_width / vc_cell_width;
++#else
+ 	vinfo.v_rows = vinfo.v_height / ISO_CHAR_HEIGHT;
+ 	vinfo.v_columns = vinfo.v_width / ISO_CHAR_WIDTH;
++#endif
+ 	vinfo.v_rowscanbytes = ((vinfo.v_depth + 7) / 8) * vinfo.v_width;
+ 	vc_uiscale = vinfo.v_scale;
+ 	if (vc_uiscale > kMaxProgressData) {

@@ -1,0 +1,125 @@
+From: X1E Hackintosh <x1e@local>
+Subject: [PATCH 0045] x1e: make boot diagnostics selectable and quieter
+
+The 512 KiB NVMe log ring used by the X1E port was dominated by repeat
+messages from already verified subsystems.  Add a stderr-name filter so
+stderr-log can target WindowServer/plugin failures, and retain a boot
+argument for suppressing the shared-region unnest spam while keeping the
+runtime sysctl.
+---
+--- a/bsd/kern/sys_generic.c
++++ b/bsd/kern/sys_generic.c
+@@ -705,37 +705,62 @@
+ 	/* bring-up diagnostic (boot-arg stderr-log=1): show what processes write to stdout/stderr (dyld and daemon error messages) */
+ 	{
+ 		static int stderr_log = -1;
++		static char stderr_names[96];
++		static int stderr_names_loaded;
+ 		if (stderr_log < 0) {
+ 			int v = 0;
+ 			PE_parse_boot_argn("stderr-log", &v, sizeof(v));
+ 			stderr_log = v ? 1 : 0;
+ 		}
++		if (stderr_log && !stderr_names_loaded) {
++			stderr_names[0] = 0;
++			if (!PE_parse_boot_argn("stderr-name", stderr_names, sizeof(stderr_names))) {
++				stderr_names[0] = 0;
++			}
++			stderr_names[sizeof(stderr_names) - 1] = 0;
++			stderr_names_loaded = 1;
++		}
+ 		if (stderr_log && (uap->fd == 1 || uap->fd == 2) && uap->nbyte) {
+-			/* line by line, up to 8 KiB of a write (os_log's `log show` writes kilobytes at once), at most 200 bytes a line */
+-			char buf[201];
+-			size_t total = uap->nbyte < 8192 ? (size_t)uap->nbyte : 8192, done = 0, used = 0;
+-			while (done < total) {
+-				char chunk[256];
+-				size_t n = total - done < sizeof(chunk) ? total - done : sizeof(chunk);
+-				if (copyin(uap->cbuf + done, chunk, n) != 0) {
+-					break;
++			bool match = stderr_names[0] == 0;
++			for (const char *name = stderr_names; !match && *name; ) {
++				size_t length = 0;
++				while (name[length] && name[length] != ',') {
++					length++;
++				}
++				if (length > 0 && length <= MAXCOMLEN &&
++				    strncmp(p->p_comm, name, length) == 0 &&
++				    p->p_comm[length] == '\0') {
++					match = true;
+ 				}
+-				for (size_t i = 0; i < n; i++) {
+-					bool end = chunk[i] == '\n' || chunk[i] == '\r';
+-					if (!end) {
+-						buf[used++] = chunk[i];
++				name += length + (name[length] == ',');
++			}
++			if (match) {
++				/* line by line, up to 8 KiB of a write (os_log's `log show` writes kilobytes at once), at most 200 bytes a line */
++				char buf[201];
++				size_t total = uap->nbyte < 8192 ? (size_t)uap->nbyte : 8192, done = 0, used = 0;
++				while (done < total) {
++					char chunk[256];
++					size_t n = total - done < sizeof(chunk) ? total - done : sizeof(chunk);
++					if (copyin(uap->cbuf + done, chunk, n) != 0) {
++						break;
+ 					}
+-					if ((end && used) || used == sizeof(buf) - 1) {
+-						buf[used] = 0;
+-						printf("fd%d: pid %d %s: %s\n", uap->fd, proc_getpid(p), p->p_comm, buf);
+-						used = 0;
++					for (size_t i = 0; i < n; i++) {
++						bool end = chunk[i] == '\n' || chunk[i] == '\r';
++						if (!end) {
++							buf[used++] = chunk[i];
++						}
++						if ((end && used) || used == sizeof(buf) - 1) {
++							buf[used] = 0;
++							printf("fd%d: pid %d %s: %s\n", uap->fd, proc_getpid(p), p->p_comm, buf);
++							used = 0;
++						}
+ 					}
++					done += n;
++				}
++				if (used) {
++					buf[used] = 0;
++					printf("fd%d: pid %d %s: %s\n", uap->fd, proc_getpid(p), p->p_comm, buf);
+ 				}
+-				done += n;
+-			}
+-			if (used) {
+-				buf[used] = 0;
+-				printf("fd%d: pid %d %s: %s\n", uap->fd, proc_getpid(p), p->p_comm, buf);
+ 			}
+ 		}
+ 	}
+--- a/bsd/vm/vm_unix.c
++++ b/bsd/vm/vm_unix.c
+@@ -38,6 +38,7 @@
+  * Version 2.0.
+  */
+ #include <vm/vm_options.h>
++#include <pexpert/pexpert.h>
+ 
+ #include <kern/task.h>
+ #include <kern/thread.h>
+@@ -819,8 +820,18 @@
+ 	vm_map_offset_t lowest_unnestable_addr)
+ {
+ 	struct timeval  tv;
++	static int boot_logging = -1;
+ 
+-	if (shared_region_unnest_logging == 0) {
++	if (boot_logging < 0) {
++		int enabled = 1;
++		if (PE_parse_boot_argn("shared-region-unnest-logging", &enabled, sizeof(enabled))) {
++			boot_logging = enabled ? 1 : 0;
++		} else {
++			boot_logging = 1;
++		}
++	}
++
++	if (!boot_logging || shared_region_unnest_logging == 0) {
+ 		return;
+ 	}
+ 

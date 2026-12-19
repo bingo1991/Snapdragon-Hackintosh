@@ -1,0 +1,36 @@
+From bf14c9853d18643152d519095f50526b7f5a5310 Mon Sep 17 00:00:00 2001
+From: sqlsec <25379234+sqlsec@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 23:44:22 -0400
+Subject: [PATCH] x1e: let panics without a panic region reach the reset
+
+SavePanicInfo() spins forever when panic_info is NULL, which it always
+is here (no panic region in the ADT): every panic stopped there, before
+the x1e-panic-wait PSCI reset, and the target needed a power-button
+reset. Skip saving the panic header instead.
+---
+ osfmk/arm/model_dep.c | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/osfmk/arm/model_dep.c b/osfmk/arm/model_dep.c
+index be2252c..7ba05d2 100644
+--- a/osfmk/arm/model_dep.c
++++ b/osfmk/arm/model_dep.c
+@@ -948,7 +948,14 @@ SavePanicInfo(
+ 	 * and see your PC here, look down a few frames to see your
+ 	 * early-boot panic there.
+ 	 */
+-	while (!panic_info || panic_info->eph_panic_log_offset == 0) {
++	/*
++	 * x1e: the ADT has no panic region, so panic_info is always NULL here. Spinning would stop the
++	 * panic path before the console flush and the x1e-panic-wait PSCI reset; just skip saving.
++	 */
++	if (!panic_info) {
++		return;
++	}
++	while (panic_info->eph_panic_log_offset == 0) {
+ 		// rdar://87170225 (PanicHardening: audit panic code for naked spinloops)
+ 		// rdar://88094367 (Add test hooks for panic at different stages in XNU)
+ 		;
+-- 
+2.56.1
+

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.x1e.aned</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/local/libexec/x1e-aned</string>
+    </array>
+    <key>MachServices</key>
+    <dict>
+        <key>com.apple.appleneuralengine</key>
+        <true/>
+        <key>com.apple.appleneuralengine.private</key>
+        <true/>
+        <key>com.apple.aneuserd</key>
+        <true/>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>PathState</key>
+        <dict>
+            <key>/private/var/db/x1e-ane-disabled</key>
+            <false/>
+        </dict>
+    </dict>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>Nice</key>
+    <integer>-5</integer>
+    <key>StandardOutPath</key>
+    <string>/var/log/x1e-aned.log</string>
+    <key>StandardErrorPath</key>
+    <string>/var/log/x1e-aned.log</string>
+</dict>
+</plist>

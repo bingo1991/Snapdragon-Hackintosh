@@ -1,0 +1,39 @@
+From: X1E Hackintosh <x1e@local>
+Subject: [PATCH 0036] x1e: kern_exec init_envp RELEASE compatibility and remove duplicate AMFI bypass
+
+Sync from build/xnu-x1e/xnu:
+- Declare init_envp outside #if DEVELOPMENT || DEBUG so RELEASE_ARM64_BCM2837 builds cleanly.
+- Remove duplicate x1e_amfi_off() block in load_machfile() left from 0017.
+---
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index b36bbff..a23b236 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -8363,8 +8363,9 @@ load_init_program(proc_t p)
+ 	(void) mach_vm_allocate_kernel(map, &scratch_addr, map_page_size,
+ 	    VM_MAP_KERNEL_FLAGS_ANYWHERE());
+ 
+-#if DEVELOPMENT || DEBUG
+ 	user_addr_t init_envp = USER_ADDR_NULL;
++
++#if DEVELOPMENT || DEBUG
+ #if defined(XNU_OWNER_CACHE_MOUNT) && XNU_OWNER_CACHE_MOUNT
+ 	boot_progress_stage("root check enter");
+ 	int cache_error = native_owner_cache_prepare(p, (user_addr_t)scratch_addr, &init_envp);
+@@ -8918,16 +8919,6 @@ process_signature(proc_t p, struct image_params *imgp)
+ 			}
+ 		}
+ 	}
+-	if (imgp->ip_mac_return != 0) {
+-		extern int x1e_amfi_off(void);
+-		if (x1e_amfi_off()) {
+-			imgp->ip_mac_return = 0;
+-			if (imgp->ip_cs_error != OS_REASON_NULL) {
+-				os_reason_free(imgp->ip_cs_error);
+-				imgp->ip_cs_error = OS_REASON_NULL;
+-			}
+-		}
+-	}
+ 	if (imgp->ip_mac_return != 0) {
+ 		boot_progress_process_stage(proc_getpid(p),p->p_name,"exec MAC policy REFUSED");
+ 		KERNEL_DEBUG_CONSTANT(BSDDBG_CODE(DBG_BSD_PROC, BSD_PROC_EXITREASON_CREATE) | DBG_FUNC_NONE,

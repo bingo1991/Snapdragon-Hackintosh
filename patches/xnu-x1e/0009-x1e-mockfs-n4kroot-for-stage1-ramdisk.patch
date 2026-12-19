@@ -1,0 +1,47 @@
+From ce47468c4861504c15f5dbda55e6b5a265327db8 Mon Sep 17 00:00:00 2001
+From: sqlsec <25379234+sqlsec@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 21:08:14 -0400
+Subject: [PATCH] x1e: enable mockfs in BCM2837 dev/debug config and guard
+ non-Mach-O/N4KROOT mounts
+
+---
+ bsd/miscfs/mockfs/mockfs_vfsops.c | 7 +++++++
+ config/MASTER.arm64.bcm2837       | 4 ++--
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/bsd/miscfs/mockfs/mockfs_vfsops.c b/bsd/miscfs/mockfs/mockfs_vfsops.c
+index ed8f041..0fed243 100644
+--- a/bsd/miscfs/mockfs/mockfs_vfsops.c
++++ b/bsd/miscfs/mockfs/mockfs_vfsops.c
+@@ -161,6 +161,13 @@ mockfs_mountroot(mount_t mp, vnode_t rvp, __unused vfs_context_t ctx)
+ 		test_fsnode->size = header.test_size;
+ 		mockfs_mount_data->mockfs_memory_backed = FALSE;
+ 		test_image = TRUE;
++	} else {
++		uint32_t magic32 = 0;
++		memcpy(&magic32, &header, sizeof(magic32));
++		if (magic32 != 0xfeedfacfU && magic32 != 0xfeedfaceU) {
++			rvalue = EINVAL;
++			goto done;
++		}
+ 	}
+ 
+ 
+diff --git a/config/MASTER.arm64.bcm2837 b/config/MASTER.arm64.bcm2837
+index 0c52cc6..e78f9c6 100644
+--- a/config/MASTER.arm64.bcm2837
++++ b/config/MASTER.arm64.bcm2837
+@@ -35,8 +35,8 @@
+ #  BSD_DEBUG =      [ BSD_BASE config_netboot config_imgsrc_access pgo config_vnguard rosetta BSD_EXTRAS_DEBUG ]
+ #  FILESYS_BASE =   [ devfs fifo fs_compression config_protect config_mnt_rootsnap config_triggers config_fse routefs namedstreams config_dataless_files bindfs config_ext_resolver config_firmlinks config_searchfs config_file_leases ]
+ #  FILESYS_RELEASE= [ FILESYS_BASE ]
+-#  FILESYS_DEV =    [ FILESYS_BASE fdesc config_union_mounts ]
+-#  FILESYS_DEBUG =  [ FILESYS_BASE fdesc config_union_mounts ]
++#  FILESYS_DEV =    [ FILESYS_BASE fdesc config_union_mounts mockfs ]
++#  FILESYS_DEBUG =  [ FILESYS_BASE fdesc config_union_mounts mockfs ]
+ #  SKYWALK_BASE =   [ skywalk config_nexus_user_pipe config_nexus_kernel_pipe config_nexus_flowswitch config_nexus_netif ]
+ #  SKYWALK_RELEASE = [ SKYWALK_BASE ]
+ #  SKYWALK_DEV =    [ SKYWALK_BASE ]
+-- 
+2.56.1
+

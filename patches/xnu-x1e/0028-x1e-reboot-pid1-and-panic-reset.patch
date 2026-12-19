@@ -1,0 +1,90 @@
+From: X1E Hackintosh <x1e@local>
+Subject: [PATCH] x1e: prevent pid 1 teardown during shutdown, guard proc_rele(NULL), and honor x1e-panic-wait
+
+During macOS Apple-menu Restart, another thread of launchd (pid 1) can fault
+with SIGBUS after vfs_unmountall_1 / during iosys_terminate_dexts and enter
+exit_with_reason(initproc). Patch 0020 suppressed the panic in
+proc_handle_critical_exit() but allowed exit_with_reason() to continue tearing
+down initproc and removing pid 1 from allproc. Immediately afterward,
+reboot_kernel() entered proc_shutdown(FALSE) (proc_shutdown_2), where
+proc_find(1) returned NULL and unconditional proc_rele(p) panicked with
+"zone_require failed: address not in a zone (addr: 0) @zalloc.c:1396".
+
+Furthermore, because boot-args include debug=0x14e (DB_NMI -> panicDebugging=1),
+any panic spun forever in panic_spin_shmcon() instead of calling
+kdp_machine_reboot_type(kPEPanicRestartCPU) and honoring x1e-panic-wait.
+
+Fix all three:
+1. In exit_with_reason(), when get_system_inshutdown() && p == initproc, free
+   exit_reason and terminate only the faulting thread without tearing down
+   initproc while reboot_kernel() is running.
+2. In proc_shutdown(), guard proc_rele(p) with if (p).
+3. In osfmk/kern/debug.c, when !kdp_explicitly_requested and x1e-panic-wait > 0,
+   call kdp_machine_reboot_type(kPEPanicRestartCPU, debugger_panic_options) so
+   panics flush klog and reboot via PSCI instead of hanging forever.
+---
+bsd/kern/kern_exit.c     | 16 ++++++++++++++++
+bsd/kern/kern_shutdown.c |  4 +++-
+osfmk/kern/debug.c       | 10 ++++++++++
+3 files changed, 29 insertions(+), 1 deletion(-)
+
+diff --git a/bsd/kern/kern_exit.c b/bsd/kern/kern_exit.c
+--- a/bsd/kern/kern_exit.c
++++ b/bsd/kern/kern_exit.c
+@@ -1659,6 +1659,22 @@ exit_with_reason(proc_t p, int rv, int *retval, boolean_t thread_can_terminate,
+ {
+ 	thread_t self = current_thread();
+ 	struct task *task = proc_task(p);
++
++#if defined(BCM2837)
++	extern int get_system_inshutdown(void);
++	if (get_system_inshutdown() && p == initproc) {
++		printf("[x1e-reboot] preventing pid 1 teardown during system shutdown (rv=0x%x)\n", rv);
++		os_reason_free(exit_reason);
++		if (current_proc() == p) {
++			thread_terminate(self);
++			if (thread_can_terminate) {
++				thread_exception_return();
++				/* NOTREACHED */
++			}
++		}
++		return 0;
++	}
++#endif
+ 	struct uthread *ut;
+ 	int error = 0;
+ 	bool proc_exiting = false;
+diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -649,7 +649,9 @@ proc_shutdown(int only_non_dext)
+ 	if (p && p != self) {
+ 		psignal(p, SIGTERM);
+ 	}
+-	proc_rele(p);
++	if (p) {
++		proc_rele(p);
++	}
+ 
+ 	printf("Killing all processes ");
+ 
+diff --git a/osfmk/kern/debug.c b/osfmk/kern/debug.c
+--- a/osfmk/kern/debug.c
++++ b/osfmk/kern/debug.c
+@@ -1681,6 +1681,16 @@ debugger_collect_diagnostics(
+ 		kdp_machine_reboot_type(kPEPanicRestartCPU, debugger_panic_options);
+ 	}
+ 
++#if defined(BCM2837)
++	{
++		uint32_t x1e_pw = 0;
++		if (!kdp_explicitly_requested &&
++		    PE_parse_boot_argn("x1e-panic-wait", &x1e_pw, sizeof(x1e_pw)) && x1e_pw > 0) {
++			kdp_machine_reboot_type(kPEPanicRestartCPU, debugger_panic_options);
++		}
++	}
++#endif
++
+ 	/* If KDP is configured, try to trap to the debugger */
+ #if defined(__arm64__)
+ 	if (kdp_explicitly_requested && (current_debugger != NO_CUR_DB)) {

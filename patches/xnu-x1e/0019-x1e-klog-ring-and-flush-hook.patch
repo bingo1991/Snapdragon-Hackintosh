@@ -1,0 +1,108 @@
+diff --git i/osfmk/console/serial_console.c w/osfmk/console/serial_console.c
+index 11d9eb4..cff0a57 100644
+--- i/osfmk/console/serial_console.c
++++ w/osfmk/console/serial_console.c
+@@ -529,9 +529,20 @@ console_resume()
+  * @param str The string of characters to print.
+  * @param size The number of characters in `str` to print.
+  */
++#if defined(BCM2837)
++extern void x1e_klog_putc(char c);
++#endif
++
+ void
+ console_write(char *str, int size)
+ {
++#if defined(BCM2837)
++	if (str != NULL) {
++		for (int k = 0; k < size; k++) {
++			x1e_klog_putc(str[k]);
++		}
++	}
++#endif
+ 	if (disableConsoleOutput) {
+ 		return;
+ 	}
+@@ -617,6 +628,9 @@ console_write(char *str, int size)
+ void
+ console_write_unbuffered(char c)
+ {
++#if defined(BCM2837)
++	x1e_klog_putc(c);
++#endif
+ 	if (disableConsoleOutput) {
+ 		return;
+ 	}
+diff --git i/osfmk/console/video_console.c w/osfmk/console/video_console.c
+index 0e1c450..1713541 100644
+--- i/osfmk/console/video_console.c
++++ w/osfmk/console/video_console.c
+@@ -1246,9 +1246,31 @@ vcputc_options(char c, __unused bool poll)
+ 	}
+ }
+ 
++#if defined(BCM2837)
++char x1e_klog_early[16384];
++char * volatile x1e_klog_buf = x1e_klog_early;
++volatile uint32_t x1e_klog_cap = sizeof(x1e_klog_early);
++volatile uint32_t x1e_klog_pos = 0;
++void (* volatile x1e_klog_flush_fn)(void) = NULL;
++
++void
++x1e_klog_putc(char c)
++{
++	char *b = x1e_klog_buf;
++	uint32_t cap = x1e_klog_cap;
++	if (b && cap > 0) {
++		uint32_t idx = __atomic_fetch_add(&x1e_klog_pos, 1, __ATOMIC_RELAXED);
++		b[idx % cap] = c;
++	}
++}
++#endif
++
+ void
+ vcputc(char c)
+ {
++#if defined(BCM2837)
++	x1e_klog_putc(c);
++#endif
+ 	vcputc_options(c, false);
+ }
+ 
+diff --git i/pexpert/arm/pe_init.c w/pexpert/arm/pe_init.c
+index f1a9ee8..fba4239 100644
+--- i/pexpert/arm/pe_init.c
++++ w/pexpert/arm/pe_init.c
+@@ -74,14 +74,22 @@ x1e_busy_wait_seconds(uint32_t seconds)
+ 	}
+ }
+ 
++extern void (* volatile x1e_klog_flush_fn)(void);
++
+ static int
+ x1e_halt_restart(unsigned int type)
+ {
+ 	switch (type) {
+ 	case X1E_PE_HALT_CPU:
++		if (x1e_klog_flush_fn) {
++			x1e_klog_flush_fn();
++		}
+ 		x1e_psci_smc(X1E_PSCI_SYSTEM_OFF);
+ 	case X1E_PE_PANIC_RESTART_CPU:
+ 	case X1E_PE_PANIC_RESTART_NO_CALLOUTS: {
++		if (x1e_klog_flush_fn) {
++			x1e_klog_flush_fn();
++		}
+ 		uint32_t wait_secs = 0;
+ 		if (PE_parse_boot_argn("x1e-panic-wait", &wait_secs, sizeof(wait_secs)) && wait_secs > 0) {
+ 			if (wait_secs > 300) {
+@@ -93,6 +101,9 @@ x1e_halt_restart(unsigned int type)
+ 		x1e_psci_smc(X1E_PSCI_SYSTEM_RESET);
+ 	}
+ 	case X1E_PE_RESTART_CPU:
++		if (x1e_klog_flush_fn) {
++			x1e_klog_flush_fn();
++		}
+ 		x1e_psci_smc(X1E_PSCI_SYSTEM_RESET);
+ 	default:
+ 		return -1;

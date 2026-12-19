@@ -1,0 +1,338 @@
+# Install guide — ASUS Vivobook S 15, Linux only
+
+[简体中文](../zh-CN/install.md) · [繁體中文](../zh-TW/install.md) · **English**
+
+This guide targets the **ASUS Vivobook S 15 S5507QAD** (X1E-78-100, 32 GB, 2880×1620 OLED, no touchscreen, active cooling). Everything from IPSW extraction and system-disk assembly through bootloader/native-driver builds, offline APFS writes and hardware validation runs on Linux; **no second Apple Silicon Mac is required**.
+
+The Lenovo Yoga Slim 7x remains an upstream reference and regression baseline, not this guide's default target. See the [ASUS port and Linux-only workflow](asus-vivobook-s15.md) for hardware differences, evidence levels and the local ASUS workflow.
+
+> [!WARNING]
+> - Only experiment on a backed-up spare machine. GPT, ESP or offline APFS changes can make a system unbootable or lose data.
+> - Never write firmware partitions, move/overwrite existing Windows or Ubuntu partitions, or write outside the whitelist.
+> - Repository policy is a one-shot `BootNext`; do not rewrite `BootOrder` for testing. Preserve the Ubuntu and Windows boot entries.
+> - This project does not distribute IPSW, KDK, Apple files or Qualcomm/ASUS firmware. Supply and use them locally.
+
+## 1. Environment and partitions
+
+### Hardware and OS
+
+- ASUS Vivobook S 15 S5507QAD, X1E-78-100, 32 GB.
+- Build/maintenance host: the ASUS's own aarch64 Ubuntu; native builds, deployment, log extraction and QEMU validation all run locally.
+- Allocate at least 100 GiB to the macOS APFS partition and 2 GiB to iSC. The examples below add `p19` (APFS) and `p20` (iSC); **never touch p1–p18**.
+- Keep roughly 60–100 GiB of temporary space for the IPSW, extracted components, APFS images and build output. Do not keep multiple extracted copies on a tight disk.
+
+### Firmware
+
+Firmware is read locally and never committed:
+
+```text
+<FWDIR>/qcom/gen70500_gmu.bin
+<FWDIR>/qcom/gen70500_sqe.fw
+<FWDIR>/qcom/x1e80100/ASUSTeK/vivobook-s15/qcdxkmsuc8380.mbn
+<FWDIR>/qcom/x1e80100/ASUSTeK/vivobook-s15/...
+<FWDIR>/ath12k/WCN7850/hw2.0/...
+<FWDIR>/qca/...
+```
+
+Use `/lib/firmware` or set `X1E_FW_ROOT=<path>`. The ASUS board directory must be `ASUSTeK/vivobook-s15`.
+
+## 2. Backup
+
+First confirm both Ubuntu and Windows boot normally, then back up the GPT, ESP and UEFI entries:
+
+```bash
+sudo tools/backup-boot.sh
+sudo sgdisk --backup=gpt-before.bin /dev/nvme0n1
+efibootmgr -v > efibootmgr-before.txt
+```
+
+Copy the backup off the laptop. Replace `/dev/nvme0n1` and the partition numbers only with values you have verified.
+
+## 3. Linux workspace and dependencies
+
+Keep the repositories as siblings; scripts auto-discover the adjacent DVM:
+
+```text
+<WORKSPACE>/
+  Snapdragon-Hackintosh/
+  xnulinux-dvm/
+  deps/firmware/
+```
+
+Install Linux dependencies:
+
+```bash
+sudo apt-get install \
+  clang-21 lld-21 llvm-21 llvm-21-tools \
+  cmake ninja-build python3 git make patch \
+  gptfdisk efibootmgr rsync zstd busybox \
+  qemu-system-arm qemu-system-common \
+  unifdef tcsh pax pkg-config libuuid1 uuid-dev
+```
+
+Prepare DroidVM, the macOS/iOS SDKs, KDK and the complete Linux v7.3.8 source tree. DVM can fetch pinned SDK/KDK versions, or you can place verified files in its cache; none are committed. The reference combination is macOS 27.2 components + KDK 26.5.2 (25F84) and the MacOSX26.1 SDK. If versions change, re-check DVM inputs, KC and trustcache together.
+
+```bash
+git clone https://github.com/Droid-VM/macOS-DroidVM.git "$WORKSPACE/xnulinux-dvm"
+cd "$WORKSPACE/xnulinux-dvm"
+python3 scripts/setup-env.py toolchain
+python3 scripts/setup-env.py x12377
+python3 scripts/setup-env.py sources
+```
+
+On the aarch64 ASUS host, build native `toolchains/linux-aarch64/` from the DVM `cctools-port-linux` and `bootstrap_cmds-linux` sources. `tools/check-asus-env.sh` verifies the local Darwin linker.
+
+## 4. Prepare Apple inputs from IPSW
+
+Download a matching UniversalMac IPSW and place it under `deps/ipsw/`. Run DVM's input stage to verify against Apple's manifest, decrypt and extract the required members:
+
+```bash
+cd "$WORKSPACE/xnulinux-dvm"
+python3 scripts/product.py inputs
+```
+
+Typical `artifacts/27.2/` outputs:
+
+- `os.raw`: original OS APFS container from the IPSW;
+- `dec/*.dmg`: decrypted `Cryptex1,SystemOS`;
+- `app-cryptex/*.dmg`: `Cryptex1,AppOS`;
+- `root_hash/`: matching root hashes;
+- `kernelcache.release.vma2`, `out/kc/kc27.bin`, and other kernel inputs.
+
+Generate the project trustcache:
+
+```bash
+cd "$WORKSPACE/Snapdragon-Hackintosh"
+tools/build-trustcache.py --ipsw "$WORKSPACE/deps/ipsw/<your>.ipsw"
+```
+
+## 5. Generate the ASUS configuration
+
+```bash
+cp config/machine.env.example config/machine.env
+tools/gen-identity.py --machine asus-vivobook-s15
+```
+
+Ensure `config/machine.env` contains a unique serial/MLB/ECID/MAC prefix, `X1E_MACHINE=asus-vivobook-s15`, APFS volume UUIDs, the NVMe safe range and log-ring LBA. **Never commit or share `config/machine.env`.**
+
+After partitioning and writing APFS/iSC, run:
+
+```bash
+sudo tools/detect-disk-layout.py /dev/nvme0n1 --write
+```
+
+It fills `X1E_NVME_SAFE_FIRST`, `X1E_NVME_SAFE_LAST`, `X1E_NVME_LOG_RING_LBA` and the APFS container UUID. The NVMe driver permits writes only inside those two Apple partitions and the computed safe range; everything else must stay read-only.
+
+## 6. Build the system disk on Linux
+
+This replaces the upstream `tart` and Apple Installer steps. See [the system-disk section of the ASUS guide](asus-vivobook-s15.md#linux-only-system-disk-construction) for every detail and check.
+
+### 6.1 Main APFS container
+
+Grow `os.raw` to 55 GiB and add `Data`, `Preboot`, `VM` and `Update` after the `System` volume:
+
+```bash
+cd "$WORKSPACE"
+cp --sparse=always xnulinux-dvm/artifacts/27.2/os.raw deps/work/main.apfs
+truncate -s 55G deps/work/main.apfs
+python3 xnulinux-dvm/scripts/apfs-add-volumes.py add deps/work/main.apfs \
+  --grow-to $((55 * 1024 * 1024 * 1024)) --group-with 0 \
+  Data:D Preboot:B VM:V Update:E
+```
+
+Copy `System/Library/Templates/Data/` from the System volume to `Data`, preserving numeric owners. Mount only one volume at a time with `linux-apfs-rw`; simultaneous mounts crashed the host kernel during bring-up.
+
+The final layout measured as bootable on ASUS is:
+
+- merge decrypted `Cryptex1,SystemOS` into `System` so `/System/Library/dyld/` exists before ignition;
+- point `Preboot/Cryptexes/OS` to `/`;
+- place `Cryptex1,AppOS` in `Preboot/Cryptexes/App`;
+- create `Preboot/com.apple.security.cryptexd/Cryptexes`;
+- disable the old `Preboot/<BOOT_UUID>/cryptex1` path.
+
+The earlier layout with only `Preboot/<BOOT_UUID>/cryptex1/current/os.dmg` failed on ASUS with `ignition boot failed: 19` because the dyld shared cache was absent. Do not revert to it.
+
+### 6.2 iSC container
+
+Create a 1.5 GiB container, fix the xART role, then add the other two volumes:
+
+```bash
+cd "$WORKSPACE/deps/work"
+truncate -s 1536M isc.apfs
+unshare -r "$WORKSPACE/xnulinux-dvm/sources/apfsprogs/mkapfs/mkapfs" \
+  -L xART isc.apfs 393216
+python3 "$WORKSPACE/Snapdragon-Hackintosh/tools/apfs-set-role.py" isc.apfs xART 0x100
+python3 "$WORKSPACE/xnulinux-dvm/scripts/apfs-add-volumes.py" add isc.apfs \
+  iSCPreboot:B Hardware:H
+"$WORKSPACE/xnulinux-dvm/sources/apfsprogs/apfsck/apfsck" isc.apfs
+```
+
+`apfsck` must return 0. Use a 2 GiB GPT iSC partition: the first 1536 MiB hold this container and the tail reserves space for the kernel log ring.
+
+### 6.3 Partitioning and writing
+
+Create two adjacent partitions only in new free space:
+
+```bash
+sudo sgdisk -n 0:0:+253G -t 0:7C3457EF-0000-11AA-AA11-00306543ECAC -c 0:"macOS" /dev/nvme0n1
+sudo sgdisk -n 0:0:+2G   -t 0:69646961-6700-11AA-AA11-00306543ECAC -c 0:"iSC" /dev/nvme0n1
+```
+
+Re-check `lsblk`, `sgdisk -p` and the backup before writing the two containers into **only those new partitions**. Prefer `bs=16M iflag=fullblock oflag=direct conv=fsync`; alternatively edit a sparse image with the QEMU tools and write it in whole blocks. Never write the APFS image over Ubuntu/Windows or the ESP.
+
+## 7. Build UniXNU, DarwinBoot and the KC
+
+```bash
+cd "$WORKSPACE/Snapdragon-Hackintosh"
+export DVM_DIR="$WORKSPACE/xnulinux-dvm"
+export X1E_FW_ROOT="$WORKSPACE/deps/firmware"
+export X1E_CAMERA_LINUX="$WORKSPACE/linux-v7.3.8"
+
+tools/fetch-refs.sh
+tools/build-unixnu-efi.sh
+tools/stage1-kernel/prepare-tree.sh
+tools/stage5-wifi/prepare-ath12k.sh
+export X1E_MACHINE=asus-vivobook-s15
+tools/stage1-kc/build-kc-x1e.sh
+```
+
+- `X1E_CAMERA_LINUX` is read only for ASUS device-tree and register specifications; no Linux driver code is copied into Darwin.
+- On the local aarch64 ASUS Ubuntu host, `build-kc-x1e.sh` uses the native `linux-aarch64` toolchain.
+- Outputs include `kc-x1e.macho`, `.adt`, `.trustcache`, `.gpuaddon`, `UniXNU.efi` and `DarwinBoot.efi`.
+- Before changing code, keep a backup of a KC known to reach the GPU Native desktop. After editing `X1EAudioEngine.h` or `X1EGopDisplay.cpp`, compare every existing kext header address and the `GopDisplay` `__TEXT` / `__TEXT_EXEC` / `__text` sizes. The known-good ASUS layout is `0xf530` / `0x83eb0` / `0x83ea8`; do not remove layout NOPs without rechecking.
+
+## 8. Build userland on Linux and install offline
+
+### GPU
+
+```bash
+tools/build-xnucpu-metal-linux.py
+python3 tools/stage4-native-metal/link-bundle-linux.py
+sudo tools/qemu-apfs-gpu-install.sh \
+  --image /dev/nvme0n1p19 \
+  --bundle deps/native-metal/build-bundle/NativeAdrenoMetalV2.bundle
+python3 tools/add-gpu-bundle-trustcache.py \
+  --bundle deps/native-metal/build-bundle/NativeAdrenoMetalV2.bundle \
+  --original build/efi/kc-x1e.macho.trustcache \
+  --output build/efi/kc-x1e.macho.trustcache.new
+```
+
+Only replace the KC trustcache after reviewing the result. `NativeAdrenoMetalV2.bundle` goes into `/Library/GPUBundles/` on the Data volume; keep `XnuCpuMetal.bundle` as the CPU fallback and GPU-boot dependency.
+
+### Audio HAL
+
+```bash
+bash tools/stage1-kc/native-audio/hal/build-hal-linux.sh
+sudo tools/qemu-apfs-install-files.py \
+  --image /dev/nvme0n1p19 \
+  --file build/stage5-audio/X1EAudio.driver/Contents/Info.plist=/Library/Audio/Plug-Ins/HAL/X1EAudio.driver/Contents/Info.plist:0644 \
+  --file build/stage5-audio/X1EAudio.driver/Contents/MacOS/X1EAudio=/Library/Audio/Plug-Ins/HAL/X1EAudio.driver/Contents/MacOS/X1EAudio:0755
+```
+
+The Linux linker currently emits an arm64 slice. If the target `coreaudiod` requires arm64e, extend the Linux build with cctools and link-only stubs rather than adding a Mac build host. Audio hardware validation is still pending.
+
+### Wi-Fi and camera
+
+The Wi-Fi supplicant is built into the KC addon and installed offline on p19. Camera userland cross-compiles on Linux:
+
+```bash
+bash tools/stage5-camera/build-macos.sh
+bash tools/stage5-camera/cmio/build.sh
+```
+
+The system extension must be locally signed and approved inside macOS. `tools/macos/x1e-camera-setup.sh` uses only the target's built-in `codesign`; no second Mac is involved.
+
+### Repair after offline writes
+
+Writing the Data volume through QEMU + `linux-apfs-rw` can leave a stale `cloneinfo_xid`. After every offline p19 write and before booting macOS:
+
+```bash
+sudo tools/apfs-repair-cloneinfo.py /dev/nvme0n1p19 --repair
+```
+
+## 9. Deploy the ESP and boot
+
+The internal NVMe ESP uses the ASUS menu that also chainloads Ubuntu and Windows:
+
+```bash
+sudo tools/install-nvme-esp.sh
+```
+
+The script backs up the previous `EFI/UniXNU/`, verifies SHA-256 and preserves existing boot entries and `BootOrder`. It only creates/reuses a separate UniXNU entry; use a one-shot `BootNext` for testing:
+
+```bash
+sudo efibootmgr --bootnext <four-digit UniXNU entry>
+```
+
+On reboot:
+
+1. Entry 1, **macOS 27 (native GPU)**, is the currently hardware-verified target.
+2. Entry 2, **macOS 27 (CPU graphics, 60 Hz)**, is the fallback.
+3. Ubuntu and Windows continue chainloading from their existing ESP files.
+
+If a new KC does not reach the desktop, restore the last known-good KC/ADT/trustcache from Linux instead of repeatedly writing other partitions.
+
+## 10. Verify after reaching macOS
+
+### Boot log
+
+Force power off, return to Ubuntu and read the 512 KiB ring at the end of p20:
+
+```bash
+sudo tools/fetch-xnu-log.sh
+```
+
+Logs may contain serial numbers, UUIDs or MAC addresses; redact them before sharing.
+
+### Wi-Fi
+
+```bash
+sysctl -n debug.x1e_wifi_status
+sudo launchctl print system/org.x1e.wifi.supplicant
+/sbin/ifconfig en0
+```
+
+`radio request failed: -19` occurs before `en0` registration and is not the final Wi-Fi verdict. Verify scan results, association, DHCP and reconnect after reboot.
+
+### Audio
+
+`x1e-audio=1` leaves the engine dormant. Run it manually in the desktop:
+
+```bash
+sudo /usr/local/libexec/x1e-audio-bringup.sh
+sysctl -n debug.x1e_audio_status
+system_profiler SPAudioDataType
+```
+
+The code targets ASUS's single WSA bus, two WSA884x speakers, shared GPIO12 reset and two-channel output; hardware audio is not yet confirmed.
+
+### Camera
+
+```bash
+sudo sysctl -w debug.x1e_camera=2
+sysctl -n debug.x1e_camera_status
+sudo sysctl -w debug.x1e_camera=3
+open "/Applications/X1E Camera.app"
+sudo /usr/local/libexec/x1e-camera-setup.sh
+/usr/local/bin/x1e-avcapture-test 5 /tmp/camera.png 720
+```
+
+The ASUS path is `OV02C10 → CSIPHY4 → CSID0 → IFE0`; it does not touch Yoga's shutter GPIO99 or privacy LED GPIO110. Hardware capture and system-extension activation remain unverified.
+
+### Remote diagnostics
+
+Enable Remote Login in macOS so Terminal on the machine or a LAN SSH client can fetch logs and run read-only diagnostics:
+
+```bash
+sudo /usr/local/libexec/x1e-enable-remote.sh
+```
+
+## 11. Recovery and troubleshooting
+
+- **Black screen / WindowServer stall**: return to Linux and restore the known-good KC/ADT/trustcache; entry 2 can first verify the disk and userland.
+- **iSC/log ring unavailable**: re-check `tools/detect-disk-layout.py` and ensure p20 has the iSC type and sits next to APFS.
+- **Offline write prevents userland boot**: run `tools/apfs-repair-cloneinfo.py --repair` in Linux first.
+- **Restore ESP/entries**: use the `RESTORE.md` from `tools/backup-boot.sh`; restore backup contents without moving existing partitions.
+- **Remove the experiment**: delete `EFI/UniXNU/` from the ESP, remove the separate UniXNU entry, then delete only the APFS/iSC partitions you created. Never delete p1–p18.
+
+See the [ASUS port and Linux-only workflow](asus-vivobook-s15.md) for detailed hardware status, risks and troubleshooting.

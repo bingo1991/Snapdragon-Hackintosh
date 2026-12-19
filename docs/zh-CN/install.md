@@ -1,0 +1,340 @@
+# 安装教程（ASUS Vivobook S 15，Linux-only）
+
+**简体中文** · [繁體中文](../zh-TW/install.md) · [English](../en/install.md)
+
+本教程面向 **ASUS Vivobook S 15 S5507QAD（X1E-78-100，32 GB，2880×1620 OLED，无触摸屏，主动散热）**。从解包 IPSW、构造系统盘、构建引导器与原生驱动，到离线写入 APFS 和真机验证，全部在 Linux 上完成；**不需要另一台 Apple Silicon Mac**。
+
+联想 Yoga Slim 7x 仅保留为上游参考和回归基线，不属于本教程的默认目标。更完整的硬件差异、证据等级和 ASUS 本机工作流见 [ASUS 移植与 Linux-only 工作流](asus-vivobook-s15.md)。
+
+> [!WARNING]
+> - 只在已备份的备用机上实验。修改 GPT、ESP 或离线 APFS 镜像可能导致无法启动或数据丢失。
+> - 不写固件分区，不移动或覆盖已有 Windows/Ubuntu 分区，不向白名单外写入。
+> - 仓库策略是用一次性 `BootNext` 启动 macOS；不要为了测试而改写 `BootOrder`。Ubuntu 和 Windows 启动项必须保留。
+> - 本项目不分发 IPSW、KDK、Apple 系统文件或 Qualcomm/ASUS 固件。请自行取得并在本机使用。
+
+## 1. 环境与分区
+
+### 硬件与系统
+
+- ASUS Vivobook S 15 S5507QAD，X1E-78-100，32 GB。
+- 构建/维护环境：ASUS 自带的 aarch64 Ubuntu；在本机即可完成原生构建、部署、日志提取和 QEMU 验证。
+- 建议 macOS APFS 分区至少 100 GiB，iSC 分区 2 GiB。下面以新增 `p19`（APFS）和 `p20`（iSC）为例；**绝不能改 p1–p18**。
+- 需要约 60–100 GiB 临时空间存放 IPSW、解包组件、APFS 镜像和构建产物。空间紧张时不要保留多份解包副本。
+
+### 固件
+
+构建只从本机读取下列固件，不会把固件提交到仓库：
+
+```text
+<FWDIR>/qcom/gen70500_gmu.bin
+<FWDIR>/qcom/gen70500_sqe.fw
+<FWDIR>/qcom/x1e80100/ASUSTeK/vivobook-s15/qcdxkmsuc8380.mbn
+<FWDIR>/qcom/x1e80100/ASUSTeK/vivobook-s15/...
+<FWDIR>/ath12k/WCN7850/hw2.0/...
+<FWDIR>/qca/...
+```
+
+可以用 `/lib/firmware`，也可以设置 `X1E_FW_ROOT=<目录>`。ASUS 板级目录必须是 `ASUSTeK/vivobook-s15`。
+
+## 2. 备份
+
+先确认 Ubuntu 和 Windows 都能正常启动，再备份 GPT、ESP 和 UEFI 启动项：
+
+```bash
+sudo tools/backup-boot.sh
+sudo sgdisk --backup=gpt-before.bin /dev/nvme0n1
+efibootmgr -v > efibootmgr-before.txt
+```
+
+把备份复制到其他设备。后面的所有步骤都必须把 `/dev/nvme0n1` 换成你确认过的设备，把分区号换成你自己新增的 APFS/iSC 分区。
+
+## 3. Linux 工作区和依赖
+
+建议保持同级的工程布局；脚本会自动查找相邻的 `xnulinux-dvm`：
+
+```text
+<WORKSPACE>/
+  Snapdragon-Hackintosh/
+  xnulinux-dvm/
+  deps/firmware/
+```
+
+安装 Linux 构建依赖：
+
+```bash
+sudo apt-get install \
+  clang-21 lld-21 llvm-21 llvm-21-tools \
+  cmake ninja-build python3 git make patch \
+  gptfdisk efibootmgr rsync zstd busybox \
+  qemu-system-arm qemu-system-common \
+  unifdef tcsh pax pkg-config libuuid1 uuid-dev
+```
+
+准备 DroidVM、macOS SDK、iOS SDK、KDK 和本机完整 Linux v7.3.8 源码。KDK 与 SDK 可由 DVM 的锁定配置下载，也可把已经校验过的文件放入其缓存；它们都不入库。参考版本是 macOS 27.2 组件 + KDK 26.5.2（25F84）和 MacOSX26.1 SDK。版本改变后必须重新核对 DVM 配置、KC 和 trustcache。
+
+```bash
+git clone https://github.com/Droid-VM/macOS-DroidVM.git "$WORKSPACE/xnulinux-dvm"
+cd "$WORKSPACE/xnulinux-dvm"
+python3 scripts/setup-env.py toolchain
+python3 scripts/setup-env.py x12377
+python3 scripts/setup-env.py sources
+```
+
+ASUS 的 aarch64 主机使用 DVM 的 `cctools-port-linux` 与 `bootstrap_cmds-linux` 生成原生 `toolchains/linux-aarch64/`。`tools/check-asus-env.sh` 会检查本机架构的 Darwin 链接器。
+
+## 4. 从 IPSW 准备 Apple 组件
+
+自行下载与选定版本一致的 UniversalMac IPSW，放入 `deps/ipsw/`。先用 DVM 的输入阶段按 Apple 清单校验、解密并提取需要的成员：
+
+```bash
+cd "$WORKSPACE/xnulinux-dvm"
+python3 scripts/product.py inputs
+```
+
+典型产物位于 `artifacts/27.2/`：
+
+- `os.raw`：IPSW 中的 OS 原始 APFS 容器；
+- `dec/*.dmg`：解密后的 `Cryptex1,SystemOS`；
+- `app-cryptex/*.dmg`：`Cryptex1,AppOS`；
+- `root_hash/`：对应 root hash；
+- `kernelcache.release.vma2`、`out/kc/kc27.bin` 等内核输入。
+
+生成项目使用的 trustcache：
+
+```bash
+cd "$WORKSPACE/Snapdragon-Hackintosh"
+tools/build-trustcache.py --ipsw "$WORKSPACE/deps/ipsw/<your>.ipsw"
+```
+
+## 5. 生成 ASUS 配置
+
+```bash
+cp config/machine.env.example config/machine.env
+tools/gen-identity.py --machine asus-vivobook-s15
+```
+
+确认 `config/machine.env` 至少包含本机独立生成的序列号/MLB/ECID/MAC 前缀、`X1E_MACHINE=asus-vivobook-s15`、APFS 卷 UUID、NVMe 安全写入区间和日志环 LBA。**不要提交或分享 `config/machine.env`。**
+
+分区完成并写入 APFS/iSC 后运行：
+
+```bash
+sudo tools/detect-disk-layout.py /dev/nvme0n1 --write
+```
+
+该工具会填入 `X1E_NVME_SAFE_FIRST`、`X1E_NVME_SAFE_LAST`、`X1E_NVME_LOG_RING_LBA` 和 APFS 容器 UUID。内核的 NVMe 驱动只允许写这两个 Apple 分区内的安全区间；区间之外必须保持只读。
+
+## 6. 在 Linux 上构造系统盘
+
+这一步替代上游教程中的 `tart` 和 Apple 安装器。完整流程与每一步的验证方法见 [ASUS 文档的系统盘章节](asus-vivobook-s15.md#linux-only-系统盘构造)。核心步骤如下。
+
+### 6.1 主 APFS 容器
+
+从 `os.raw` 建立 55 GiB 容器，并在 `System` 之后加入 `Data`、`Preboot`、`VM`、`Update`：
+
+```bash
+cd "$WORKSPACE"
+cp --sparse=always xnulinux-dvm/artifacts/27.2/os.raw deps/work/main.apfs
+truncate -s 55G deps/work/main.apfs
+python3 xnulinux-dvm/scripts/apfs-add-volumes.py add deps/work/main.apfs \
+  --grow-to $((55 * 1024 * 1024 * 1024)) --group-with 0 \
+  Data:D Preboot:B VM:V Update:E
+```
+
+把 System 卷的 `System/Library/Templates/Data/` 复制进 `Data`，保留数值属主；用 `linux-apfs-rw` 一次只挂一个卷，避免宿主内核同时挂多个卷时崩溃。
+
+ASUS 上最终实测可启动的 cryptex 布局是：
+
+- 将解密后的 `Cryptex1,SystemOS` 内容合并到 `System` 卷，使 `/System/Library/dyld/` 在 ignition 前就可见；
+- `Preboot/Cryptexes/OS` 指向 `/`；
+- `Cryptex1,AppOS` 放在 `Preboot/Cryptexes/App`；
+- 建好 `Preboot/com.apple.security.cryptexd/Cryptexes`；
+- 旧的 `Preboot/<BOOT_UUID>/cryptex1` 不再作为启动路径，可保留为 `.disabled`。
+
+只把 SystemOS 放在 `Preboot/<BOOT_UUID>/cryptex1/current/os.dmg` 的早期做法在 ASUS 上以 `ignition boot failed: 19` 失败（找不到 dyld shared cache），不要回退到该布局。
+
+### 6.2 iSC 容器
+
+先用 `mkapfs` 建 xART 空卷，再设置 xART role 并添加其余两个卷：
+
+```bash
+cd "$WORKSPACE/deps/work"
+truncate -s 1536M isc.apfs
+unshare -r "$WORKSPACE/xnulinux-dvm/sources/apfsprogs/mkapfs/mkapfs" \
+  -L xART isc.apfs 393216
+python3 "$WORKSPACE/Snapdragon-Hackintosh/tools/apfs-set-role.py" isc.apfs xART 0x100
+python3 "$WORKSPACE/xnulinux-dvm/scripts/apfs-add-volumes.py" add isc.apfs \
+  iSCPreboot:B Hardware:H
+"$WORKSPACE/xnulinux-dvm/sources/apfsprogs/apfsck/apfsck" isc.apfs
+```
+
+`apfsck` 必须返回 0。iSC GPT 分区建议 2 GiB：前 1536 MiB 放这个容器，尾部保留内核日志环空间。
+
+### 6.3 分区与写入
+
+只在新增空闲空间建立两个相邻分区：
+
+```bash
+sudo sgdisk -n 0:0:+253G -t 0:7C3457EF-0000-11AA-AA11-00306543ECAC -c 0:"macOS" /dev/nvme0n1
+sudo sgdisk -n 0:0:+2G   -t 0:69646961-6700-11AA-AA11-00306543ECAC -c 0:"iSC" /dev/nvme0n1
+```
+
+再次核对 `lsblk`、`sgdisk -p` 和备份后，把两个容器写到**新增的两个分区**。优先用 `bs=16M iflag=fullblock oflag=direct conv=fsync`；也可以先用 QEMU 工具修改稀疏镜像，再整块写入。不要把 APFS 镜像写到 Ubuntu/Windows 分区或 ESP。
+
+## 7. 构建 UniXNU、DarwinBoot 与 KC
+
+```bash
+cd "$WORKSPACE/Snapdragon-Hackintosh"
+export DVM_DIR="$WORKSPACE/xnulinux-dvm"
+export X1E_FW_ROOT="$WORKSPACE/deps/firmware"
+export X1E_CAMERA_LINUX="$WORKSPACE/linux-v7.3.8"
+
+tools/fetch-refs.sh
+tools/build-unixnu-efi.sh
+tools/stage1-kernel/prepare-tree.sh
+tools/stage5-wifi/prepare-ath12k.sh
+export X1E_MACHINE=asus-vivobook-s15
+tools/stage1-kc/build-kc-x1e.sh
+```
+
+- `X1E_CAMERA_LINUX` 只读取 Linux 源码中的 ASUS 设备树与寄存器规格；不是把 Linux 代码复制进内核。
+- 在本机 ASUS aarch64 Ubuntu 上，`build-kc-x1e.sh` 使用原生 `linux-aarch64` 工具链。
+- 产物包括 `kc-x1e.macho`、`.adt`、`.trustcache`、`.gpuaddon`、`UniXNU.efi`、`DarwinBoot.efi`。
+- 构建前记录一个已能进入 GPU Native 桌面的稳定 KC 备份。以后修改 `X1EAudioEngine.h` 或 `X1EGopDisplay.cpp` 后，必须比较所有已有 kext 的 header 地址，以及 `GopDisplay` 的 `__TEXT` / `__TEXT_EXEC` / `__text` 大小；当前 ASUS 稳定布局为 `0xf530` / `0x83eb0` / `0x83ea8`，不要凭感觉删减布局 NOP。
+
+## 8. 在 Linux 上构建用户态并离线安装
+
+### GPU
+
+```bash
+tools/build-xnucpu-metal-linux.py
+python3 tools/stage4-native-metal/link-bundle-linux.py
+sudo tools/qemu-apfs-gpu-install.sh \
+  --image /dev/nvme0n1p19 \
+  --bundle deps/native-metal/build-bundle/NativeAdrenoMetalV2.bundle
+python3 tools/add-gpu-bundle-trustcache.py \
+  --bundle deps/native-metal/build-bundle/NativeAdrenoMetalV2.bundle \
+  --original build/efi/kc-x1e.macho.trustcache \
+  --output build/efi/kc-x1e.macho.trustcache.new
+```
+
+确认新 trustcache 后再替换 KC 配套文件。`NativeAdrenoMetalV2.bundle` 安装到 Data 卷的 `/Library/GPUBundles/`，`XnuCpuMetal.bundle` 也要作为 CPU 回退与 GPU 引导依赖保持在位。
+
+### 音频 HAL
+
+```bash
+bash tools/stage1-kc/native-audio/hal/build-hal-linux.sh
+sudo tools/qemu-apfs-install-files.py \
+  --image /dev/nvme0n1p19 \
+  --file build/stage5-audio/X1EAudio.driver/Contents/Info.plist=/Library/Audio/Plug-Ins/HAL/X1EAudio.driver/Contents/Info.plist:0644 \
+  --file build/stage5-audio/X1EAudio.driver/Contents/MacOS/X1EAudio=/Library/Audio/Plug-Ins/HAL/X1EAudio.driver/Contents/MacOS/X1EAudio:0755
+```
+
+当前 Linux 链接器生成 arm64 slice；若目标 `coreaudiod` 强制要求 arm64e，应继续在 Linux 侧用 cctools + 链接桩补 slice，而不是引入 Mac 构建机。音频硬件验证仍待完成。
+
+### Wi-Fi 与相机
+
+Wi-Fi supplicant 会随 KC addon 构建并被离线安装到 p19；相机用户态可在 Linux 交叉编译：
+
+```bash
+bash tools/stage5-camera/build-macos.sh
+bash tools/stage5-camera/cmio/build.sh
+```
+
+系统扩展必须在 macOS 内完成本地签名和批准；`tools/macos/x1e-camera-setup.sh` 只调用目标机自带 `codesign`，不依赖另一台 Mac。
+
+### 离线写入后的必要修复
+
+`linux-apfs-rw` 通过 QEMU 修改 Data 卷后可能留下落后的 `cloneinfo_xid`。每次离线写 p19 后、重启 macOS 前执行：
+
+```bash
+sudo tools/apfs-repair-cloneinfo.py /dev/nvme0n1p19 --repair
+```
+
+## 9. 部署 ESP 并启动
+
+内部 NVMe ESP 使用包含 Ubuntu 和 Windows 链式启动项的配置：
+
+```bash
+sudo tools/install-nvme-esp.sh
+```
+
+脚本会备份旧 `EFI/UniXNU/`、校验 SHA-256，并保留现有启动项和 `BootOrder`。它只创建/复用一个独立 UniXNU 启动项；测试时用一次性 `BootNext`：
+
+```bash
+sudo efibootmgr --bootnext <UniXNU 对应的四位编号>
+```
+
+重启后：
+
+1. 第 1 项 **macOS 27 (native GPU)** 是当前已实机验证的目标路径。
+2. 第 2 项 **macOS 27 (CPU graphics, 60 Hz)** 是回退路径。
+3. Ubuntu、Windows 仍从原 ESP 文件链式启动。
+
+如果新 KC 无法进入桌面，立即从 Linux 恢复上一份稳定 KC/ADT/trustcache，不要反复试写 p1–p18。
+
+## 10. 进入 macOS 后的验证
+
+### 启动日志
+
+强制关机后回到 Ubuntu，读取 p20 尾部 512 KiB 内核日志环：
+
+```bash
+sudo tools/fetch-xnu-log.sh
+```
+
+日志中可能包含序列号、UUID、MAC 地址；对外提交前必须脱敏。
+
+### Wi-Fi
+
+检查驱动状态和用户态服务：
+
+```bash
+sysctl -n debug.x1e_wifi_status
+sudo launchctl print system/org.x1e.wifi.supplicant
+/sbin/ifconfig en0
+```
+
+`radio request failed: -19` 是 `en0` 注册前的早期请求，不是判断 Wi‑Fi 是否可用的最终标准。真正要看的是扫描结果、关联、DHCP 和重启后的自动重连。
+
+### 音频
+
+启动参数 `x1e-audio=1` 只进入休眠态。进入桌面后手动执行：
+
+```bash
+sudo /usr/local/libexec/x1e-audio-bringup.sh
+sysctl -n debug.x1e_audio_status
+system_profiler SPAudioDataType
+```
+
+当前代码按 ASUS 单 WSA 总线、左右两个 WSA884x、共享 GPIO12 复位和 2 声道输出实现；实机音频尚未确认。
+
+### 摄像头
+
+```bash
+sudo sysctl -w debug.x1e_camera=2
+sysctl -n debug.x1e_camera_status
+sudo sysctl -w debug.x1e_camera=3
+open "/Applications/X1E Camera.app"
+sudo /usr/local/libexec/x1e-camera-setup.sh
+/usr/local/bin/x1e-avcapture-test 5 /tmp/camera.png 720
+```
+
+当前驱动走 `OV02C10 → CSIPHY4 → CSID0 → IFE0`，不触碰 Yoga 专用快门 GPIO99 和隐私灯 GPIO110；实机取流与系统扩展激活尚未确认。
+
+### 远程诊断
+
+在 macOS 内启用 Remote Login，之后可在本机 Terminal 或局域网 SSH 客户端取日志和运行只读诊断：
+
+```bash
+sudo /usr/local/libexec/x1e-enable-remote.sh
+```
+
+## 11. 恢复与排错
+
+- **黑屏或卡在 WindowServer**：回 Linux 恢复稳定版 KC/ADT/trustcache；可先用第 2 项 CPU 回退验证根盘和用户态。
+- **iSC/日志环不可用**：检查 `tools/detect-disk-layout.py` 算出的区间，并确认 p20 是 iSC 类型且相邻于 APFS。
+- **离线写入后无法进用户态**：先在 Linux 运行 `tools/apfs-repair-cloneinfo.py --repair`。
+- **需要恢复 ESP/启动项**：使用 `tools/backup-boot.sh` 生成的 `RESTORE.md`；只恢复备份内容，不要移动已有分区。
+- **卸载实验系统**：删除 ESP 上的 `EFI/UniXNU/`，删除独立的 UniXNU 启动项，再删除你自己创建的 APFS/iSC 分区；不要删除 p1–p18。
+
+更细的硬件状态、已知风险和排错流程见 [ASUS 移植与 Linux-only 工作流](asus-vivobook-s15.md)。

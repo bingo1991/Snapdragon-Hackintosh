@@ -1,0 +1,81 @@
+diff --git i/bsd/kern/kern_exec.c w/bsd/kern/kern_exec.c
+index 296e7d5..ee7b1f4 100644
+--- i/bsd/kern/kern_exec.c
++++ w/bsd/kern/kern_exec.c
+@@ -967,6 +967,13 @@ set_proc_name(struct image_params *imgp, proc_t p)
+ 	bcopy((caddr_t)imgp->ip_ndp->ni_cnd.cn_nameptr, (caddr_t)p->p_comm, buflen);
+ 	p->p_comm[buflen] = '\0';
+ 
++	if (strncmp(p->p_comm, "WindowServer", 12) == 0 ||
++	    strncmp(p->p_comm, "loginwindow", 11) == 0 ||
++	    strncmp(p->p_comm, "Dock", 4) == 0 ||
++	    strncmp(p->p_comm, "Finder", 6) == 0) {
++		printf("[x1e-exec] pid=%d %s\n", proc_getpid(p), p->p_comm);
++	}
++
+ 	/*
+ 	 * This happens during image activation, so the crash behavior flags from
+ 	 * posix_spawn will have already been set. So we don't have to worry about
+@@ -8850,6 +8857,16 @@ process_signature(proc_t p, struct image_params *imgp)
+ 	 * which is unexpected but security framework does not
+ 	 * approve of exec, kill and return immediately.
+ 	 */
++	if (imgp->ip_mac_return != 0) {
++		extern int x1e_amfi_off(void);
++		if (x1e_amfi_off()) {
++			imgp->ip_mac_return = 0;
++			if (imgp->ip_cs_error != OS_REASON_NULL) {
++				os_reason_free(imgp->ip_cs_error);
++				imgp->ip_cs_error = OS_REASON_NULL;
++			}
++		}
++	}
+ 	if (imgp->ip_mac_return != 0) {
+ 		boot_progress_process_stage(proc_getpid(p),p->p_name,"exec MAC policy REFUSED");
+ 		KERNEL_DEBUG_CONSTANT(BSDDBG_CODE(DBG_BSD_PROC, BSD_PROC_EXITREASON_CREATE) | DBG_FUNC_NONE,
+diff --git i/bsd/kern/kern_exit.c w/bsd/kern/kern_exit.c
+index 6e740c2..b8c9c9e 100644
+--- i/bsd/kern/kern_exit.c
++++ w/bsd/kern/kern_exit.c
+@@ -1581,6 +1581,21 @@ int
+ abort_with_payload(struct proc *cur_proc, struct abort_with_payload_args *args,
+     __unused void *retval)
+ {
++	static int x1e_abort_cnt = 0;
++	if ((proc_getpid(cur_proc) <= 64 ||
++	    (strcmp(cur_proc->p_comm, "cryptexd") != 0 && x1e_abort_cnt < 80))) {
++		x1e_abort_cnt++;
++		char rbuf[160] = "<none>";
++		size_t got = 0;
++		if (args->reason_string != USER_ADDR_NULL) {
++			if (copyinstr(args->reason_string, rbuf, sizeof(rbuf) - 1, &got) != 0) {
++				strlcpy(rbuf, "<unreadable>", sizeof(rbuf));
++			}
++		}
++		printf("[x1e-abort] pid=%d %s ns=%u code=0x%llx flags=0x%llx reason=\"%s\"\n",
++		    proc_getpid(cur_proc), cur_proc->p_comm, args->reason_namespace,
++		    (unsigned long long)args->reason_code, (unsigned long long)args->reason_flags, rbuf);
++	}
+ 	abort_with_payload_internal(cur_proc, args->reason_namespace,
+ 	    args->reason_code, args->payload, args->payload_size,
+ 	    args->reason_string, args->reason_flags, 0);
+@@ -1648,6 +1663,19 @@ exit_with_reason(proc_t p, int rv, int *retval, boolean_t thread_can_terminate,
+ 	int error = 0;
+ 	bool proc_exiting = false;
+ 
++	static int x1e_exit_cnt = 0;
++	if (rv != 0 && strcmp(p->p_comm, "cryptexd") != 0 &&
++	    (proc_getpid(p) <= 64 ||
++	    strncmp(p->p_comm, "Window", 6) == 0 ||
++	    strncmp(p->p_comm, "login", 5) == 0 ||
++	    ((rv & 0x7f) != 0 && x1e_exit_cnt < 100))) {
++		x1e_exit_cnt++;
++		printf("[x1e-exit] pid=%d %s rv=0x%x (sig=%d exit=%d) ns=%u rcode=0x%llx\n",
++		    proc_getpid(p), p->p_comm, rv, rv & 0x7f, (rv >> 8) & 0xff,
++		    exit_reason ? exit_reason->osr_namespace : 0u,
++		    exit_reason ? (unsigned long long)exit_reason->osr_code : 0ULL);
++	}
++
+ #if DEVELOPMENT || DEBUG
+ 	/*
+ 	 * Debug boot-arg: panic here if matching process is exiting with non-zero code.

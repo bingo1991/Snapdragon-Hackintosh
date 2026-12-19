@@ -1,0 +1,151 @@
+diff --git c/osfmk/arm/arm_init.c w/osfmk/arm/arm_init.c
+index ac1713e..79dc5d2 100644
+--- c/osfmk/arm/arm_init.c
++++ w/osfmk/arm/arm_init.c
+@@ -79,6 +79,9 @@ extern volatile unsigned long long port_crumb; /* port bring-up breadcrumb, read
+ #include <pexpert/pexpert.h>
+ 
+ #include <console/serial_protos.h>
++#include <kern/startup.h>
++#include <kern/thread_call.h>
++#include <kern/clock.h>
+ 
+ #if CONFIG_TELEMETRY
+ #include <kern/telemetry.h>
+@@ -906,3 +909,41 @@ arm_init_idle_cpu(
+ 
+ 	cpu_idle_exit(TRUE);
+ }
++
++#if defined(BCM2837)
++extern int (*PE_halt_restart)(unsigned int type);
++#define X1E_PE_RESTART_CPU 1
++
++static thread_call_t x1e_reset_call;
++
++static void
++x1e_reset_after_cb(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
++{
++	printf("[x1e] reset-after expired, issuing PSCI SYSTEM_RESET\n");
++	if (PE_halt_restart != NULL) {
++		PE_halt_restart(X1E_PE_RESTART_CPU);
++	}
++}
++
++static void
++x1e_reset_after_init(void)
++{
++	uint32_t secs = 0;
++	if (!PE_parse_boot_argn("x1e-reset-after", &secs, sizeof(secs)) || secs == 0) {
++		return;
++	}
++	if (secs < 5) {
++		secs = 5;
++	} else if (secs > 600) {
++		secs = 600;
++	}
++	x1e_reset_call = thread_call_allocate(x1e_reset_after_cb, NULL);
++	if (x1e_reset_call != NULL) {
++		uint64_t deadline = 0;
++		clock_interval_to_deadline(secs, NSEC_PER_SEC, &deadline);
++		thread_call_enter_delayed(x1e_reset_call, deadline);
++		printf("[x1e] armed PSCI auto-reset in %u s\n", secs);
++	}
++}
++STARTUP(EARLY_BOOT, STARTUP_RANK_LAST, x1e_reset_after_init);
++#endif /* defined(BCM2837) */
+diff --git c/pexpert/arm/pe_init.c w/pexpert/arm/pe_init.c
+index b7134a6..39bdd9a 100644
+--- c/pexpert/arm/pe_init.c
++++ w/pexpert/arm/pe_init.c
+@@ -22,6 +22,76 @@
+ 
+ #include <pexpert/arm64/board_config.h>
+ 
++#if defined(BCM2837)
++#define X1E_PSCI_SYSTEM_OFF   0x84000008ULL
++#define X1E_PSCI_SYSTEM_RESET 0x84000009ULL
++
++extern int (*PE_halt_restart)(unsigned int type);
++#define X1E_PE_HALT_CPU                  0
++#define X1E_PE_RESTART_CPU               1
++#define X1E_PE_PANIC_RESTART_CPU         4
++#define X1E_PE_PANIC_RESTART_NO_CALLOUTS 9
++
++static void __attribute__((noreturn))
++x1e_psci_smc(uint64_t fid)
++{
++	register uint64_t x0 __asm__("x0") = fid;
++	register uint64_t x1 __asm__("x1") = 0;
++	register uint64_t x2 __asm__("x2") = 0;
++	register uint64_t x3 __asm__("x3") = 0;
++	__asm__ volatile ("smc #0" : "+r" (x0) : "r" (x1), "r" (x2), "r" (x3) : "memory");
++	for (;;) {
++		__asm__ volatile ("wfe");
++	}
++}
++
++static void
++x1e_busy_wait_seconds(uint32_t seconds)
++{
++	uint64_t freq = 0;
++	uint64_t start = 0;
++	__asm__ volatile ("mrs %0, CNTFRQ_EL0" : "=r" (freq));
++	if (freq == 0) {
++		freq = 19200000ULL;
++	}
++	__asm__ volatile ("isb; mrs %0, CNTVCT_EL0" : "=r" (start));
++	uint64_t target = start + (uint64_t)seconds * freq;
++	for (;;) {
++		uint64_t now = 0;
++		__asm__ volatile ("mrs %0, CNTVCT_EL0" : "=r" (now));
++		if (now >= target) {
++			break;
++		}
++		__asm__ volatile ("yield");
++	}
++}
++
++static int
++x1e_halt_restart(unsigned int type)
++{
++	switch (type) {
++	case X1E_PE_HALT_CPU:
++		x1e_psci_smc(X1E_PSCI_SYSTEM_OFF);
++	case X1E_PE_PANIC_RESTART_CPU:
++	case X1E_PE_PANIC_RESTART_NO_CALLOUTS: {
++		uint32_t wait_secs = 0;
++		if (PE_parse_boot_argn("x1e-panic-wait", &wait_secs, sizeof(wait_secs)) && wait_secs > 0) {
++			if (wait_secs > 300) {
++				wait_secs = 300;
++			}
++			kprintf("[x1e] panic hold: waiting %u s before PSCI SYSTEM_RESET...\n", wait_secs);
++			x1e_busy_wait_seconds(wait_secs);
++		}
++		x1e_psci_smc(X1E_PSCI_SYSTEM_RESET);
++	}
++	case X1E_PE_RESTART_CPU:
++		x1e_psci_smc(X1E_PSCI_SYSTEM_RESET);
++	default:
++		return -1;
++	}
++}
++#endif /* defined(BCM2837) */
++
+ #if CONFIG_SPTM
+ #include <arm64/sptm/sptm.h>
+ #endif
+@@ -553,6 +623,13 @@ PE_init_platform(boolean_t vm_initialized, void *args)
+ 		}
+ #endif /* not XNU_TARGET_OS_XR */
+ 		pe_init_debug();
++#if defined(BCM2837)
++		uint32_t psci_halt = 1;
++		PE_parse_boot_argn("x1e-psci-halt", &psci_halt, sizeof(psci_halt));
++		if (psci_halt != 0 && PE_halt_restart == NULL) {
++			PE_halt_restart = x1e_halt_restart;
++		}
++#endif /* defined(BCM2837) */
+ 	}
+ }
+ 

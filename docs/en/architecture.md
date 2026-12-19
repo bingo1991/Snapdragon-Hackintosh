@@ -1,0 +1,95 @@
+# How it works
+
+[简体中文](../zh-CN/architecture.md) · [繁體中文](../zh-TW/architecture.md) · **English**
+
+This fork targets the **ASUS Vivobook S 15 S5507QAD**: X1E-78-100, 32 GB, Adreno X1-85, 2880×1620 OLED, no touchscreen and active cooling. The Lenovo Yoga Slim 7x is the upstream baseline for shared code and regression comparison.
+
+## Boot chain
+
+```text
+Power on
+  └─ Stock UEFI (Gunyah at EL2)
+       └─ Internal NVMe ESP: EFI/UniXNU/UniXNU.efi
+            └─ DarwinBoot.efi
+                 ├─ kc-x1e.macho
+                 ├─ ASUS ADT
+                 ├─ trustcache / GPU addon
+                 └─ ExitBootServices
+                      └─ XNU (EL1, 12-core 3-cluster SMP)
+                           └─ ASUS native kexts + Apple kexts
+                                └─ launchd → WindowServer → desktop
+```
+
+The UniXNU menu retains:
+
+1. `macOS 27 (native GPU)`: the ASUS hardware-verified desktop path.
+2. `macOS 27 (CPU graphics, 120 Hz)`: fallback and diagnostic path.
+3. Ubuntu / Windows chainload entries: existing ESP files are used unchanged.
+
+## Machine-specific layer
+
+`X1E_MACHINE=asus-vivobook-s15` in `config/machine.env` selects:
+
+- `tools/stage1-kernel/build_x1e_adt.py`: ASUS keyboard/trackpad wiring and root `compatible`; no touchscreen or Yoga notch properties.
+- `tools/stage1-kc/X1EMachineDefs.h`: panel, firmware directory and capability macros.
+- `tools/stage1-kc/build-kc-x1e.sh`: ASUS wiring, firmware paths and machine compile definitions.
+
+Main hardware differences:
+
+| Subsystem | ASUS S5507QAD | Upstream Yoga reference |
+| --- | --- | --- |
+| Panel | 2880×1620, 340×190 mm, no notch or touch | 2944×1840, 90 Hz, touch |
+| Keyboard | GENI `0x00B94000`, I²C `0x3A`, 0B05:4543, reports `0x36/0x37` | GENI `0x00B80000`, I²C `0x3A`, 048D:8987, `0x32/0x33` |
+| Touchpad | GENI `0x00B80000`, I²C `0x15`, 093A:3016 | GENI `0x00B80000`, I²C `0x2C` |
+| USB | MP `0x0A400000` (two right USB-A), C `0x0A600000/0x0A800000`, TF `0x0A200000` | Yoga three-controller table |
+| Audio | One WSA bus `0x06B10000`, 2× WSA884x, shared reset GPIO12, stereo | Two WSA buses, four speakers |
+| Camera | OV02C10 → CSIPHY4 → full CSID0 → IFE0; no shutter or privacy LED | CSID-lite0 → IFE-lite0; shutter/LED pins |
+
+## Native drivers
+
+All drivers remain clean-room: Linux/Windows drivers and ACPI/device trees are specifications only; GPL driver code is not copied into Darwin.
+
+| Directory | Driver | ASUS status |
+| --- | --- | --- |
+| `native-nvme/` | X1ENVMeBlock | Measured: p19 APFS, p20 iSC, write whitelist and log ring |
+| `native-display/` | X1EGopDisplay | Measured: no notch and reaches the desktop; dedicated `a550` ProductID and multi-step 16:9 HiDPI modes are implemented, pending reboot validation |
+| `native-gpu/` | X1EAdreno* + NativeAdrenoMetalV2 | Measured: GPU Native desktop and acceleration |
+| `native-input/` | X1EI2CHID | Measured: ASUS basic keyboard/pointer path; Fn/media keys, brightness/volume and keyboard backlight remain broken |
+| `native-usb/` | X1EUsbXhci | ASUS topology implemented; full peripheral regression pending |
+| `native-wifi/` | X1EWifi | Measured: scans and associates with 5 GHz; occasional first-boot `en0`/radio race |
+| `native-bt/` | X1EBluetooth | Boot arguments retained; practical use pending |
+| `native-audio/` | X1EAudio + CoreAudio HAL | ASUS single-bus/stereo code and HAL built; macOS still has no real audio output |
+| `native-camera/` | X1ECamera + CMIO | ASUS full CSID0/IFE0 path adapted; host simulation passes; stable KC does not activate hardware capture yet |
+| `native-video/` | X1EVpu33 | Firmware path selected for ASUS; not part of the current confirmed main chain |
+| `native-cdsp/` | X1ECdspNpu | Retained as upstream experimental path |
+| `native-aes/` | X1ESoftwareAES, X1EEAN | Platform replacement components |
+
+## Build and validation without an Apple Silicon Mac
+
+```text
+Self-supplied IPSW
+  ├─ DVM inputs ──► os.raw / SystemOS / AppOS / kernelcache / trustcache inputs
+  ├─ DVM APFS tools + linux-apfs-rw
+  │    ├─ build main APFS container (System/Data/Preboot/VM/Update)
+  │    ├─ build iSC (xART/iSCPreboot/Hardware)
+  │    └─ merge SystemOS cryptex and repair cloneinfo_xid
+  └─ Linux compiler stack
+       ├─ XNU + native kexts → KC/ADT/gpuaddon
+       ├─ UniXNU + DarwinBoot → AArch64 PE/EFI
+       ├─ cctools + link-only stubs → arm64e Metal plugin
+       └─ clang/lld → arm64 HAL, supplicant, camera tools
+
+Offline targeting: QEMU + linux-apfs-rw → p19/p20 without host mounting
+Load-chain check: QEMU + AAVMF on the real ESP → UniXNU → DarwinBoot hand-off
+Hardware validation: reboot ASUS into the new KC; log ring at the end of p20
+```
+
+No Mac host is required. Inside the target macOS, its built-in `codesign` is used only to activate local system extensions; that is separate from requiring a Mac for builds.
+
+## Safety design
+
+- `X1ENVMeBlock` accepts writes only inside `X1E_NVME_SAFE_FIRST..X1E_NVME_SAFE_LAST` and the APFS/iSC partitions. If no qualifying partition exists, the whole disk remains read-only.
+- Test boots use one-shot `BootNext` and preserve Ubuntu/Windows entries and files.
+- Offline write tools (`qemu-apfs-install-files.py`, `qemu-apfs-gpu-install.sh`, and the seed scripts) refuse mounted partitions and verify results. Run `tools/apfs-repair-cloneinfo.py --repair` after offline Data-volume changes.
+- `config/machine.env` is git-ignored; each machine must generate independent identity and disk ranges.
+- Editing `X1EAudioEngine.h` or `X1EGopDisplay.cpp` affects KC layout. Before release, compare existing kext header addresses and `GopDisplay` section sizes against the last known-good build.

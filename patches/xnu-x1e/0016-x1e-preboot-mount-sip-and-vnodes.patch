@@ -1,0 +1,107 @@
+diff --git i/bsd/dev/unix_startup.c w/bsd/dev/unix_startup.c
+index ec19ee7..90789e6 100644
+--- i/bsd/dev/unix_startup.c
++++ w/bsd/dev/unix_startup.c
+@@ -186,6 +186,16 @@ bsd_startupearly(void)
+ 			}
+ #endif
+ 		}
++		{
++			extern uint64_t max_mem;
++			int x1e_vnodes = (int)(max_mem / 65536) + 1024;
++			if (x1e_vnodes > 263168) {
++				x1e_vnodes = 263168;
++			}
++			if (desiredvnodes < x1e_vnodes) {
++				desiredvnodes = x1e_vnodes;
++			}
++		}
+ 		vnodes_sized = 1;
+ 	}
+ }
+diff --git i/bsd/kern/bsd_init.c w/bsd/kern/bsd_init.c
+index 087aef1..082717c 100644
+--- i/bsd/kern/bsd_init.c
++++ w/bsd/kern/bsd_init.c
+@@ -1186,6 +1186,15 @@ bsd_init(void)
+ 	}
+ #endif /* DEVFS */
+ 
++#if defined(__arm64__)
++	if (rootvnode && strcmp(rootvnode->v_mount->mnt_vfsstat.f_fstypename, "apfs") == 0) {
++		char prebootpath[] = "/System/Volumes/Preboot";
++		int perr = kernel_mount("apfs", NULLVP, NULLVP, prebootpath, rootvnode->v_mount, 0, 0,
++		    KERNEL_MOUNT_PREBOOTVOL, vfs_context_kernel());
++		printf("[x1e] Preboot volume at %s: %d\n", prebootpath, perr);
++	}
++#endif
++
+ #if CONFIG_BASESYSTEMROOT
+ #if CONFIG_IMAGEBOOT
+ 	if (bsdmgroot_bootable()) {
+diff --git i/bsd/kern/kern_csr.c w/bsd/kern/kern_csr.c
+index 604f16a..43be7f9 100644
+--- i/bsd/kern/kern_csr.c
++++ w/bsd/kern/kern_csr.c
+@@ -226,6 +226,11 @@ csr_bootstrap(void)
+ 	} else {
+ 		csr_config &= ~CSR_ALLOW_UNAUTHENTICATED_ROOT;
+ 	}
++
++	uint32_t x1e_sip = 0;
++	if (PE_parse_boot_argn("lp-sip0", &x1e_sip, sizeof(x1e_sip))) {
++		csr_config |= x1e_sip & ~CSR_ALLOW_APPLE_INTERNAL;
++	}
+ }
+ STARTUP(TUNABLES, STARTUP_RANK_FIRST, csr_bootstrap);
+ 
+diff --git i/bsd/vfs/vfs_syscalls.c w/bsd/vfs/vfs_syscalls.c
+index 873eb8f..fe41f6b 100644
+--- i/bsd/vfs/vfs_syscalls.c
++++ w/bsd/vfs/vfs_syscalls.c
+@@ -1741,7 +1741,7 @@ update:
+ 		error = EINVAL;
+ #endif
+ 	} else if ((internal_flags & KERNEL_MOUNT_PREBOOTVOL) || (internal_flags & KERNEL_MOUNT_RECOVERYVOL)) {
+-#if CONFIG_MOUNT_PREBOOTRECOVERY
++#if CONFIG_MOUNT_PREBOOTRECOVERY || defined(__arm64__)
+ 		struct mount *origin_mp = (struct mount*)fsmountargs;
+ 		uint32_t mount_role = 0;
+ 		if (internal_flags & KERNEL_MOUNT_PREBOOTVOL) {
+@@ -8018,6 +8018,36 @@ chflags(__unused proc_t p, struct chflags_args *uap, __unused int32_t *retval)
+ 	return error;
+ }
+ 
++int
++fchflagsat(__unused proc_t p, struct fchflagsat_args *uap, __unused int32_t *retval)
++{
++	vnode_t vp;
++	vfs_context_t ctx = vfs_context_current();
++	int error;
++	struct nameidata nd;
++
++	if (uap->atflag & ~AT_SYMLINK_NOFOLLOW) {
++		return EINVAL;
++	}
++	AUDIT_ARG(fflags, uap->flags);
++	NDINIT(&nd, LOOKUP, OP_SETATTR, ((uap->atflag & AT_SYMLINK_NOFOLLOW) ? NOFOLLOW : FOLLOW) | AUDITVNPATH1,
++	    UIO_USERSPACE, uap->path, ctx);
++	error = nameiat(&nd, uap->fd);
++	if (error) {
++		return error;
++	}
++	vp = nd.ni_vp;
++	nameidone(&nd);
++	return chflags1(vp, uap->flags, ctx);
++}
++
++int
++getumask(proc_t p, __unused struct getumask_args *uap, int32_t *retval)
++{
++	*retval = p->p_fd.fd_cmask;
++	return 0;
++}
++
+ /*
+  * Change flags of a file given a file descriptor.
+  */

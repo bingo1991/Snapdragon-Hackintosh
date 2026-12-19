@@ -1,0 +1,49 @@
+From: X1E Hackintosh <x1e@local>
+Subject: [PATCH] xnu-m2v-bridge: use plane-0 layout for two-plane CPU copies
+
+WindowServer's 2880x1615 RGB10A8_2P_XR10 IOSurface (MTL pixel format
+550) is backed by a two-plane image.  The runtime's HostLayout moves one
+four-byte plane-0 color word per texel, so a 1615-row region is
+18,604,800 bytes:
+
+    (1615 - 1) * 11520 + 2880 * 4
+
+Apple's MTLTextureLevelInfo reports two bytes per texel for that pixel
+format.  region_bytes() used that accounting value, producing
+18,599,040 bytes, 5,760 bytes short.  Texture::get_bytes() therefore
+rejected every WindowServer syncToIOSurface with
+CopyProblem::BufferRange, leaving the display stuck at the spinner.
+
+Use the same four-byte plane-0 CPU copy unit as
+metal2vulkan-runtime::two_planes::UNIT for raw formats 550/551 while
+keeping the normal Metal layout rule for every other format.
+---
+diff --git a/gpu/xnu-cpu-metal/src/xnu-m2v-bridge/src/lib.rs b/gpu/xnu-cpu-metal/src/xnu-m2v-bridge/src/lib.rs
+index 5fa28ca..51b2bf2 100644
+--- a/gpu/xnu-cpu-metal/src/xnu-m2v-bridge/src/lib.rs
++++ b/gpu/xnu-cpu-metal/src/xnu-m2v-bridge/src/lib.rs
+@@ -852,11 +852,20 @@ fn region_bytes(tex: &Texture, [w, h, d]: [u64; 3], bytes_per_row: u64, bytes_pe
+         .device()
+         .texture_level_info(&TextureLevelQuery::plane_2d(format, w.max(1), h.max(1)));
+     let pvrtc = (160..=167).contains(&format);
+-    let (across, rows) = match pvrtc {
+-        true => (info.blocks_across.max(2), info.blocks_down.max(2)),
+-        false => (info.blocks_across, info.blocks_down.max(1)),
++    // Apple describes RGB10A8_2P_XR10 / _sRGB (raw formats 550/551) as
++    // two bytes per texel, but Metal's CPU copies move plane 0's four-byte
++    // color word at one texel per copy unit (metal2vulkan-runtime
++    // two_planes::UNIT). Use that host layout for getBytes/replaceRegion.
++    let (across, rows, bytes_per_block) = if matches!(format, 550 | 551) {
++        (w.max(1), h.max(1), 4)
++    } else {
++        let (across, rows) = match pvrtc {
++            true => (info.blocks_across.max(2), info.blocks_down.max(2)),
++            false => (info.blocks_across, info.blocks_down.max(1)),
++        };
++        (across, rows, info.bytes_per_block)
+     };
+-    let row = across * info.bytes_per_block;
++    let row = across * bytes_per_block;
+     let pitch = if bytes_per_row == 0 || pvrtc { row } else { bytes_per_row };
+     let image = pitch * (rows - 1) + row;
+     let step = if bytes_per_image == 0 { pitch * rows } else { bytes_per_image };

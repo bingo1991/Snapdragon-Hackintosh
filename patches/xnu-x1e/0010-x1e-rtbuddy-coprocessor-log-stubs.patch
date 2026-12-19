@@ -1,0 +1,39 @@
+From 5d0ac9c99d0094199f3635d3ab90520d27955955 Mon Sep 17 00:00:00 2001
+From: sqlsec <25379234+sqlsec@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 21:26:13 -0400
+Subject: [PATCH] x1e: add no-op os_log_coprocessor_with_handle and
+ os_metric_coprocessor stubs for macOS 27.2 KC
+
+---
+ osfmk/kern/link_compat.c | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/osfmk/kern/link_compat.c b/osfmk/kern/link_compat.c
+index e494eab..9f85960 100644
+--- a/osfmk/kern/link_compat.c
++++ b/osfmk/kern/link_compat.c
+@@ -65,3 +65,21 @@ native_verified_block_manifest_sha384(unsigned int device, const char *uuid, uin
+ }
+ 
+ #endif
++
++/*
++ * Stubs for macOS 27.2 RTBuddy kext imports absent from open-source xnu-12377.
++ * X1E80100 has no Apple RTBuddy coprocessor; both return 0 cleanly.
++ */
++int os_log_coprocessor_with_handle(void);
++int
++os_log_coprocessor_with_handle(void)
++{
++	return 0;
++}
++
++int os_metric_coprocessor(void);
++int
++os_metric_coprocessor(void)
++{
++	return 0;
++}
+-- 
+2.56.1
+

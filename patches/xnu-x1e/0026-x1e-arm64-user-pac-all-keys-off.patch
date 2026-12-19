@@ -1,0 +1,42 @@
+diff --git i/osfmk/arm64/locore.s w/osfmk/arm64/locore.s
+index 13d2819..dd57eb8 100644
+--- i/osfmk/arm64/locore.s
++++ w/osfmk/arm64/locore.s
+@@ -42,13 +42,14 @@
+ /*
+  * The virtual board's CPUs have plain ARMv8.3 pointer authentication: no per-process key switching (paravirtualized or Apple's),
+  * so a process whose user JOP keys are off (an arm64 one, not arm64e: IMGPF_NOJOP) cannot have them off by its key. Its shared
+- * cache's authenticated pointers are slid unsigned (vm_shared_region_auth_remap, key 0) and its own pointers are never signed:
+- * what Apple's CPUs make work by turning the A keys off at EL0, done here with SCTLR_EL1.EnIA/EnDA, cleared on the way out to such
+- * a thread and set again first thing on the way in (before LOAD_USER_PCB's AUTDA). The B keys (return addresses) stay on.
++ * cache's authenticated pointers are slid unsigned (vm_shared_region_auth_remap, key 0) and its own pointers are never signed.
++ * We must turn off ALL four PAC keys (IA, IB, DA, DB) at EL0 for such threads, because arm64e shared-cache libraries such as
++ * libunwind.dylib authenticate return addresses with IB when unwinding across arm64 frames, which otherwise triggers FPAC
++ * EXC_ARM_PAC_FAIL. All keys are cleared on the way out to EL0 and restored immediately on EL0 entry before LOAD_USER_PCB.
+  */
+ #if defined(BCM2837) && defined(HAS_APPLE_PAC) && !HAS_PARAVIRTUALIZED_PAC
+ #define NOJOP_SCTLR 1
+-#define NOJOP_SCTLR_KEYS (SCTLR_PACIA_ENABLED | SCTLR_PACDA_ENABLED)
++#define NOJOP_SCTLR_KEYS SCTLR_PAC_KEYS_ENABLED
+ #endif
+ #include "dwarf_unwind.h"
+ 
+@@ -2090,7 +2091,7 @@ Lno_gcr_mask_el0_reset:
+ 	strb	wzr, [x1, CPU_SYNC_ON_CSWITCH]
+ 
+ #if NOJOP_SCTLR
+-	// To a keys-off thread at EL0: its A keys off (see NOJOP_SCTLR). No A-key instruction runs from here to the eret, which
++	// To a keys-off thread at EL0: all PAC keys off (see NOJOP_SCTLR). No PAC instruction runs from here to the eret, which
+ 	// synchronizes the change.
+ 	mrs		x2, SPSR_EL1
+ 	tst		x2, #(PSR64_MODE_EL_MASK)
+@@ -2102,6 +2103,9 @@ Lno_gcr_mask_el0_reset:
+ 	MOV64	x3, NOJOP_SCTLR_KEYS
+ 	bic		x2, x2, x3
+ 	msr		SCTLR_EL1, x2
++#if ERET_NEEDS_ISB
++	orr		x5, x5, #(1 << BIT_ISB_PENDING)
++#endif /* ERET_NEEDS_ISB */
+ 1:
+ #endif /* NOJOP_SCTLR */
+ 

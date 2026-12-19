@@ -1,0 +1,54 @@
+From b269d7bd67f3d52a010d1e6176acad12562bc63c Mon Sep 17 00:00:00 2001
+From: sqlsec <25379234+sqlsec@users.noreply.github.com>
+Date: Mon, 30 Nov 2026 10:14:15 -0400
+Subject: [PATCH] x1e: cap compressor and zone VA budget for 4 KiB small kernel
+ layout
+
+---
+ osfmk/kern/zalloc.c      | 8 +++++++-
+ osfmk/vm/vm_compressor.c | 4 +++-
+ 2 files changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
+index 9edf8c5..07417c3 100644
+--- a/osfmk/kern/zalloc.c
++++ b/osfmk/kern/zalloc.c
+@@ -167,13 +167,19 @@ ZONE_DEFINE_TYPE(percpu_u64_zone, "percpu.64", uint64_t,
+ #define ZONE_MAX_CHUNK_ALLOC_NUM        (10)
+ #endif /* ZSECURITY_CONFIG(SAD_FENG_SHUI) */
+ 
+-#if   XNU_PLATFORM_MacOSX
++#if   XNU_PLATFORM_MacOSX && (!defined(__arm64__) || defined(ARM_LARGE_MEMORY))
+ #define ZONE_MAP_MAX            (32ULL << 30)
+ #define ZONE_MAP_VA_SIZE        (128ULL << 30)
+ #else
+ #define ZONE_MAP_MAX            (8ULL << 30)
++#if defined(__arm64__) && !defined(ARM_LARGE_MEMORY) && XNU_TARGET_OS_OSX
++/* Adapted from UniXNU (BSD-2-Clause-Patent): reserve kernel VA for compressor and I/O heaps
++ * on the small 4 KiB arm64 layout without changing ZONE_MAP_MAX. */
++#define ZONE_MAP_VA_SIZE        (16ULL << 30)
++#else
+ #define ZONE_MAP_VA_SIZE        (24ULL << 30)
+ #endif
++#endif
+ 
+ __enum_closed_decl(zm_len_t, uint16_t, {
+ 	ZM_CHUNK_FREE           = 0x0,
+diff --git a/osfmk/vm/vm_compressor.c b/osfmk/vm/vm_compressor.c
+index f57713e..91bfbdc 100644
+--- a/osfmk/vm/vm_compressor.c
++++ b/osfmk/vm/vm_compressor.c
+@@ -829,7 +829,9 @@ vm_compressor_set_size(void)
+ 	compressor_pool_max_size = C_SEG_MAX_LIMIT;
+ 	compressor_pool_max_size *= c_seg_bufsize;
+ 
+-#if XNU_TARGET_OS_OSX
++/* Adapted from UniXNU (BSD-2-Clause-Patent): small 4 KiB arm64 layout without ARM_LARGE_MEMORY
++ * cannot fit macOS's 16x compressor VA pool; keep embedded sizing. */
++#if XNU_TARGET_OS_OSX && (!defined(__arm64__) || defined(ARM_LARGE_MEMORY))
+ 
+ 	if (vm_compression_limit == 0) {
+ 		if (max_mem <= (4ULL * 1024ULL * 1024ULL * 1024ULL)) {
+-- 
+2.56.1
+

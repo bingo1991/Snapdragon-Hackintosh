@@ -1,0 +1,75 @@
+--- a/DarwinBootPkg/Driver/DarwinBoot.c
++++ b/DarwinBootPkg/Driver/DarwinBoot.c
+@@ -451,12 +451,12 @@
+   UINT32     Version;
+   UINTN      Attempt;
+ 
+-  for (Attempt = 0; Attempt < 3; Attempt++) {
++  for (Attempt = 0; Attempt < 16; Attempt++) {
+     *Size = *Capacity;
+     Status = gBS->GetMemoryMap (Size, *Map, Key, Stride, &Version);
+     if (Status != EFI_BUFFER_TOO_SMALL) { return Status; }
+     if (*Map != NULL) { FreePool (*Map); }
+-    *Capacity = *Size + 32 * sizeof (EFI_MEMORY_DESCRIPTOR);
++    *Capacity = *Size + 256 * sizeof (EFI_MEMORY_DESCRIPTOR);
+     *Map = AllocatePool (*Capacity);
+     if (*Map == NULL) { return EFI_OUT_OF_RESOURCES; }
+   }
+@@ -1107,6 +1107,7 @@
+     Status = gBS->GetMemoryMap (&MapSize, Map, &Key, &Stride, &Version);
+     if (EFI_ERROR (Status)) {
+       if (Attempt == 0) { goto Fail; }
++      DEBUG ((DEBUG_ERROR, "EBS FAIL(GetMap): status=0x%lx attempt=%lu map=0x%lx cap=0x%lx\n", (UINT64)Status, (UINT64)Attempt, (UINT64)MapSize, (UINT64)Capacity));
+       CpuDeadLoop ();
+     }
+     // No boot service runs between this map and ExitBootServices, so the records and the tables describe the
+@@ -1122,6 +1123,7 @@
+     if ((Excluded != NULL) &&
+         !DescribeWindow (Map, MapSize, Stride, Address, WindowSize, HeadSize, Excluded, ExcludedCapacity, Args, &ExcludedCount)) {
+       if (Attempt == 0) { Status = EFI_LOAD_ERROR; goto Fail; }
++      DEBUG ((DEBUG_ERROR, "EBS FAIL(DescribeWindow): status=0x%lx attempt=%lu map=0x%lx cap=0x%lx\n", (UINT64)Status, (UINT64)Attempt, (UINT64)MapSize, (UINT64)Capacity));
+       CpuDeadLoop ();
+     }
+     Status = gBS->ExitBootServices (mImage, Key);
+@@ -1141,8 +1143,12 @@
+       DarwinEnter (ArgsAddress, Address + Kernel.Entry - Kernel.Base, Address, HeadSize, Video[0], Video[2] * Video[4]);
+       CpuDeadLoop ();
+     }
+-    if (Status != EFI_INVALID_PARAMETER) { CpuDeadLoop (); }
++    if (Status != EFI_INVALID_PARAMETER) {
++      DEBUG ((DEBUG_ERROR, "EBS FAIL(ExitBootServices): status=0x%lx attempt=%lu map=0x%lx cap=0x%lx\n", (UINT64)Status, (UINT64)Attempt, (UINT64)MapSize, (UINT64)Capacity));
++      CpuDeadLoop ();
++    }
+   }
++  DEBUG ((DEBUG_ERROR, "EBS FAIL(Exhausted): status=0x%lx attempt=%lu map=0x%lx cap=0x%lx\n", (UINT64)Status, (UINT64)Attempt, (UINT64)MapSize, (UINT64)Capacity));
+   CpuDeadLoop ();
+   return EFI_ABORTED;
+ Fail:
+--- a/DarwinBootPkg/Driver/Entry.S
++++ b/DarwinBootPkg/Driver/Entry.S
+@@ -36,11 +36,25 @@
+   mov w10, #0xFF00
+   movk w10, #0xFF00, lsl #16
+   mov x11, x4
++  mov x12, x4
++  add x13, x4, x9
+ 3:
+   stp w10, w10, [x11], #8
+   subs x9, x9, #8
+   b.hi 3b
+   dsb sy
++  mrs x6, ctr_el0
++  ubfx x6, x6, #16, #4
++  mov x7, #4
++  lsl x6, x7, x6
++  sub x7, x6, #1
++  bic x12, x12, x7
++4:
++  dc civac, x12
++  add x12, x12, x6
++  cmp x12, x13
++  b.lo 4b
++  dsb sy
+ 2:
+   add x5, x2, x3
+   mrs x6, ctr_el0

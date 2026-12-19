@@ -1,0 +1,132 @@
+<p align="center">
+  <img src="docs/assets/elite-circuit.webp" alt="Snapdragon X Elite" width="100%">
+</p>
+
+<h1 align="center">Snapdragon Hackintosh — ASUS Vivobook S 15</h1>
+
+<p align="center">
+  <b>Boot macOS 27 directly on an ASUS Vivobook S 15, using Linux only and no Apple Silicon Mac</b><br>
+  S5507QAD · X1E-78-100 · 32 GB · Adreno X1-85 · 2880×1620 OLED · no touchscreen · active cooling
+</p>
+
+<p align="center">
+  <a href="README.md">简体中文</a> · <a href="README.zh-TW.md">繁體中文</a> · <b>English</b>
+</p>
+
+<p align="center">
+  <a href="docs/en/install.md">Install guide</a> ·
+  <a href="docs/en/asus-vivobook-s15.md">ASUS port and Linux-only workflow</a> ·
+  <a href="docs/en/architecture.md">How it works</a> ·
+  <a href="docs/en/benchmarks.md">Upstream Yoga reference data</a>
+</p>
+
+---
+
+> [!WARNING]
+> This is experimental software provided as is. Changing partitions, the ESP or an offline APFS image can make a system unbootable or lose data. Only use a backed-up spare machine. This repository does not contain or distribute Apple system files, IPSW, KDK, Apple/Qualcomm/ASUS firmware or per-machine identity data.
+
+## What this fork is
+
+This is an ASUS Vivobook S 15 port of [sqlsec/Snapdragon-Hackintosh](https://github.com/sqlsec/Snapdragon-Hackintosh). Upstream uses the Lenovo Yoga Slim 7x (83ED) as its verified baseline; this fork makes **ASUS Vivobook S 15 S5507QAD** the primary target while keeping Yoga as a regression reference.
+
+Boot chain:
+
+```text
+Stock UEFI → UniXNU on the internal NVMe ESP → DarwinBoot → XNU (EL1) + ASUS native drivers → launchd → WindowServer → desktop
+```
+
+macOS lives in separate APFS/iSC partitions on the internal NVMe. Existing Ubuntu, Windows and boot files are not migrated or rewritten. Repository policy remains one-shot `BootNext`; it does not change `BootOrder` by default.
+
+## Core property: no Apple Silicon Mac required
+
+The upstream guide depended on a Mac for system-disk creation and several userland builds. This fork replaces the Mac host with Linux:
+
+1. Extract a self-supplied IPSW directly on Linux and assemble the APFS System/Data/Preboot, iSC and cryptex layout.
+2. Build XNU, the Kernel Collection, UniXNU and DarwinBoot natively on the ASUS's aarch64 Ubuntu with DroidVM's Darwin toolchain.
+3. Build the arm64/arm64e Metal plugin, audio HAL, Wi-Fi supplicant and camera userland on Linux, using link-only stubs and generated ad-hoc CodeDirectories where needed.
+4. Inspect, write and repair unmounted APFS volumes offline with QEMU + `linux-apfs-rw`. The macOS target's own `codesign` is used only after boot to activate local extensions.
+5. Validate the real ESP's UniXNU → DarwinBoot → KC/ADT/trustcache chain in QEMU before returning to real ASUS hardware.
+
+The full Linux-only procedure, limits and local workflow are in [ASUS port and Linux-only workflow](docs/en/asus-vivobook-s15.md). All builds, deployment, log extraction and QEMU validation run on the ASUS's own Ubuntu installation.
+
+## Current ASUS status
+
+<p align="center">
+  <img src=".images/info.png" alt="About This Mac and System Information on an ASUS Vivobook S 15 running macOS 27" width="100%">
+</p>
+
+<p align="center">
+  <sub>ASUS Vivobook S 15 running macOS 27: the product name and Qualcomm CPU are visible; the compatibility Name field remains MacBook Pro for now.</sub>
+</p>
+
+Legend: **measured** = verified on ASUS hardware; **built/simulated** = compiled and host-tested but not yet verified on ASUS; **pending** = not yet tested; **not ported** = future work.
+
+| Feature | Status | Notes |
+| --- | :---: | --- |
+| Oryon CPU, 12 cores in 3 clusters | Measured | Reaches macOS user space and WindowServer |
+| Adreno X1-85 native GPU boot | Measured | Default entry 1 reaches the desktop with graphics acceleration |
+| 32 GB memory | Measured | System Information reports 32 GB |
+| 2880×1620 OLED and display modes | Partly measured | Panel and 120 Hz are measured; the dedicated ProductID, 1920×1080 default and 16:9 HiDPI override are implemented and deployed, pending a reboot check |
+| Visible device/CPU branding | Partly measured | The About This Mac title and System Information Chip field show ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100; the compatibility Name field still shows MacBook Pro and the internal identity remains MacBookPro17,1 |
+| Keyboard and basic pointer input | Measured | GENI I²C streaming fix makes the ASUS 0B05:4543 keyboard and pointer usable; Fn/media keys, brightness/volume and keyboard backlight remain broken |
+| Internal NVMe APFS/iSC boot | Measured | p19 root and p20 iSC/log ring; p1–p18 untouched |
+| TimeSync / clocksyncd | Measured | With `timesync_local=0` and the unavailable Apple PMU temperature-sensor mapping cleared, WindowServer initializes successfully; persistent hardware RTC time remains pending |
+| Wi-Fi (WCN7850) | Measured | Scans and associates with a 5 GHz network; an occasional first-boot `en0`/radio race can require a restart |
+| Audio (2× WSA884x) | Not working | Single WSA bus, stereo channels and shared reset GPIO12 are adapted, but macOS still has no real audio output; next priority |
+| OV02C10 front camera | Not working | CSIPHY4 → full CSID0 → IFE0 path is adapted and host-simulated; real capture and CMIO activation are not working in the stable KC |
+| USB-C×2, USB-A×2, TF controller | Built/simulated | ASUS DWC3 topology implemented; full peripheral regression pending |
+| Multi-step 16:9 display modes | Pending | Logical 1920×1080 is the default, with common 16:9 HiDPI modes from 1024×576 through 2880×1620 available for validation in System Settings |
+| ASUS fan/EC telemetry | Not ported | Yoga EC access is disabled in ASUS builds to avoid wrong I²C addresses |
+| Privacy, Location and Screen Recording settings | Not working (root cause found) | SecurityPrivacyExtension blocks after launch waiting synchronously for `com.apple.communicationtrustd.service`; the TCC database and `tccd` are healthy |
+| WorkBuddy, Weather and other apps | Under investigation | Several apps crash at launch; logs are retained for follow-up once desktop stability is complete |
+| Bluetooth, sleep/wake, external displays | Pending | Outside the currently confirmed main path |
+
+> [!NOTE]
+> `radio request failed: -19` is logged when the system requests Wi‑Fi before `en0` has registered. The driver later reaches stage 4, and actual scanning and association are now verified; this line represents a first-boot race rather than a hardware failure.
+
+## Quick start
+
+1. Prepare the ASUS with aarch64 Ubuntu. All builds, deployment, log extraction and validation run on that local Ubuntu installation; no second Linux or Mac host is required.
+2. Back up the GPT, ESP and boot entries. Never write firmware partitions and never copy a Yoga `config/machine.env`.
+3. Put DroidVM, the macOS/iOS SDKs, KDK, your own IPSW and ASUS firmware in the local workspace; none of these are committed.
+4. Generate a unique identity and select ASUS:
+
+```bash
+cp config/machine.env.example config/machine.env
+tools/gen-identity.py --machine asus-vivobook-s15
+tools/check-asus-env.sh
+```
+
+5. On Linux, build the system disk, bootloader and KC, build userland, and write the target APFS partitions offline. See the [install guide](docs/en/install.md) for commands.
+6. Install only `EFI/UniXNU/` on the internal NVMe ESP, create or reuse a separate boot entry, and arm a one-shot `BootNext`. Entry 1 is native GPU, entry 2 is the CPU fallback, and Ubuntu/Windows remain chainloadable.
+
+## Repository layout
+
+| Path | Contents |
+| --- | --- |
+| [docs/en/asus-vivobook-s15.md](docs/en/asus-vivobook-s15.md) | ASUS hardware differences, status, full Linux-only method, verification commands and local Ubuntu workflow |
+| [config/unixnu-asus-vivobook-s15-nvme.toml](config/unixnu-asus-vivobook-s15-nvme.toml) | Internal-ESP ASUS menu (native GPU default, CPU fallback, Ubuntu/Windows chainload) |
+| [config/unixnu-asus-vivobook-s15.toml](config/unixnu-asus-vivobook-s15.toml) | ASUS standalone/recovery medium menu |
+| [config/machine.env.example](config/machine.env.example) | Per-machine template; defaults to `asus-vivobook-s15` |
+| [tools/stage1-kc/](tools/stage1-kc/) | Native X1E kexts and ASUS audio/camera/input/USB adaptations |
+| [tools/qemu-apfs-*.sh](tools/) | Offline APFS read/write through QEMU on Linux |
+| [tools/apfs-repair-cloneinfo.py](tools/apfs-repair-cloneinfo.py) | Repairs the Data volume `cloneinfo_xid` after offline writes |
+| [tools/build-xnucpu-metal-linux.py](tools/build-xnucpu-metal-linux.py) | Builds the arm64 and arm64e slices of `XnuCpuMetal.bundle` on Linux |
+| [tools/stage4-native-metal/link-bundle-linux.py](tools/stage4-native-metal/link-bundle-linux.py) | Builds the native Adreno Metal plugin on Linux with cctools and link-only stubs |
+| [patches/](patches/) | XNU, driver and GPU patches |
+
+## Contributing and upstream reference
+
+Label every claim as measured on ASUS, host-simulated, upstream reference or inferred, and include the boot entry, hashes and recovery path. GPU/display changes must say whether the known-good boot layout is preserved. Keep all three language versions in sync.
+
+Historical Yoga Slim 7x scores and optimization records remain in [benchmarks](docs/en/benchmarks.md) as upstream reference only; they are not ASUS Vivobook S 15 measurements.
+
+## Original repository and credits
+
+This repository is forked from [sqlsec/Snapdragon-Hackintosh](https://github.com/sqlsec/Snapdragon-Hackintosh), whose owner is [@sqlsec](https://github.com/sqlsec). Thanks to the original author and upstream contributors for the Snapdragon X Elite macOS boot, driver and Linux-build foundation.
+
+The source tree, build scripts, documentation and default configuration in this fork target **ASUS Vivobook S 15 S5507QAD** and preserve the Linux-only workflow. Lenovo Yoga Slim 7x remains an upstream reference and regression baseline only.
+
+This work also builds on UniXNU, DarwinBoot, Snapintosh, macOS-DroidVM, xnulinux, NativeMetal, Mesa and Apple's open-source XNU. See [NOTICE](NOTICE) and [tools/fetch-refs.sh](tools/fetch-refs.sh).
+
+Original code is released under the [MIT License](LICENSE); third-party files retain their MIT, BSD, APSL or GPL terms. This repository contains no Apple, Qualcomm or ASUS binaries.
