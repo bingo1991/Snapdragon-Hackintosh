@@ -843,6 +843,62 @@ void testConnectorSelection()
     assert(!connectors.request());
 }
 
+void testDesktopMirrorMode()
+{
+    using namespace x1e_typec_dp;
+    uint8_t edid[256] = {};
+    const uint8_t header[8] = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
+    memcpy(edid, header, sizeof(header));
+    /* T270LG base preferred DTD: 3840x2160@60. */
+    const uint8_t preferred4k[18] = {
+        0x40, 0xd0, 0x00, 0xa0, 0xf0, 0x70, 0x3e, 0x80, 0x30,
+        0x20, 0x35, 0x00, 0x5a, 0x53, 0x21, 0x00, 0x00, 0x1a,
+    };
+    memcpy(edid + 54, preferred4k, sizeof(preferred4k));
+    edid[126] = 1;
+    fillEdidChecksum(edid);
+
+    uint8_t *cta = edid + 128;
+    cta[0] = 2;
+    cta[1] = 3;
+    cta[2] = 49;
+    /* The same monitor's CTA detailed timings: 1920x1080@60 and 3840x2160@30. */
+    const uint8_t dtd1080[18] = {
+        0x02, 0x3a, 0x80, 0x18, 0x71, 0x38, 0x2d, 0x40, 0x58,
+        0x2c, 0x25, 0x00, 0x55, 0x50, 0x21, 0x00, 0x00, 0x1e,
+    };
+    const uint8_t dtd4k30[18] = {
+        0x28, 0x68, 0x00, 0xa0, 0xf0, 0x70, 0x3e, 0x80, 0x30,
+        0x20, 0x35, 0x00, 0x58, 0x4a, 0x21, 0x00, 0x00, 0x1e,
+    };
+    memcpy(cta + 49, dtd1080, sizeof(dtd1080));
+    memcpy(cta + 67, dtd4k30, sizeof(dtd4k30));
+    fillEdidChecksum(cta);
+
+    EdidSummary preferred{};
+    VideoMode preferredMode{}, mirror{};
+    assert(parseEdidBlock0(edid, preferred) && videoModeFromEdid(preferred, preferredMode));
+    assert(preferredMode.hdisplay == 3840 && preferredMode.vdisplay == 2160);
+    assert(desktopMirrorMode(edid, 256, mirror));
+    assert(mirror.hdisplay == 1920 && mirror.vdisplay == 1080 && mirror.pclkKhz == 148500);
+    assert(mirror.hsyncStart == 2008 && mirror.hsyncEnd == 2052 && mirror.htotal == 2200);
+    assert(mirror.vsyncStart == 1082 && mirror.vsyncEnd == 1087 && mirror.vtotal == 1125);
+    assert(!mirror.hNeg && !mirror.vNeg);
+
+    /* Standard VIC 16 fallback when the sink has no 1080p DTD. */
+    memset(cta, 0, 128);
+    cta[0] = 2;
+    cta[1] = 3;
+    cta[2] = 7;
+    cta[4] = 0x42; /* Video Data Block, two SVDs. */
+    cta[5] = 97;   /* 4K60: intentionally too large for the mirror path. */
+    cta[6] = 16;   /* 1920x1080p60. */
+    fillEdidChecksum(cta);
+    mirror = VideoMode{};
+    assert(desktopMirrorMode(edid, 256, mirror));
+    assert(mirror.hdisplay == 1920 && mirror.vdisplay == 1080 && mirror.pclkKhz == 148500);
+}
+
 void testDpuMirror()
 {
     using namespace x1e_typec_dp;
@@ -1122,6 +1178,7 @@ int main()
     testVideoStreamMath();
     testDpuMirror();
     testFastMirror();
+    testDesktopMirrorMode();
     testConnectorSelection();
     testGeniI2cMock();
     testClockAndGdscOffsets();

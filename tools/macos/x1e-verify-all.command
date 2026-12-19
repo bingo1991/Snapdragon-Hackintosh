@@ -1,0 +1,616 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+#
+# One-click hardware/runtime verification for the ASUS Vivobook S 15 macOS port.
+# Read-only: it changes no settings, performs no writes outside its report bundle,
+# and never uploads data.
+
+set +u
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/usr/local/sbin:${PATH:-}"
+
+STAMP="$(date +%Y%m%d-%H%M%S)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/x1e-verify.XXXXXX")" || exit 1
+LOGS="$TMP/logs"
+REPORT="$TMP/x1e-verify-$STAMP.txt"
+DESKTOP="$HOME/Desktop"
+ARCHIVE="$DESKTOP/x1e-verify-$STAMP.tar.gz"
+DESKTOP_REPORT="$DESKTOP/x1e-verify-$STAMP.txt"
+mkdir -p "$LOGS" "$DESKTOP"
+: > "$REPORT"
+
+PASS=0
+FAIL=0
+WARN=0
+SKIP=0
+
+section() {
+    printf '\n================================================================\n' | tee -a "$REPORT"
+    printf '== %s\n' "$*" | tee -a "$REPORT"
+    printf '================================================================\n' | tee -a "$REPORT"
+}
+
+info() {
+    printf '%s\n' "$*" | tee -a "$REPORT"
+}
+
+result() {
+    local level="$1"
+    shift
+    case "$level" in
+        PASS) PASS=$((PASS + 1)) ;;
+        FAIL) FAIL=$((FAIL + 1)) ;;
+        WARN) WARN=$((WARN + 1)) ;;
+        SKIP) SKIP=$((SKIP + 1)) ;;
+    esac
+    printf '[%-4s] %s\n' "$level" "$*" | tee -a "$REPORT"
+}
+
+capture() {
+    local name="$1"
+    shift
+    "$@" >"$LOGS/$name.txt" 2>&1
+}
+
+capture_pipe() {
+    local name="$1"
+    shift
+    ( "$@" ) >"$LOGS/$name.txt" 2>&1
+}
+
+log_show() {
+    local name="$1"
+    local predicate="$2"
+    /usr/bin/log show --last 10m --style compact --info --debug \
+        --predicate "$predicate" >"$LOGS/$name.txt" 2>&1
+}
+
+has_cmd() {
+    command -v "$1" >/dev/null 2>&1
+}
+
+section "System and boot"
+capture sw_vers /usr/bin/sw_vers
+capture uname /usr/bin/uname -a
+capture hardware /usr/sbin/system_profiler SPHardwareDataType
+capture ioreg /usr/sbin/ioreg -l -w0
+capture ioreg-dt /usr/sbin/ioreg -l -w0 -p IODeviceTree
+capture bootargs /usr/sbin/sysctl kern.bootargs
+capture bootargs-nvram /usr/sbin/nvram boot-args
+capture sysctl-x1e /usr/sbin/sysctl -a
+capture kmutil /usr/bin/kmutil showloaded --list-only
+capture ps /bin/ps axww -o pid=,ppid=,user=,state=,etime=,command=
+
+BOOT_ARGS="$(/usr/sbin/sysctl -n kern.bootargs 2>/dev/null || true)"
+if [ -z "$BOOT_ARGS" ]; then
+    BOOT_ARGS="$(/usr/sbin/nvram boot-args 2>/dev/null || true)"
+fi
+info "macOS: $(/usr/bin/sw_vers -productVersion 2>/dev/null) ($(/usr/bin/sw_vers -buildVersion 2>/dev/null))"
+info "Kernel: $(/usr/bin/uname -a 2>/dev/null)"
+info "Boot args: ${BOOT_ARGS:-unavailable}"
+info "Command Line Tools: $(/usr/bin/xcode-select -p 2>/dev/null || echo not-installed)"
+
+# ---------------------------------------------------------------------------
+# Keyboard/media/brightness
+# ---------------------------------------------------------------------------
+section "Keyboard, media keys and HUD"
+case "$BOOT_ARGS" in
+    *snap_i2c_fnkeys=0x13*|*snap_i2c_fnkeys=19*)
+        result PASS "Brightness encoding is Consumer 0x0C/0x6F and 0x70" ;;
+    *snap_i2c_fnkeys=*)
+        result WARN "snap_i2c_fnkeys is set, but not the Consumer brightness encoding (expected 0x13)" ;;
+    *)
+        result FAIL "snap_i2c_fnkeys is absent; ASUS Fn-key translation is disabled" ;;
+esac
+capture log-keyboard /usr/bin/log show --last 20m --style compact --info \
+    --predicate 'eventMessage CONTAINS[c] "SnapI2CHID" OR eventMessage CONTAINS[c] "brightness HID" OR eventMessage CONTAINS[c] "ASUS EC" OR eventMessage CONTAINS[c] "ASUS host"'
+if grep -q 'ASUS EC ready' "$LOGS/log-keyboard.txt" 2>/dev/null; then
+    result PASS "ASUS EC keyboard/backlight init succeeded"
+else
+    result FAIL "No successful ASUS EC ready record in the last 20m"
+fi
+if grep -q 'brightness HID' "$LOGS/log-keyboard.txt" 2>/dev/null; then
+    result PASS "Brightness events reached the macOS HID event system"
+else
+    result WARN "No brightness HID event in the last 20m; press F5/F6 and rerun"
+fi
+
+# ---------------------------------------------------------------------------
+# Apple Account readiness
+# ---------------------------------------------------------------------------
+section "Apple Account / activation readiness"
+capture log-account /usr/bin/log show --last 15m --style compact --info \
+    --predicate 'process == "mobileactivationd" OR process == "akd" OR process == "identityservicesd" OR process == "appleaccountd" OR eventMessage CONTAINS[c] "mobileactivationd" OR eventMessage CONTAINS[c] "DeviceIdentity" OR eventMessage CONTAINS[c] "Anisette"'
+DENIED=0
+case "$BOOT_ARGS" in
+    *k27-deny-exec=*mobileactivationd*) DENIED=1 ;;
+esac
+if [ "$DENIED" = 1 ]; then
+    result FAIL "mobileactivationd is listed in k27-deny-exec"
+else
+    result PASS "mobileactivationd is not blocked by k27-deny-exec"
+fi
+if echo "$BOOT_ARGS" | grep -q 'acm_fastsim=1'; then
+    result PASS "acm_fastsim=1 is active"
+else
+    result WARN "acm_fastsim=1 is absent"
+fi
+REAL_ACT=0
+ABSENT_ACT=0
+ACT_SEEN_RECENTLY=0
+grep -E '(^|[[:space:]])/usr/libexec/mobileactivationd([[:space:]]|$)' "$LOGS/ps.txt" >/dev/null 2>&1 && REAL_ACT=1
+grep -E 'x1e-absentd' "$LOGS/ps.txt" >/dev/null 2>&1 && ABSENT_ACT=1
+grep -q 'Mobile Activation Startup' "$LOGS/log-account.txt" 2>/dev/null && ACT_SEEN_RECENTLY=1
+if [ "$REAL_ACT" = 1 ] && [ "$ABSENT_ACT" = 0 ]; then
+    result PASS "Real mobileactivationd process is running"
+elif [ "$ABSENT_ACT" = 0 ] && [ "$ACT_SEEN_RECENTLY" = 1 ]; then
+    result PASS "Real mobileactivationd ran recently (on-demand process)"
+elif [ "$ABSENT_ACT" = 1 ]; then
+    result FAIL "mobileactivationd is still the x1e-absentd stand-in"
+elif [ "$DENIED" = 0 ]; then
+    result WARN "mobileactivationd is allowed but on-demand/not running right now"
+else
+    result FAIL "mobileactivationd is unavailable"
+fi
+if grep -Eq '(^|[[:space:]])akd([[:space:]]|$)' "$LOGS/ps.txt" 2>/dev/null; then
+    result PASS "akd is running"
+else
+    result WARN "akd is not running; authenticate once and rerun before collecting logs"
+fi
+if grep -Eqi 'bootpolicy_get_oic:.*(SEP|Failed)|SEP command [0-9]+ returned|Failed to retrieve OIC' "$LOGS/log-account.txt" 2>/dev/null; then
+    result FAIL "Apple Account is blocked in SEP BootPolicy/OIC; acm_fastsim does not satisfy this path"
+elif grep -Eqi 'DeviceIdentity.*(fail|denied|unavailable)|SEP.*(fail|unavailable)|anisette.*fail' "$LOGS/log-account.txt" 2>/dev/null; then
+    result WARN "Account readiness logs contain an identity/Anisette failure"
+else
+    result PASS "No device-identity/Anisette failure found in the last 15m"
+fi
+
+# ---------------------------------------------------------------------------
+# CPU and GPU performance scaling
+# ---------------------------------------------------------------------------
+section "CPU and GPU performance scaling"
+capture perf-sysctl /usr/sbin/sysctl \
+    debug.x1e_cpufreq_gov \
+    debug.x1e_cpufreq_clusters \
+    debug.x1e_memlat \
+    debug.x1e_memlat_status \
+    debug.x1e_gpu_dcvs_target \
+    debug.x1e_gpu_compute_boost \
+    debug.x1e_gpu_fuse_info \
+    debug.x1e_gpu_slumber_stats
+CPU_GOV="$(sed -n 's/^debug\.x1e_cpufreq_gov: //p' "$LOGS/perf-sysctl.txt" 2>/dev/null | head -n 1)"
+CPU_CLUSTERS="$(sed -n 's/^debug\.x1e_cpufreq_clusters: //p' "$LOGS/perf-sysctl.txt" 2>/dev/null | head -n 1)"
+CPU_PROBE="$(grep -m1 '"X1ECpuFreqProbe" = ' "$LOGS/ioreg.txt" 2>/dev/null | sed -E 's/.*max=([0-9]+).*/\1/')"
+MEMLAT_MODE="$(sed -n 's/^debug\.x1e_memlat: //p' "$LOGS/perf-sysctl.txt" 2>/dev/null | head -n 1)"
+MEMLAT_STATUS="$(sed -n 's/^debug\.x1e_memlat_status: //p' "$LOGS/perf-sysctl.txt" 2>/dev/null | head -n 1)"
+GPU_TARGET="$(sed -n 's/^debug\.x1e_gpu_dcvs_target: //p' "$LOGS/perf-sysctl.txt" 2>/dev/null | head -n 1)"
+GPU_CBOOST="$(sed -n 's/^debug\.x1e_gpu_compute_boost: //p' "$LOGS/perf-sysctl.txt" 2>/dev/null | head -n 1)"
+GPU_FUSE="$(sed -n 's/^debug\.x1e_gpu_fuse_info: //p' "$LOGS/perf-sysctl.txt" 2>/dev/null | head -n 1)"
+GPU_EFF_MAX="$(printf '%s\n' "$GPU_FUSE" | sed -nE 's/.*(^| )effMax=([0-9]+).*/\2/p')"
+info "CPU clusters: ${CPU_CLUSTERS:-unavailable}"
+info "Memlat: mode=${MEMLAT_MODE:-unavailable} ${MEMLAT_STATUS:-unavailable}"
+info "GPU: target=${GPU_TARGET:-unavailable}% computeBoost=${GPU_CBOOST:-0} fuse=${GPU_FUSE:-unavailable}"
+if [ "${CPU_GOV:-0}" = 3 ] && [ "${CPU_PROBE:-0}" -ge 3417600 ]; then
+    result PASS "CPU cluster DVFS is active and the 3.4176 GHz ceiling is available"
+elif [ "${CPU_GOV:-0}" = 3 ]; then
+    result WARN "CPU cluster DVFS is active, but the expected 3.4176 GHz ceiling could not be confirmed"
+else
+    result WARN "CPU cluster DVFS governor is not mode 3 (value: ${CPU_GOV:-unavailable})"
+fi
+if [ "${MEMLAT_MODE:-0}" != 0 ] && printf '%s\n' "$MEMLAT_STATUS" | grep -Eq '(^|[[:space:]])run=1([[:space:]]|$)'; then
+    result PASS "CPUCP MEMLAT bandwidth/latency tuning is active"
+else
+    result WARN "CPUCP MEMLAT is inactive; memory-bandwidth-bound CPU/GPU workloads may underperform"
+fi
+if [ "${GPU_EFF_MAX:-0}" -ge 11 ]; then
+    result PASS "Adreno GMU permits the full effective OPP range (effMax=${GPU_EFF_MAX}, 1250 MHz class)"
+else
+    result WARN "Adreno effective GPU ceiling is below the expected 1250 MHz class (effMax=${GPU_EFF_MAX:-unknown})"
+fi
+if [ "${GPU_CBOOST:-0}" -gt 0 ]; then
+    result PASS "GPU compute load raises DCVS to OPP ${GPU_CBOOST}"
+else
+    result WARN "GPU compute boost is disabled; compute/benchmark load may ramp below maximum OPP"
+fi
+
+# ---------------------------------------------------------------------------
+# Hardware video acceleration
+# ---------------------------------------------------------------------------
+section "Hardware video acceleration"
+capture vtpv-status /usr/sbin/sysctl debug.x1e_vtpv_status debug.x1e_vpu_status
+VIDEO_KERNEL=0
+grep -q 'AppleVideoToolboxParavirtualizationDriver' "$LOGS/ioreg.txt" 2>/dev/null && VIDEO_KERNEL=1
+if [ "$VIDEO_KERNEL" = 1 ]; then
+    result PASS "AppleVideoToolboxParavirtualizationDriver is published"
+else
+    result FAIL "AppleVideoToolboxParavirtualizationDriver is absent"
+fi
+VIDEO_DAEMON=0
+grep -E '(^|[[:space:]])(x1e-vt-encoderd|[^[:space:]]*/x1e-vt-encoderd)([[:space:]]|$)' "$LOGS/ps.txt" >/dev/null 2>&1 && VIDEO_DAEMON=1
+if [ "$VIDEO_DAEMON" = 1 ]; then
+    result PASS "x1e-vt-encoderd is running"
+else
+    result WARN "x1e-vt-encoderd is not running in this snapshot; play a local H.264/HEVC video and rerun from that desktop session"
+fi
+VT_PROBE=""
+if [ -x /usr/local/libexec/x1e-vt-probe ]; then
+    VT_PROBE=/usr/local/libexec/x1e-vt-probe
+elif /usr/bin/xcode-select -p >/dev/null 2>&1 && /usr/bin/xcrun --find clang >/dev/null 2>&1; then
+    cat >"$TMP/vtprobe.c" <<'EOF'
+#include <CoreMedia/CoreMedia.h>
+#include <VideoToolbox/VideoToolbox.h>
+#include <stdio.h>
+int main(void) {
+    int h264 = VTIsHardwareDecodeSupported(kCMVideoCodecType_H264);
+    int hevc = VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC);
+    printf("H264=%d HEVC=%d\n", h264, hevc);
+    return (h264 && hevc) ? 0 : 1;
+}
+EOF
+    if /usr/bin/xcrun clang -O2 \
+        -framework VideoToolbox -framework CoreMedia -framework CoreFoundation \
+        "$TMP/vtprobe.c" -o "$TMP/x1e-vt-probe" >"$LOGS/vt-compile.txt" 2>&1; then
+        VT_PROBE="$TMP/x1e-vt-probe"
+    fi
+fi
+if [ -n "$VT_PROBE" ]; then
+    "$VT_PROBE" >"$LOGS/vtprobe.txt" 2>&1
+    if [ $? -eq 0 ]; then
+        result PASS "VideoToolbox reports H.264/HEVC hardware decode: $(cat "$LOGS/vtprobe.txt")"
+    else
+        result WARN "VTIsHardwareDecodeSupported returned no hardware codec: $(cat "$LOGS/vtprobe.txt" 2>/dev/null); this probe is not definitive for a paravirtual decoder"
+    fi
+else
+    result WARN "No CLT/VT probe binary; cannot call VTIsHardwareDecodeSupported. Rerun with /usr/local/libexec/x1e-vt-probe installed"
+fi
+if grep -Eq '^debug\.x1e_vtpv_status:' "$LOGS/vtpv-status.txt" 2>/dev/null; then
+    VTPV_STATUS="$(sed -n 's/^debug\.x1e_vtpv_status: //p' "$LOGS/vtpv-status.txt" | head -n 1)"
+    VPU_STATUS="$(sed -n 's/^debug\.x1e_vpu_status: //p' "$LOGS/vtpv-status.txt" | head -n 1)"
+    info "VTPV: ${VTPV_STATUS:-unavailable}"
+    info "VPU:  ${VPU_STATUS:-unavailable}"
+    VTPV_HOST="$(printf '%s\n' "$VTPV_STATUS" | sed -nE 's/.*(^| )host=([0-9]+).*/\2/p')"
+    VTPV_DEC="$(printf '%s\n' "$VTPV_STATUS" | sed -nE 's/.*(^| )dec=([0-9]+).*/\2/p')"
+    VTPV_FB="$(printf '%s\n' "$VTPV_STATUS" | sed -nE 's/.*(^| )fb=([0-9]+).*/\2/p')"
+    VPU_DEC_FRAMES="$(printf '%s\n' "$VPU_STATUS" | sed -nE 's/.*(^| )dec=([0-9]+).*/\2/p')"
+    if { [ "${VTPV_HOST:-0}" -gt 0 ] && [ "${VTPV_DEC:-0}" -gt 0 ]; } ||
+       [ "${VPU_DEC_FRAMES:-0}" -gt 0 ]; then
+        result PASS "VPU33 hardware decode has active/session evidence (host=${VTPV_HOST:-0}, decEnabled=${VTPV_DEC:-0}, decodedFrames=${VPU_DEC_FRAMES:-0})"
+    elif [ "${VTPV_FB:-0}" -gt 0 ]; then
+        result WARN "This snapshot is not during an active hardware-decoded video: VTPV host=${VTPV_HOST:-0}, fallbacks=${VTPV_FB:-0}, VPU decodedFrames=${VPU_DEC_FRAMES:-0}"
+    else
+        result SKIP "No active video playback was sampled; rerun while playing a local H.264/HEVC file"
+    fi
+else
+    result WARN "VTPV/VPU sysctl telemetry is unavailable"
+fi
+capture log-video /usr/bin/log show --last 15m --style compact --info \
+    --predicate 'process == "x1e-vt-encoderd" OR process == "VTDecoderXPCService" OR eventMessage CONTAINS[c] "X1EVideoParavirt" OR eventMessage CONTAINS[c] "x1e-vpu" OR eventMessage CONTAINS[c] "VPU33" OR eventMessage CONTAINS[c] "UsingHardwareAcceleratedVideoDecoder"'
+
+# ---------------------------------------------------------------------------
+# Bluetooth
+# ---------------------------------------------------------------------------
+section "Bluetooth"
+capture bluetooth /usr/sbin/system_profiler SPBluetoothDataType -detailLevel full
+capture bluetooth-ioreg /usr/sbin/ioreg -l -w0 -r -c IOBluetoothHCIController
+capture bt-x1e-stats /usr/sbin/sysctl debug.x1e_bt_stats
+capture bt-x1e-log /usr/sbin/sysctl debug.x1e_bt_log
+capture log-bluetooth /usr/bin/log show --last 10m --style compact --info \
+    --predicate 'process == "bluetoothd" OR eventMessage CONTAINS[c] "X1EBluetooth" OR eventMessage CONTAINS[c] "bluetooth IOService"'
+if grep -q 'X1EBluetooth' "$LOGS/ioreg.txt" 2>/dev/null || grep -q 'IOBluetoothHCIController' "$LOGS/ioreg.txt" 2>/dev/null; then
+    result PASS "Bluetooth HCI controller is published"
+else
+    result FAIL "Bluetooth HCI controller is not published"
+fi
+if grep -q 'bluetoothd' "$LOGS/ps.txt" 2>/dev/null; then
+    result PASS "bluetoothd is running"
+else
+    result FAIL "bluetoothd is not running"
+fi
+if grep -Eq '^[[:space:]]*State:[[:space:]]*On([[:space:]]|$)' "$LOGS/bluetooth.txt" 2>/dev/null; then
+    result PASS "Bluetooth controller reports State: On"
+elif grep -Eq '^[[:space:]]*State:[[:space:]]*Off([[:space:]]|$)' "$LOGS/bluetooth.txt" 2>/dev/null; then
+    result FAIL "Bluetooth controller reports State: Off"
+else
+    result WARN "Bluetooth controller power state could not be determined"
+fi
+if grep -Eq 'Stack is not ready|Returning bluetooth power state: deadbeef|Daemon central manager isn.t powered on|state is "(Unknown|Unsupported)"' "$LOGS/log-bluetooth.txt" 2>/dev/null; then
+    result FAIL "Bluetooth HCI is published, but controller power-up/initialization has not completed"
+elif grep -Eqi 'CRITICAL|firmware.*fail|download.*fail' "$LOGS/log-bluetooth.txt" 2>/dev/null; then
+    result WARN "Bluetooth logs contain a failure; see bundle"
+else
+    result PASS "No Bluetooth failure keyword in the last 10m"
+fi
+
+# ---------------------------------------------------------------------------
+# Wi-Fi, WPA and AWDL/AirDrop
+# ---------------------------------------------------------------------------
+section "Wi-Fi, WPA and AWDL/AirDrop"
+capture wifi-hw /usr/sbin/networksetup -listallhardwareports
+capture wifi-en0 /sbin/ifconfig en0
+capture wifi-summary /usr/sbin/ipconfig getsummary en0
+capture wifi-networksetup /usr/sbin/networksetup -getairportnetwork en0
+capture wifi-profiler /usr/sbin/system_profiler SPAirPortDataType -detailLevel full
+capture wifi-awdl /sbin/ifconfig awdl0
+capture wifi-log /usr/bin/log show --last 10m --style compact --info \
+    --predicate 'process == "airportd" OR process == "sharingd" OR eventMessage CONTAINS[c] "AWDL" OR eventMessage CONTAINS[c] "airdrop" OR eventMessage CONTAINS[c] "x1e-wifi"'
+EN0=0
+grep -Eq 'inet [[:digit:]]+' "$LOGS/wifi-en0.txt" 2>/dev/null && EN0=1
+if [ "$EN0" = 1 ]; then
+    result PASS "en0 is up and has an IPv4 address"
+else
+    result FAIL "en0 has no IPv4 address"
+fi
+WIFI_LINK=0
+WIFI_SECURITY=""
+WIFI_DHCP_STATE=""
+if [ -r "$LOGS/wifi-summary.txt" ]; then
+    grep -Eq '^[[:space:]]*LinkStatusActive[[:space:]]*:[[:space:]]*TRUE' "$LOGS/wifi-summary.txt" 2>/dev/null && WIFI_LINK=1
+    WIFI_SECURITY="$(sed -nE 's/^[[:space:]]*Security[[:space:]]*:[[:space:]]*(.*)$/\1/p' "$LOGS/wifi-summary.txt" 2>/dev/null | head -n 1)"
+    WIFI_DHCP_STATE="$(sed -nE 's/^[[:space:]]*State[[:space:]]*:[[:space:]]*(.*)$/\1/p' "$LOGS/wifi-summary.txt" 2>/dev/null | head -n 1)"
+fi
+if [ "$WIFI_LINK" = 1 ]; then
+    result PASS "Wi-Fi is associated (DHCP state: ${WIFI_DHCP_STATE:-unknown}, Security: ${WIFI_SECURITY:-unknown})"
+elif [ "$EN0" = 1 ]; then
+    result WARN "en0 has an IPv4 address, but ipconfig does not report an active Wi-Fi link"
+else
+    result FAIL "Wi-Fi is not associated"
+fi
+if [ -r "$LOGS/wifi-networksetup.txt" ] && grep -q 'not associated' "$LOGS/wifi-networksetup.txt" 2>/dev/null; then
+    info "Legacy networksetup airport API is unavailable on this driver; using ipconfig getsummary instead."
+fi
+if [ -r "$LOGS/wifi-awdl.txt" ] && grep -q 'flags=' "$LOGS/wifi-awdl.txt" 2>/dev/null; then
+    if echo "$BOOT_ARGS" | grep -q 'x1e-awdl=1'; then
+        result PASS "awdl0 exists and x1e-awdl=1"
+    else
+        result FAIL "awdl0 exists but x1e-awdl=1 is absent"
+    fi
+else
+    result FAIL "awdl0 is absent (AirDrop/AWDL unavailable)"
+fi
+if echo "$BOOT_ARGS" | grep -q 'x1e-bt-coex=1'; then
+    result PASS "Wi-Fi/Bluetooth coexistence is enabled"
+elif ! echo "$BOOT_ARGS" | grep -q 'x1e-bt-coex=0'; then
+    result PASS "Wi-Fi/Bluetooth coexistence is enabled by default"
+else
+    result WARN "x1e-bt-coex=0 disables Wi-Fi/Bluetooth coexistence"
+fi
+
+# ---------------------------------------------------------------------------
+# Battery, charge limit and SMC
+# ---------------------------------------------------------------------------
+section "Battery, charge limit and SMC"
+capture pmset /usr/bin/pmset -g batt
+capture power /usr/sbin/system_profiler SPPowerDataType
+capture battery /usr/sbin/ioreg -r -c AppleSmartBattery -l -w0
+capture battery-full /usr/sbin/ioreg -r -c AppleSmartBatteryPack -l -w0
+if grep -q 'AppleSmartBattery' "$LOGS/battery.txt" 2>/dev/null; then
+    result PASS "AppleSmartBattery is present"
+    info "Battery: $(grep -E 'CurrentCapacity|MaxCapacity|CycleCount|DesignCapacity|Temperature' "$LOGS/battery.txt" 2>/dev/null | tr '\n' ' ')"
+else
+    result FAIL "AppleSmartBattery is absent"
+fi
+if grep -q 'ShipChargeLimit' "$LOGS/battery.txt" 2>/dev/null; then
+    result PASS "ShipChargeLimitData is published"
+else
+    result WARN "ShipChargeLimitData is absent; charge-limit control may not be active"
+fi
+if grep -Eq 'debug\.x1e_(batt|smc)' "$LOGS/sysctl-x1e.txt" 2>/dev/null || grep -q 'X1EAppleSMC' "$LOGS/ioreg.txt" 2>/dev/null; then
+    result PASS "X1E battery/SMC controls are present"
+else
+    result WARN "No X1E battery/SMC control property found"
+fi
+if [ -d /var/db/powerlog ] && [ -r /var/db/powerlog ]; then
+    result PASS "PowerLog data is readable"
+else
+    result WARN "PowerLog data is absent or not readable"
+fi
+
+# ---------------------------------------------------------------------------
+# USB / TF
+# ---------------------------------------------------------------------------
+section "USB, USB-C and card readers"
+capture usb /usr/sbin/system_profiler SPUSBDataType
+capture usb-ioreg /usr/sbin/ioreg -l -w0 -p IOUSB
+capture usb-x1e-log /usr/bin/log show --last 20m --style compact --info --debug \
+    --predicate 'eventMessage CONTAINS[c] "[x1e-usb]"'
+capture disks /usr/sbin/diskutil list
+if grep -q 'X1EUsbXhci' "$LOGS/ioreg.txt" 2>/dev/null || grep -q 'AppleUSBXHCI' "$LOGS/ioreg.txt" 2>/dev/null; then
+    result PASS "USB xHCI controller is present"
+else
+    result FAIL "USB xHCI controller is not present"
+fi
+USB_XHCI_CTRLS="$(grep -Ec '\+-o X1EUsbXhci@' "$LOGS/usb-ioreg.txt" 2>/dev/null || true)"
+info "Started X1E xHCI controllers: ${USB_XHCI_CTRLS:-0} (expected 4)"
+if [ "${USB_XHCI_CTRLS:-0}" -ge 4 ]; then
+    result PASS "All four ASUS X1E xHCI controllers started"
+else
+    result WARN "Only ${USB_XHCI_CTRLS:-0}/4 X1E xHCI controllers started; TF may be unavailable"
+fi
+USB_DEVICES="$(grep -E '^[[:space:]]+\|.*(Product ID|Vendor ID)' "$LOGS/usb.txt" 2>/dev/null | wc -l | tr -d ' ')"
+info "USB product/vendor records: ${USB_DEVICES:-0}"
+if grep -Eqi 'SD|TF|Card Reader|Removable' "$LOGS/usb.txt" "$LOGS/disks.txt" 2>/dev/null; then
+    result PASS "Removable/card-reader device is currently present"
+elif grep -Eqi 'Genesys|05e3|Mass Storage' "$LOGS/usb.txt" "$LOGS/usb-x1e-log.txt" 2>/dev/null; then
+    result FAIL "The USB card reader enumerated, but no removable media volume appeared"
+else
+    result FAIL "The internal ASUS TF card reader did not enumerate over USB"
+fi
+
+# ---------------------------------------------------------------------------
+# Audio, camera, display and HUD
+# ---------------------------------------------------------------------------
+section "Audio, camera and display"
+capture audio /usr/sbin/system_profiler SPAudioDataType -detailLevel full
+capture audio-sysctl /usr/sbin/sysctl debug.x1e_audio_status debug.x1e_audio_ctrl
+capture audio-log /usr/bin/log show --last 20m --style compact --info \
+    --predicate 'process == "coreaudiod" OR eventMessage CONTAINS[c] "X1EAudio" OR eventMessage CONTAINS[c] "x1e-audio"'
+capture camera-ioreg /usr/sbin/ioreg -l -w0 -r -n X1ECamera
+capture camera-sysctl /usr/sbin/sysctl debug.x1e_camera debug.x1e_camera_status debug.x1e_camera_stream
+capture displays /usr/sbin/system_profiler SPDisplaysDataType -detailLevel full
+capture display-ioreg /usr/sbin/ioreg -l -w0 -r -c IOMobileFramebufferLegacy
+capture external-display-ioreg /usr/sbin/ioreg -l -w0 -r -c AppleParavirtDisplay
+capture dp-sysctl /usr/sbin/sysctl debug.x1e_dp0_status debug.x1e_dp0_port debug.x1e_dp0_changes \
+    debug.x1e_dp0_auto debug.x1e_dp0_edid debug.x1e_typec_status
+capture dp-log /bin/cat /var/log/x1e-dp0.log
+capture display-ready-log /bin/cat /var/log/x1e-display-ready.log
+capture builtin-modes /usr/local/libexec/x1e-builtin-display --list
+if grep -q 'ASUS Vivobook S 15' "$LOGS/audio.txt" 2>/dev/null || grep -Eq 'Output|Input' "$LOGS/audio.txt" 2>/dev/null; then
+    result PASS "CoreAudio device is visible"
+else
+    result FAIL "CoreAudio device is not visible"
+fi
+if grep -Eq 'self-test[^[:cntrl:]]*mic\(ok=1[^[:cntrl:]]*(peak=0 mean=0 nz=0|pk=0,mn=0,nz=0)\)' "$LOGS/audio-log.txt" 2>/dev/null ||
+   grep -Eq 'mic\(ok=1[^[:cntrl:]]*(peak=0 mean=0 nz=0|pk=0,mn=0,nz=0)\)' "$LOGS/audio-sysctl.txt" 2>/dev/null; then
+    result FAIL "Microphone capture graph starts, but every captured sample is digital zero"
+elif grep -Eq 'self-test[^[:cntrl:]]*mic\(ok=1[^[:cntrl:]]*nz=[1-9]' "$LOGS/audio-log.txt" 2>/dev/null ||
+     grep -Eq 'mic\(ok=1[^[:cntrl:]]*nz=[1-9]' "$LOGS/audio-sysctl.txt" 2>/dev/null; then
+    result PASS "Microphone capture produced non-zero samples"
+elif grep -q 'mic(ok=0' "$LOGS/audio-sysctl.txt" 2>/dev/null; then
+    result FAIL "Microphone AudioReach graph is not ready"
+else
+    result WARN "Microphone capture activity was not present in this snapshot"
+fi
+if grep -Eqi 'Headphone|Headset|Jack' "$LOGS/audio.txt" 2>/dev/null; then
+    result PASS "Headphone/headset audio route is visible"
+else
+    result WARN "No headphone/headset route detected (insert a headset and rerun if present)"
+fi
+if grep -q 'X1ECamera' "$LOGS/ioreg.txt" 2>/dev/null; then
+    result PASS "X1ECamera service is present"
+else
+    result FAIL "X1ECamera service is absent"
+fi
+BUILTIN_DISPLAY=0
+if grep -q 'AppleParavirtDisplay' "$LOGS/display-ioreg.txt" "$LOGS/ioreg.txt" 2>/dev/null; then
+    BUILTIN_DISPLAY=1
+fi
+if [ "$BUILTIN_DISPLAY" = 1 ]; then
+    DISPLAY_WIDTH="$(sed -nE 's/.*"DisplayWidth" = ([0-9]+).*/\1/p' "$LOGS/display-ioreg.txt" 2>/dev/null | head -n 1)"
+    DISPLAY_HEIGHT="$(sed -nE 's/.*"DisplayHeight" = ([0-9]+).*/\1/p' "$LOGS/display-ioreg.txt" 2>/dev/null | head -n 1)"
+    if [ -n "$DISPLAY_WIDTH" ] && [ -n "$DISPLAY_HEIGHT" ]; then
+        result PASS "Built-in display framebuffer is active (${DISPLAY_WIDTH}x${DISPLAY_HEIGHT})"
+    else
+        result PASS "Built-in display framebuffer is active"
+    fi
+else
+    result FAIL "No built-in display framebuffer was found"
+fi
+if [ -s "$LOGS/builtin-modes.txt" ] && grep -q '^mode ' "$LOGS/builtin-modes.txt" 2>/dev/null; then
+    if grep -Eq '^mode 1920x1080([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null; then
+        result FAIL "1920x1080 is still exposed in the macOS display mode list"
+    else
+        result PASS "1920x1080 is absent from the macOS display mode list"
+    fi
+    if grep -Eq '^mode 2048x1152([[:space:]]|$)|^mode 2304x1296([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null; then
+        result FAIL "Unneeded 2048x1152 or 2304x1296 mode is still exposed"
+    else
+        result PASS "2048x1152 and 2304x1296 raw modes are absent"
+    fi
+    if grep -Eq '^mode 1440x810([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null &&
+       grep -Eq '^mode 1600x900([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null; then
+        result PASS "Required 1440x810 and 1600x900 modes are present"
+    else
+        result FAIL "Required 1440x810 or 1600x900 mode is missing"
+    fi
+else
+    result SKIP "Could not enumerate CoreGraphics display modes"
+fi
+if grep -q 'AppleParavirtDisplay@1' "$LOGS/external-display-ioreg.txt" 2>/dev/null; then
+    if grep -Eq '"X1EExternalFetch" = Yes' "$LOGS/external-display-ioreg.txt" 2>/dev/null; then
+        result PASS "USB-C DisplayPort external scanout is active"
+    else
+        result FAIL "USB-C display was detected, but the external DPU scanout is not active"
+    fi
+else
+    result SKIP "No USB-C DisplayPort external display is currently attached"
+fi
+
+# ---------------------------------------------------------------------------
+# Ambient light / true tone
+# ---------------------------------------------------------------------------
+section "Automatic brightness / True Tone"
+capture als-ioreg /usr/sbin/ioreg -l -w0 -r -n X1EAmbientLightDevice
+capture als-service /usr/sbin/ioreg -l -w0 -r -n X1EAmbientLightService
+capture log-als /usr/bin/log show --last 15m --style compact --info --debug \
+    --predicate 'eventMessage CONTAINS[c] "x1e-als" OR eventMessage CONTAINS[c] "X1EAmbientLight"'
+if grep -q 'src=tcs3701_hw' "$LOGS/log-als.txt" 2>/dev/null; then
+    result PASS "Ambient-light samples are arriving from hardware"
+elif grep -q 'X1EAmbientLight' "$LOGS/als-ioreg.txt" "$LOGS/als-service.txt" 2>/dev/null; then
+    result SKIP "ALS service is present, but no compatible hardware sample source is active; auto-brightness/True Tone is not available"
+else
+    result SKIP "No ALS hardware service or activity was found"
+fi
+
+# ---------------------------------------------------------------------------
+# NPU/CDSP, USB4/Thunderbolt, sleep, RTC and fan
+# ---------------------------------------------------------------------------
+section "NPU/CDSP"
+capture npu-ps /bin/ps axww -o pid=,command=
+if grep -q 'X1ECdspNpu' "$LOGS/ioreg.txt" 2>/dev/null || grep -Eq '(^|[[:space:]])(x1e-aned|x1e_npud|x1e_npu_bench)([[:space:]]|$)' "$LOGS/npu-ps.txt" 2>/dev/null; then
+    result PASS "NPU/CDSP service or daemon is present"
+else
+    result FAIL "NPU/CDSP is not loaded/enabled in this build"
+fi
+
+section "USB4 / Thunderbolt"
+capture thunder /usr/sbin/system_profiler SPThunderboltDataType -detailLevel full
+capture thunder-ioreg /usr/sbin/ioreg -l -w0 -p IOThunderbolt
+if [ -s "$LOGS/thunder-ioreg.txt" ] && grep -q 'IOThunderbolt' "$LOGS/thunder-ioreg.txt" 2>/dev/null; then
+    result PASS "Thunderbolt/USB4 service is present"
+else
+    result FAIL "Thunderbolt/USB4 tunnel service is not present"
+fi
+
+section "Sleep, RTC and power management"
+capture pmset-settings /usr/bin/pmset -g
+capture pmset-assertions /usr/bin/pmset -g assertions
+capture power-io /usr/sbin/ioreg -r -c IOPMrootDomain -d1 -l
+if echo "$BOOT_ARGS" | grep -q 'x1e-sleep=1'; then
+    result PASS "x1e-sleep=1 is enabled"
+else
+    result FAIL "x1e-sleep=1 is absent; suspend-to-idle is not enabled"
+fi
+info "RTC/system time: $(/bin/date -u 2>/dev/null)"
+info "Boot time: $(/usr/sbin/sysctl -n kern.boottime 2>/dev/null)"
+result WARN "Cold-boot RTC persistence and real sleep/wake require a separate reboot/lid test"
+
+section "ASUS fan and EC"
+if grep -Eqi 'X1EYogaEC|ASUS.*EC|X1EFan|fan(RPM|Speed)' "$LOGS/ioreg.txt" "$LOGS/sysctl-x1e.txt" 2>/dev/null; then
+    result PASS "An ASUS/Yoga EC or fan telemetry service is present"
+else
+    result FAIL "No ASUS fan/EC telemetry service is present"
+fi
+
+# ---------------------------------------------------------------------------
+# Recent app crashes and service logs
+# ---------------------------------------------------------------------------
+section "Recent crashes"
+capture crashes /bin/bash -c 'ls -lt "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports 2>/dev/null | head -n 120'
+if grep -Eqi 'WorkBuddy|Weather|Photos|WindowServer|akd|mobileactivationd' "$LOGS/crashes.txt" 2>/dev/null; then
+    result WARN "Recent crash reports mention one of the tracked services"
+else
+    result PASS "No tracked crash report found"
+fi
+
+section "Targeted unified logs"
+log_show log-mobileactivationd 'process == "mobileactivationd" OR process == "akd" OR process == "identityservicesd" OR process == "appleaccountd"'
+log_show log-x1e 'eventMessage CONTAINS[c] "x1e" OR process CONTAINS[c] "x1e" OR process CONTAINS[c] "X1E"'
+log_show log-bluetooth-wifi 'process == "bluetoothd" OR process == "airportd" OR process == "sharingd" OR eventMessage CONTAINS[c] "AirDrop"'
+log_show log-video 'process == "x1e-vt-encoderd" OR eventMessage CONTAINS[c] "X1EVideo" OR eventMessage CONTAINS[c] "VPU33" OR eventMessage CONTAINS[c] "VideoToolbox"'
+
+section "Summary"
+info "PASS=$PASS  FAIL=$FAIL  WARN=$WARN  SKIP=$SKIP"
+info "Report directory: $TMP"
+info "Generated: $STAMP"
+
+cp "$REPORT" "$DESKTOP_REPORT"
+( cd "$TMP" && /usr/bin/tar -czf "$ARCHIVE" . ) || true
+
+printf '\nFull report: %s\n' "$DESKTOP_REPORT"
+printf 'Log archive: %s\n' "$ARCHIVE"
+if [ -t 0 ] && [ -z "${X1E_VERIFY_NO_PAUSE:-}" ]; then
+    printf 'Press Return to close... '
+    read -r _ || true
+fi
+
+rm -rf "$TMP" 2>/dev/null || true
+exit 0

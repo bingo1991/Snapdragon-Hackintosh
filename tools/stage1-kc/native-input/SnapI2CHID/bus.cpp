@@ -97,8 +97,17 @@ void SnapI2CHIDBus::flushPendingReports()
             fPointer->handleReport(report, len);
         if (fTouchscreen)
             fTouchscreen->handleReport(report, len);
-        if (fHID)
-            fHID->deliverReport(report, len);
+        if (fHID) {
+            const uint8_t *deliver = report;
+            uint32_t deliverLen = len;
+            uint8_t filtered[I2C_HID_MAX_INPUT];
+#if X1E_MACHINE_ASUS_VIVOBOOK_S15
+            if (fKeyboard &&
+                fKeyboard->takeAsusHostFilter(report, len, filtered, &deliverLen))
+                deliver = filtered;
+#endif
+            fHID->deliverReport(deliver, deliverLen);
+        }
     }
 }
 

@@ -693,6 +693,8 @@ public:
 #endif
 #if X1E_MACHINE_ASUS_VIVOBOOK_S15
     void ensureAsusHardware();                                 /* bus work loop */
+    bool takeAsusHostFilter(const uint8_t *report, uint32_t len, uint8_t *out,
+                            uint32_t *outLen);                 /* bus work loop */
 #endif
 
 protected:
@@ -717,16 +719,25 @@ private:
     bool mayLog();
     static void note(void *ctx, const struct hid_fnkeys_note *n);
 #endif
+    void brightnessStep(int delta);
 #if X1E_MACHINE_ASUS_VIVOBOOK_S15
+    void handleAsusHostReport(const uint8_t *report, uint32_t len);
     void handleAsusVendor(const uint8_t *report, uint32_t len);
-    bool sendAsusFeature(uint8_t *report);
+    IOReturn sendAsusFeature(uint8_t *report);
     bool initAsusHardware();
+    void noteAsusInitFailure(const char *step, IOReturn result);
+    void cycleAsusBacklight();
     void setAsusBacklight(uint8_t level);
     void setAsusFnLock(bool locked);
     uint8_t fAsusHeld[HID_FNKEYS_VENDOR_SLOTS] = {};
+    uint8_t fAsusHostMapped = 0;       /* F1..F6 currently converted by the host (one bit each) */
+    uint8_t fAsusHostFilter = 0;       /* F1..F6 to strip from this report before the event driver sees it */
     uint8_t fAsusBacklight = 0;
     bool fAsusHardwareReady = false;
     bool fAsusFnLocked = false;
+    uint32_t fAsusInitAttempts = 0;
+    uint32_t fAsusBacklightRequests = 0;
+    uint32_t fAsusHostActions = 0;
 #endif
 
     SnapI2CHIDBus *fBus = nullptr;
@@ -734,6 +745,8 @@ private:
     struct hid_kbd_state fState;
     uint64_t fNow = 0;
     uint32_t fReports = 0, fTransitions = 0, fNextLog = 1, fLeds = 0, fLedRequests = 0;
+    uint32_t fBrightnessRequests = 0;
+    uint32_t fBrightnessEvents = 0;
     uint32_t fYieldedReports = 0, fNextYieldLog = 1;
     bool fSuppressed = false;
 #if SNAP_I2C_HID_FNKEYS

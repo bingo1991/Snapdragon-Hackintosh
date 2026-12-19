@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# C5: cross-compile the CMIO camera extension and its installer app on Linux
-# -> build/stage5-camera/X1E Camera Extension.app. Signing happens on the macOS
-# target with its built-in codesign; no second Mac is involved.
+# C5: cross-compile the CMIO camera extension and its installer host on Linux.
+# The host is a hidden .app under /Applications so sysextd accepts it without
+# Launchpad or Finder presenting a second "Camera Extension" app. Signing
+# happens on the macOS target with its built-in codesign.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 SRC="$ROOT/tools/stage5-camera/cmio"
@@ -25,7 +26,7 @@ export PATH="$LLVM_BIN:$PATH"
 [ -f "$SDK/usr/lib/libSystem.tbd" ] || { echo "missing macOS SDK: $SDK" >&2; exit 1; }
 [ -x "$CLANG" ] || { echo "missing clang: $CLANG" >&2; exit 1; }
 OUT="$ROOT/build/stage5-camera"
-APP="$OUT/X1E Camera Extension.app"
+APP="$OUT/.X1E Camera Extension.app"
 EXT_ID=com.x1e.camera.sysext.Extension
 EXT="$APP/Contents/Library/SystemExtensions/$EXT_ID.systemextension"
 VERSION="${C5_VERSION:-1}"
@@ -64,6 +65,7 @@ cat > "$APP/Contents/Info.plist" <<EOF
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSUIElement</key><true/>
+  <key>LSBackgroundOnly</key><true/>
 </dict></plist>
 EOF
 cat > "$EXT/Contents/Info.plist" <<EOF

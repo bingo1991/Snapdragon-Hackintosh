@@ -68,6 +68,7 @@ case "$MACHINE" in
 esac
 [ -z "$TOML_OVERRIDE" ] || TOML="$TOML_OVERRIDE"
 [ -s "$TOML" ] || { echo "missing menu config: $TOML" >&2; exit 1; }
+python3 "$ROOT/tools/check-unixnu-cmdline.py" "$TOML"
 echo "machine $MACHINE: installing $(basename "$TOML")"
 install -m 644 "$TOML" "$DST/unixnu.toml"
 sync

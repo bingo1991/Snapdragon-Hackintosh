@@ -30,6 +30,7 @@ case "$SRC_DEV" in
 esac
 
 CONFIG="$ROOT/config/unixnu-asus-vivobook-s15-nvme.toml"
+python3 "$ROOT/tools/check-unixnu-cmdline.py" "$CONFIG"
 PAYLOADS=(
   kc-x1e.macho
   kc-x1e.macho.adt

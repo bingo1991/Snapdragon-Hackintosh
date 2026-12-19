@@ -244,8 +244,8 @@ def build_adt(window_gib: int = 4, for_kc: bool = False, lp_sip0: int = 0, inclu
         ("security-domain", u32(1)),
         ("certificate-production-status", u32(0)),
         ("effective-production-status-ap", u32(0)),
-        ("certificate-security-mode", u32(0)),
-        ("effective-security-mode-ap", u32(0)),
+        ("certificate-security-mode", u32(1)),
+        ("effective-security-mode-sep", u32(1)),
         ("gpu-model", cstr(ident["gpu"])),
         ("gpu-core-count", u32(12)),
     ]

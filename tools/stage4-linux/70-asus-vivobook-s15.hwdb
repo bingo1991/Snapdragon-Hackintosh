@@ -1,0 +1,17 @@
+# ASUS Vivobook S 15 S5507 internal I2C-HID keyboard (0018:0B05:4543).
+#
+# The firmware sends F1..F12 in keyboard report 0x36 by default and sends the
+# ASUS vendor hotkeys in report 0x5A only when Fn is held.  Remap the direct
+# F1..F6 presses to standard evdev keys so GNOME/desktop audio controls consume
+# them.  F4 becomes KEY_KBDILLUMTOGGLE and is handled by asus-s5507-hotkeysd
+# because the ASUS backlight is a HID feature report rather than a Linux LED.
+# Use otherwise-unused F13/F14 for brightness. Ubuntu GNOME 50's gsd-power
+# currently rejects dp_aux_backlight's range ("max > min"). The daemon writes
+# the sysfs brightness directly and the Shell extension displays the OSD.
+evdev:input:b0018v0B05p4543e0100*
+ KEYBOARD_KEY_7003a=mute
+ KEYBOARD_KEY_7003b=volumedown
+ KEYBOARD_KEY_7003c=volumeup
+ KEYBOARD_KEY_7003d=kbdillumtoggle
+ KEYBOARD_KEY_7003e=f13
+ KEYBOARD_KEY_7003f=f14

@@ -1,0 +1,13 @@
+[Unit]
+Description=ASUS Vivobook S15 S5507 keyboard backlight and Fn hotkeys
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/asus-s5507-hotkeysd
+Restart=always
+RestartSec=2
+NoNewPrivileges=no
+
+[Install]
+WantedBy=multi-user.target

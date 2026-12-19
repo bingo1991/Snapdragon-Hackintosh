@@ -1,0 +1,7 @@
+{
+  "uuid": "asus-vivobook-s15-osd@local",
+  "name": "ASUS Vivobook S15 OSD",
+  "description": "Native GNOME OSD for the ASUS S5507 display and keyboard backlight controls.",
+  "shell-version": ["50"],
+  "version": 1
+}

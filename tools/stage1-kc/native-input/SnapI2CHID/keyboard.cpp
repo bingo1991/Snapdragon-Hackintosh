@@ -74,53 +74,84 @@ UInt32 SnapI2CHIDKeyboard::getPrimaryUsage() { return 0x06; }      /* Keyboard *
 void SnapI2CHIDKeyboard::emit(void *ctx, uint32_t page, uint32_t usage, uint32_t down)
 {
     SnapI2CHIDKeyboard *self = static_cast<SnapI2CHIDKeyboard *>(ctx);
+
     self->fTransitions++;
     if (down && page == HID_KBD_PAGE_KEYBOARD && (usage < 0xe0u || usage > 0xe7u))   /* not a modifier */
         __atomic_store_n(&gSnapLastKeyDownUs, uptimeUs(self->fNow), __ATOMIC_RELAXED);
-    if (down) {
-        int brDelta = 0;
-        if (page == 0x0Cu && usage == 0x6Fu) brDelta = +1;
-        else if (page == 0x0Cu && usage == 0x70u) brDelta = -1;
-        else if (page == 0x07u && usage == 0x6Au) brDelta = +1;
-        else if (page == 0x07u && usage == 0x69u) brDelta = -1;
-        if (brDelta != 0) {
-            static int sNativeBl = -1;
-            if (sNativeBl < 0) {
-                uint32_t v = 0;
-                sNativeBl = (PE_parse_boot_argn("x1e-backlight", &v, sizeof(v)) && v) ? 1 : 0;
-            }
-            static IOService *sDisp = nullptr;
-            if (!sNativeBl && !sDisp) {
-                OSDictionary *m = IOService::serviceMatching("XnuDisplay");
-                if (m) {
-                    sDisp = IOService::waitForMatchingService(m, 0);
-                    m->release();
-                }
-            }
-            if (sDisp)
-                (void)sDisp->callPlatformFunction("X1EBrightnessStep", false,
-                                                  reinterpret_cast<void *>(static_cast<intptr_t>(brDelta)),
-                                                  nullptr, nullptr, nullptr);
-        }
+    /* Apple's keyboard accessory contract uses Consumer 0x6F/0x70 for display brightness.
+     * CoreBrightness consumes these events, updates X1EBacklight, and shows the native HUD. */
+    if ((page == HID_KBD_PAGE_CONSUMER && (usage == 0x006fu || usage == 0x0070u)) ||
+        (page == HID_FNKEYS_PAGE_APPLE_TOPCASE && (usage == 0x0004u || usage == 0x0005u)) ||
+        (page == HID_FNKEYS_PAGE_APPLE_KEYBOARD && (usage == 0x0020u || usage == 0x0021u))) {
+        if (++self->fBrightnessEvents <= 16u)
+            IOLog(LOG_PREFIX "brightness HID 0x%04x/0x%04x %s -> system\n", page, usage,
+                  down ? "down" : "up");
     }
     self->dispatchKeyboardEvent(self->fNow, page, usage, down);
+}
+
+void SnapI2CHIDKeyboard::brightnessStep(int delta)
+{
+    static IOService *sDisp = nullptr;
+    static bool sLoggedMissing = false;
+
+    if (!delta)
+        return;
+    if (!sDisp) {
+        /* XnuDisplay's metaclass deliberately registers under Apple's original
+         * AppleParavirtDisplay name; serviceMatching("XnuDisplay") never matches it. */
+        OSDictionary *m = IOService::serviceMatching("AppleParavirtDisplay");
+        if (m) {
+            sDisp = IOService::waitForMatchingService(m, 0);
+            m->release();
+        }
+    }
+    if (!sDisp) {
+        if (!sLoggedMissing) {
+            sLoggedMissing = true;
+            IOLog(LOG_PREFIX "brightness step: AppleParavirtDisplay service not found\n");
+        }
+        return;
+    }
+    const IOReturn r = sDisp->callPlatformFunction(
+        "X1EBrightnessStep", false,
+        reinterpret_cast<void *>(static_cast<intptr_t>(delta)), nullptr, nullptr, nullptr);
+    if (++fBrightnessRequests <= 16u || r != kIOReturnSuccess)
+        IOLog(LOG_PREFIX "brightness step %d -> 0x%x\n", delta, r);
 }
 
 void SnapI2CHIDKeyboard::handleReport(const uint8_t *report, uint32_t len)
 {
     uint32_t before = fTransitions;
+    const uint8_t *translatedReport = report;
+    uint32_t translatedLen = len;
+    uint8_t overwrittenReport[HID_KBD_KEYS_BYTES];
     int r;
+    clock_get_uptime(&fNow);
 #if X1E_MACHINE_ASUS_VIVOBOOK_S15
+    fAsusHostFilter = 0;
+    handleAsusHostReport(report, len);
     if (report && report[0] == HID_KBD_REPORT_VENDOR)
         handleAsusVendor(report, len);
+    if (fAsusHostFilter && report && len == HID_KBD_KEYS_BYTES && report[0] == HID_KBD_REPORT_KEYS) {
+        bcopy(report, overwrittenReport, HID_KBD_KEYS_BYTES);
+        for (unsigned i = 0; i < 6u; i++)
+            if (fAsusHostFilter & (1u << i))
+                for (unsigned j = 3u; j < HID_KBD_KEYS_BYTES; j++)
+                    if (overwrittenReport[j] == (uint8_t)(0x3au + i))
+                        overwrittenReport[j] = 0;
+        /* Keep the filter mask until the bus has also removed these slots from the report
+         * forwarded to AppleUserHIDEventService. */
+        translatedReport = overwrittenReport;
+        translatedLen = HID_KBD_KEYS_BYTES;
+    }
 #endif
     if (fSuppressed) {
 #if SNAP_I2C_HID_FNKEYS
         /* The event driver dispatches reports 54 and 55 but nothing of report 90: page 0xFF31 is no usage a
          * generic HID driver handles. So the Fn-key layer still dispatches report 90 (fFn.yielded). */
         if (fFn.flags) {
-            clock_get_uptime(&fNow);
-            (void)hid_fnkeys_translate(&fFn, &fState, report, len, emit, this, note, this);
+            (void)hid_fnkeys_translate(&fFn, &fState, translatedReport, translatedLen, emit, this, note, this);
         }
 #endif
         /* D1: counts only, while the event driver that opened the device dispatches them. */
@@ -130,13 +161,12 @@ void SnapI2CHIDKeyboard::handleReport(const uint8_t *report, uint32_t len)
         }
         return;
     }
-    clock_get_uptime(&fNow);
     fReports++;
 #if SNAP_I2C_HID_FNKEYS
-    r = fFn.flags ? hid_fnkeys_translate(&fFn, &fState, report, len, emit, this, note, this)
-                  : hid_kbd_translate(&fState, report, len, emit, this);
+    r = fFn.flags ? hid_fnkeys_translate(&fFn, &fState, translatedReport, translatedLen, emit, this, note, this)
+                  : hid_kbd_translate(&fState, translatedReport, translatedLen, emit, this);
 #else
-    r = hid_kbd_translate(&fState, report, len, emit, this);
+    r = hid_kbd_translate(&fState, translatedReport, translatedLen, emit, this);
 #endif
     /* Counts only: the user may be typing a password. */
     if (fTransitions != before && fTransitions >= fNextLog) {
@@ -150,6 +180,107 @@ void SnapI2CHIDKeyboard::handleReport(const uint8_t *report, uint32_t len)
 }
 
 #if X1E_MACHINE_ASUS_VIVOBOOK_S15
+/*
+ * The S5507 keyboard sends F1..F12 in report 0x36 unless Fn is held.  Linux binds
+ * hid-asus and lets the desktop use those function keys literally; macOS instead
+ * treats the F-row as media controls.  Convert the unmodified F1..F6 presses here
+ * so the PC-visible shortcut layer works without depending on the EC's Fn-lock
+ * state.  Any real modifier (Ctrl/Alt/Shift/GUI) leaves the key untouched for
+ * application shortcuts such as Alt+F4.
+ */
+static const uint16_t kAsusHostConsumer[3] = {
+    0x00e2u,    /* F1: mute */
+    0x00eau,    /* F2: volume down */
+    0x00e9u,    /* F3: volume up */
+};
+
+void SnapI2CHIDKeyboard::handleAsusHostReport(const uint8_t *report, uint32_t len)
+{
+    if (!report || len != HID_KBD_KEYS_BYTES || report[0] != HID_KBD_REPORT_KEYS)
+        return;
+#if SNAP_I2C_HID_FNKEYS
+    if (!(fFn.flags & HID_FNKEYS_TRANSLATE))
+        return;
+#else
+    return;
+#endif
+
+    const uint8_t mods = report[1];
+    uint8_t present = 0;
+    uint8_t mapped = fAsusHostMapped;
+
+    for (unsigned i = 0; i < 6u; i++) {
+        for (unsigned j = 3u; j < HID_KBD_KEYS_BYTES; j++)
+            if (report[j] == (uint8_t)(0x3au + i))
+                present |= (uint8_t)(1u << i);
+    }
+    for (unsigned i = 0; i < 6u; i++) {
+        const uint8_t bit = (uint8_t)(1u << i);
+        const bool down = (present & bit) != 0;
+        const bool wasDown = (mapped & bit) != 0;
+
+        if (down && !wasDown && mods == 0) {
+            mapped |= bit;
+            if (i < 3u) {
+                emit(this, HID_KBD_PAGE_CONSUMER, kAsusHostConsumer[i], 1);
+            } else if (i == 3u) {
+                ensureAsusHardware();
+                cycleAsusBacklight();
+                emit(this, HID_FNKEYS_PAGE_APPLE_TOPCASE, 0x0007u, 1);
+            } else if (i == 4u) {
+                emit(this, HID_KBD_PAGE_CONSUMER, 0x0070u, 1);
+            } else {
+                emit(this, HID_KBD_PAGE_CONSUMER, 0x006fu, 1);
+            }
+            if (++fAsusHostActions <= 16u)
+                IOLog(LOG_PREFIX "ASUS host F%u down: %s\n", i + 1u,
+                      i < 3u ? "consumer media key" : i == 3u ? "keyboard backlight cycle" :
+                      i == 4u ? "display brightness down" : "display brightness up");
+        } else if (!down && wasDown) {
+            mapped &= (uint8_t)~bit;
+            if (i < 3u)
+                emit(this, HID_KBD_PAGE_CONSUMER, kAsusHostConsumer[i], 0);
+            else if (i == 3u)
+                emit(this, HID_FNKEYS_PAGE_APPLE_TOPCASE, 0x0007u, 0);
+            else if (i == 4u)
+                emit(this, HID_KBD_PAGE_CONSUMER, 0x0070u, 0);
+            else
+                emit(this, HID_KBD_PAGE_CONSUMER, 0x006fu, 0);
+        }
+    }
+
+    /* Strip every mapped key from both the press and the release report forwarded to the
+     * generic event driver.  For a release, mapped has just been cleared, so mark the bit
+     * explicitly for this report. */
+    for (unsigned i = 0; i < 6u; i++) {
+        const uint8_t bit = (uint8_t)(1u << i);
+        if ((present & bit) && (mapped & bit))
+            fAsusHostFilter |= bit;
+        if (!(present & bit) && (fAsusHostMapped & bit))
+            fAsusHostFilter |= bit;
+    }
+    fAsusHostMapped = mapped;
+}
+
+bool SnapI2CHIDKeyboard::takeAsusHostFilter(const uint8_t *report, uint32_t len, uint8_t *out,
+                                            uint32_t *outLen)
+{
+    const uint8_t mask = fAsusHostFilter;
+    fAsusHostFilter = 0;
+    if (!mask || !report || !out || !outLen || len != HID_KBD_KEYS_BYTES ||
+        report[0] != HID_KBD_REPORT_KEYS)
+        return false;
+
+    bcopy(report, out, len);
+    for (unsigned i = 0; i < 6u; i++)
+        if (mask & (1u << i))
+            for (unsigned j = 3u; j < len; j++)
+                if (out[j] == (uint8_t)(0x3au + i))
+                    out[j] = 0;
+    *outLen = len;
+    return true;
+}
+
 /*
  * ASUS Vivobook S 15 keyboard EC, report 0x5A (vendor page 0xFF31/0x76).
  * The backlight is not an LED reachable through macOS' generic HID driver:
@@ -171,37 +302,70 @@ static void makeAsusFeatureReport(uint8_t *report, uint8_t b1, uint8_t b2, uint8
     report[5] = b5;
 }
 
-bool SnapI2CHIDKeyboard::sendAsusFeature(uint8_t *report)
+IOReturn SnapI2CHIDKeyboard::sendAsusFeature(uint8_t *report)
 {
     if (!fBus || !report)
-        return false;
-    const IOReturn r = fBus->request(SnapI2CHIDBus::kRequestSetReport, I2C_HID_TYPE_FEATURE,
-                                     HID_KBD_REPORT_VENDOR, report, 64u, nullptr);
-    if (r != kIOReturnSuccess)
-        return false;
-    return true;
+        return kIOReturnBadArgument;
+    return fBus->request(SnapI2CHIDBus::kRequestSetReport, I2C_HID_TYPE_FEATURE,
+                         HID_KBD_REPORT_VENDOR, report, 64u, nullptr);
+}
+
+void SnapI2CHIDKeyboard::noteAsusInitFailure(const char *step, IOReturn result)
+{
+    if (fAsusInitAttempts <= 4u)
+        IOLog(LOG_PREFIX "ASUS EC init failed at %s (attempt %u, 0x%x)\n",
+              step, fAsusInitAttempts, result);
 }
 
 bool SnapI2CHIDKeyboard::initAsusHardware()
 {
     if (fAsusHardwareReady)
         return true;
-    uint8_t report[64];
+    fAsusInitAttempts++;
 
-    makeAsusFeatureReport(report, 0x05, 0x20, 0x31, 0x00, 0x08);
-    if (!sendAsusFeature(report))
+    /*
+     * ASUS Vivobook S 15 S5507 board protocol (the dedicated 0B05:4543 Linux
+     * hid driver): configure the keyboard, acknowledge OOBE/configuration,
+     * write an initial backlight level, then select media-key mode.  The
+     * S5507 controller accepts brightness writes before D0 8F 01 but does not
+     * act on them, which is why SET_REPORT success alone was misleading.
+     */
+    static const uint8_t configure[6] = {
+        HID_KBD_REPORT_VENDOR, 0x05, 0x20, 0x31, 0x00, 0x08,
+    };
+    uint8_t report[64];
+    IOReturn r;
+
+    bzero(report, sizeof(report));
+    bcopy(configure, report, sizeof(configure));
+    r = sendAsusFeature(report);
+    if (r != kIOReturnSuccess) {
+        noteAsusInitFailure("keyboard configure", r);
         return false;
+    }
 
     makeAsusFeatureReport(report, 0xd0, 0x8f, 0x01, 0x00, 0x00);
-    if (!sendAsusFeature(report))
+    r = sendAsusFeature(report);
+    if (r != kIOReturnSuccess) {
+        noteAsusInitFailure("OOBE/configuration complete", r);
         return false;
+    }
 
-    /* Start in media-key mode; Fn+Esc toggles it through the same EC command. */
-    fAsusFnLocked = false;
-    makeAsusFeatureReport(report, 0xd0, 0x4e, 0x00, 0x00, 0x00);
-    if (!sendAsusFeature(report))
+    setAsusBacklight(1);
+    if (fAsusBacklight != 1) {
+        noteAsusInitFailure("initial backlight level", kIOReturnIOError);
         return false;
+    }
+    makeAsusFeatureReport(report, 0xd0, 0x4e, 0x00, 0x00, 0x00);
+    r = sendAsusFeature(report);
+    if (r != kIOReturnSuccess) {
+        noteAsusInitFailure("Fn-lock configuration", r);
+        return false;
+    }
+    fAsusFnLocked = false;
     fAsusHardwareReady = true;
+    IOLog(LOG_PREFIX "ASUS EC ready after %u attempt(s): backlight level 1, media-key mode\n",
+          fAsusInitAttempts);
     return true;
 }
 
@@ -216,8 +380,17 @@ void SnapI2CHIDKeyboard::setAsusBacklight(uint8_t level)
     if (level > 3u)
         level = 3u;
     makeAsusFeatureReport(report, 0xba, 0xc5, 0xc4, level, 0x00);
-    if (sendAsusFeature(report))
+    const IOReturn r = sendAsusFeature(report);
+    fAsusBacklightRequests++;
+    if (r == kIOReturnSuccess)
         fAsusBacklight = level;
+    if (r != kIOReturnSuccess || fAsusBacklightRequests <= 8u)
+        IOLog(LOG_PREFIX "ASUS keyboard backlight level %u -> 0x%x\n", level, r);
+}
+
+void SnapI2CHIDKeyboard::cycleAsusBacklight()
+{
+    setAsusBacklight((uint8_t)((fAsusBacklight + 1u) & 3u));
 }
 
 void SnapI2CHIDKeyboard::setAsusFnLock(bool locked)
@@ -280,6 +453,15 @@ void SnapI2CHIDKeyboard::handleAsusVendor(const uint8_t *report, uint32_t len)
 void SnapI2CHIDKeyboard::releaseKeys()
 {
     clock_get_uptime(&fNow);
+#if X1E_MACHINE_ASUS_VIVOBOOK_S15
+    /* Host-mapped media keys never reached AppleUserHIDEventService, so their synthetic
+     * down state must be released here before the keyboard service stops. */
+    for (unsigned i = 0; i < 3u; i++)
+        if (fAsusHostMapped & (1u << i))
+            emit(this, HID_KBD_PAGE_CONSUMER, kAsusHostConsumer[i], 0);
+    fAsusHostMapped = 0;
+    fAsusHostFilter = 0;
+#endif
 #if SNAP_I2C_HID_FNKEYS
     if (fFn.flags) {
         hid_fnkeys_release_all(&fFn, &fState, emit, this);

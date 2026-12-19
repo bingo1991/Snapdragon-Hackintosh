@@ -30,7 +30,11 @@ file "$OUT/x1e-camsnap"
 
 # X1E Camera.app: the live preview window
 APP="$OUT/X1E Camera.app"
-mkdir -p "$APP/Contents/MacOS"
+ICON="$ROOT/tools/stage5-camera/assets/X1ECamera.icns"
+ICON_PNG="$ROOT/tools/stage5-camera/assets/x1e-camera-icon.png"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp "$ICON" "$APP/Contents/Resources/X1ECamera.icns"
+cp "$ICON_PNG" "$APP/Contents/Resources/x1e-camera-icon.png"
 "$CLANG" -target arm64-apple-macos15.0 -isysroot "$SDK" -fuse-ld=lld -O2 -Wall -Wextra -Werror -fobjc-arc \
   -Wno-deprecated-declarations -I"$ROOT/tools/stage5-camera" -framework AppKit -framework QuartzCore -framework ImageIO \
   -framework CoreGraphics -o "$APP/Contents/MacOS/X1ECamera" "$ROOT/tools/stage5-camera/X1ECameraViewer.m"
@@ -38,13 +42,14 @@ cat > "$APP/Contents/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleIdentifier</key><string>com.x1e.camera.viewer</string>
+  <key>CFBundleIdentifier</key><string>com.x1e.camera.viewer.desktop</string>
   <key>CFBundleName</key><string>X1E Camera</string>
   <key>CFBundleDisplayName</key><string>X1E Camera</string>
   <key>CFBundleExecutable</key><string>X1ECamera</string>
+  <key>CFBundleIconFile</key><string>X1ECamera.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>0.1</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>0.5</string>
+  <key>CFBundleVersion</key><string>5</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>

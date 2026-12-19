@@ -357,10 +357,25 @@ static volatile uint32_t gPortU3Blocked[8][16] = {};
 static volatile uint32_t gPortLastOrig[8][16] = {};
 static volatile uint32_t gPortLastWritten[8][16] = {};
 static volatile uint32_t gIrqDelivered[8][3] = {};
+static volatile uint32_t gMaxIntrsPatchLogs = 0;
 static volatile uint32_t gGuardWakes[kControllerCount][16] = {};
 static IOBufferMemoryDescriptor *gSmmuL1Table = nullptr;
 static uint32_t gSmmuBank = ~0u;
 static uint32_t gSmmuPages = 0;
+
+static inline uint32_t x1ePatchHcsparams1ForApple(uint32_t value)
+{
+    const uint32_t supported = (value >> 8) & 0xffu;
+    if (supported == 0u || supported >= 3u)
+        return value;
+    const uint32_t patched = (value & ~0xff00u) | (3u << 8);
+    const uint32_t n = __atomic_fetch_add(&gMaxIntrsPatchLogs, 1u, __ATOMIC_RELAXED);
+    if (n < 8u) {
+        IOLog("[x1e-usb] virtualize HCSPARAMS1.MaxIntrs %u -> 3 (%#x -> %#x) for AppleUSBXHCI\n",
+              supported, value, patched);
+    }
+    return patched;
+}
 
 // Permanent lightweight U3-resume guardian for every probed X1E80100 DWC3 controller:
 // AppleUSBXHCIPort briefly suspends root ports to U3 (PLS=3) right after Address Device,
@@ -782,6 +797,7 @@ void X1EUsbXhciNub::pollLoop()
     IOMemoryMap *map = nullptr;
     volatile uint32_t *base = nullptr;
     uint32_t rtsOff = 0;
+    uint32_t hardwareInterrupters = 0;
     if (fPhys) {
         if (IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(fPhys, kXhciWindowBytes, kIODirectionInOut)) {
             map = md->createMappingInTask(kernel_task, 0, kIOMapAnywhere | kIOMapInhibitCache);
@@ -789,26 +805,48 @@ void X1EUsbXhciNub::pollLoop()
             if (map) {
                 base = reinterpret_cast<volatile uint32_t *>(map->getVirtualAddress());
                 rtsOff = mmioRead32(base, 0x18u) & ~0x1fu;
+                hardwareInterrupters = (mmioRead32(base, 0x04u) >> 8) & 0xffu;
             }
         }
     }
 
     while (!__atomic_load_n(&fStopping, __ATOMIC_ACQUIRE)) {
-        for (int s = 0; s < 3; s++) {
-            if (__atomic_load_n(&fIrq[s].enabled, __ATOMIC_ACQUIRE) && fIrq[s].handler) {
-                bool fire = true;
-                if (base && rtsOff >= 0x20u) {
-                    uint32_t irBase = rtsOff + 0x20u + static_cast<uint32_t>(s) * 0x20u;
-                    uint32_t iman = mmioRead32(base, irBase + 0x00u);
-                    uint32_t erdpLo = mmioRead32(base, irBase + 0x18u);
+        uint32_t pendingSources = 0x7u;
+        if (base && rtsOff >= 0x20u) {
+            pendingSources = 0;
+            if (hardwareInterrupters < 3u) {
+                /*
+                 * The TF DWC3 controller implements one hardware interrupter,
+                 * while AppleUSBXHCI requires at least three software event
+                 * sources.  Its IO event handler is attached to source 1.
+                 * Reading nonexistent interrupter 1/2 registers returned zero
+                 * and starved that handler forever.  Fan source 0's pending
+                 * state out to all three virtual sources instead.
+                 */
+                const uint32_t irBase = rtsOff + 0x20u;
+                const uint32_t iman = mmioRead32(base, irBase);
+                const uint32_t erdpLo = mmioRead32(base, irBase + 0x18u);
+                if ((iman & 1u) || (erdpLo & 8u)) {
+                    if (iman & 1u)
+                        mmioWrite32(base, irBase, iman | 1u);
+                    pendingSources = 0x7u;
+                }
+            } else {
+                for (uint32_t s = 0; s < 3u; ++s) {
+                    const uint32_t irBase = rtsOff + 0x20u + s * 0x20u;
+                    const uint32_t iman = mmioRead32(base, irBase);
+                    const uint32_t erdpLo = mmioRead32(base, irBase + 0x18u);
                     if ((iman & 1u) || (erdpLo & 8u)) {
                         if (iman & 1u)
-                            mmioWrite32(base, irBase + 0x00u, iman | 1u); // W1C IMAN.IP before MSI delivery
-                        fire = true;
-                    } else {
-                        fire = false;
+                            mmioWrite32(base, irBase, iman | 1u);
+                        pendingSources |= (1u << s);
                     }
                 }
+            }
+        }
+        for (int s = 0; s < 3; s++) {
+            if (__atomic_load_n(&fIrq[s].enabled, __ATOMIC_ACQUIRE) && fIrq[s].handler) {
+                const bool fire = (pendingSources & (1u << s)) != 0u;
                 if (fire) {
                     if (fBusNum < 8u)
                         __atomic_fetch_add(&gIrqDelivered[fBusNum][s], 1u, __ATOMIC_RELAXED);
@@ -1282,7 +1320,10 @@ public:
     uint32_t regRead32(uint64_t base, uint32_t offset) override
     {
         volatile uint32_t *r = reinterpret_cast<volatile uint32_t *>(static_cast<uintptr_t>(base));
-        return r[offset / 4u];
+        uint32_t value = r[offset / 4u];
+        if (offset == 0x04u)
+            value = x1ePatchHcsparams1ForApple(value);
+        return value;
     }
 
     // Slot 419: split 64-bit read (low half first)
@@ -1291,6 +1332,8 @@ public:
         volatile uint32_t *r = static_cast<volatile uint32_t *>(base);
         uint32_t lo = r[offset / 4u];
         uint32_t hi = r[(offset + 4u) / 4u];
+        if (offset == 0u)
+            hi = x1ePatchHcsparams1ForApple(hi);
         uint64_t val = (uint64_t)lo | ((uint64_t)hi << 32);
         if (++gXhciReads64 <= 6) {
             IOLog("[x1e-usb] xhci read64 #%llu +%#x = %#llx\n",

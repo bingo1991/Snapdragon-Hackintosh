@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#24364e"/>
+      <stop offset="0.46" stop-color="#162235"/>
+      <stop offset="1" stop-color="#09111e"/>
+    </linearGradient>
+    <linearGradient id="tileSheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.20"/>
+      <stop offset="0.42" stop-color="#ffffff" stop-opacity="0.03"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.52" stop-color="#d8e2ee"/>
+      <stop offset="1" stop-color="#93a8bf"/>
+    </linearGradient>
+    <linearGradient id="bezel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#53677e"/>
+      <stop offset="1" stop-color="#172438"/>
+    </linearGradient>
+    <radialGradient id="lens" cx="0.38" cy="0.32" r="0.72">
+      <stop offset="0" stop-color="#565f8d"/>
+      <stop offset="0.34" stop-color="#202a4c"/>
+      <stop offset="0.72" stop-color="#0a1224"/>
+      <stop offset="1" stop-color="#040711"/>
+    </radialGradient>
+    <radialGradient id="glass" cx="0.31" cy="0.26" r="0.45">
+      <stop offset="0" stop-color="#b8f2ff" stop-opacity="0.82"/>
+      <stop offset="0.34" stop-color="#4aa3ff" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#2259a8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8ba1b9"/>
+      <stop offset="0.46" stop-color="#263850"/>
+      <stop offset="1" stop-color="#0e1929"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#62d9ff"/>
+      <stop offset="1" stop-color="#4c8dff"/>
+    </linearGradient>
+  </defs>
+
+  <!-- macOS-style rounded square with transparent exterior -->
+  <rect x="84" y="84" width="856" height="856" rx="194" fill="#000000" opacity="0.22"/>
+  <rect x="92" y="92" width="840" height="840" rx="188" fill="url(#tile)"/>
+  <rect x="92" y="92" width="840" height="840" rx="188" fill="url(#tileSheen)"/>
+  <rect x="106" y="106" width="812" height="812" rx="175" fill="none" stroke="#d8ecff" stroke-opacity="0.15" stroke-width="4"/>
+
+  <!-- Camera top housing -->
+  <path d="M365 391V356c0-43 32-76 75-76h144c43 0 75 33 75 76v35z" fill="url(#body)"/>
+  <path d="M382 378V358c0-32 23-59 56-59h148c33 0 56 27 56 59v20z" fill="#f8fbff" opacity="0.72"/>
+
+  <!-- Camera body -->
+  <rect x="226" y="358" width="572" height="380" rx="86" fill="url(#body)"/>
+  <rect x="240" y="372" width="544" height="350" rx="72" fill="none" stroke="#7d91a8" stroke-opacity="0.42" stroke-width="5"/>
+  <rect x="258" y="390" width="508" height="314" rx="56" fill="#eaf1f8" opacity="0.38"/>
+
+  <!-- Flash and camera indicator -->
+  <rect x="670" y="405" width="74" height="30" rx="15" fill="#34475f"/>
+  <circle cx="680" cy="420" r="6" fill="url(#accent)"/>
+  <circle cx="704" cy="420" r="7" fill="#fff3c4"/>
+  <circle cx="704" cy="420" r="12" fill="none" stroke="#ffffff" stroke-opacity="0.36" stroke-width="3"/>
+
+  <!-- Lens assembly -->
+  <circle cx="512" cy="546" r="126" fill="#26384f"/>
+  <circle cx="512" cy="546" r="116" fill="url(#rim)"/>
+  <circle cx="512" cy="546" r="99" fill="url(#bezel)"/>
+  <circle cx="512" cy="546" r="84" fill="url(#lens)"/>
+  <circle cx="512" cy="546" r="67" fill="#0b1324"/>
+  <circle cx="512" cy="546" r="67" fill="url(#glass)"/>
+  <circle cx="512" cy="546" r="83" fill="none" stroke="#9bd8ff" stroke-opacity="0.28" stroke-width="4"/>
+  <circle cx="512" cy="546" r="99" fill="none" stroke="#d5e9fa" stroke-opacity="0.22" stroke-width="3"/>
+  <ellipse cx="478" cy="508" rx="31" ry="20" transform="rotate(-28 478 508)" fill="#ffffff" opacity="0.64"/>
+  <circle cx="557" cy="579" r="11" fill="#64d5ff" opacity="0.76"/>
+
+  <!-- Subtle lower highlight -->
+  <path d="M312 686c105 38 295 38 400 0" fill="none" stroke="#ffffff" stroke-opacity="0.20" stroke-width="7" stroke-linecap="round"/>
+</svg>

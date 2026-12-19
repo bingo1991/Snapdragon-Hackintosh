@@ -1,0 +1,19 @@
+x1e: dim the boot console's default foreground without adding kernel code
+
+Change only the 32-bit white entry in XNU's static VGA colour table from
+0x00FFFFFF to 0x00404040 (25% grey). Verbose boot text remains readable in a
+dark room while the kernel text size, KEXT layout and boot control flow stay
+byte-for-byte identical to the known-good build.
+
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -1306,7 +1306,7 @@
+ 	{ 0xd2d2d2d2, 0x001f001f, 0x000000FF, 0x000003FF },     /* blue	 */
+ //	{ 0x80808080, 0x31933193, 0x00666699, 0x00000000 },	/* blue	 */
+ 	{ 0x18181818, 0x7C1F7C1F, 0x00FF00FF, 0x3FF003FF },     /* magenta */
+ 	{ 0xb4b4b4b4, 0x03FF03FF, 0x0000FFFF, 0x000FFFFF },     /* cyan	*/
+-	{ 0x00000000, 0x7FFF7FFF, 0x00FFFFFF, 0x3FFFFFFF }      /* white */
++	{ 0x00000000, 0x7FFF7FFF, 0x00404040, 0x3FFFFFFF }      /* x1e boot text: 25% */
+ };
+ 
+ static uint32_t vc_color_fore = 0;

@@ -245,9 +245,23 @@ static void remap(const struct hid_fnkeys *fn, uint16_t page, uint16_t usage, ui
      */
     if (!locked && page == HID_FNKEYS_PAGE_ASUS) {
         switch (usage) {
-        case 0x4e: case 0x7c: case 0x86: case 0xc4: case 0xc5: case 0xc7:
+        case 0x4e: case 0x7c: case 0x86:
             *op = 0u;
             *ou = 0u;
+            return;
+        /* The EC action is performed directly in SnapI2CHIDKeyboard::handleAsusVendor;
+         * emit the Apple TopCase usage so CoreBrightness can also show its native HUD. */
+        case 0xc7:
+            *op = HID_FNKEYS_PAGE_APPLE_TOPCASE;
+            *ou = 0x0007u;
+            return;
+        case 0xc4:
+            *op = HID_FNKEYS_PAGE_APPLE_TOPCASE;
+            *ou = 0x0008u;
+            return;
+        case 0xc5:
+            *op = HID_FNKEYS_PAGE_APPLE_TOPCASE;
+            *ou = 0x0009u;
             return;
         case 0x7e:
             *op = HID_FNKEYS_PAGE_APPLE_TOPCASE;

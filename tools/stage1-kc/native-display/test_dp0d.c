@@ -22,7 +22,8 @@ static int simulatedSysctl(const char *name, void *out, size_t *length, void *in
 
 enum Scenario { replug, disconnect, failTraining, failAux, changeDuringTraining, manual, otherOwner, moveCable,
                 fastest, noExtension, serviceRestart, stalledUSB, failedRateRestart, failedRateInUse,
-                savedLowRate, savedLowRateRestart, bootADSP, bootNoADSP, overcurrentUSB };
+                savedLowRate, savedLowRateRestart, bootADSP, bootNoADSP, overcurrentUSB, preferredOnly,
+                muxChanges, hpdOnRelease, hpdOnStart };
 static struct {
     enum Scenario scenario;
     int tick, policy, port, changes, armed, heartbeat;
@@ -95,6 +96,7 @@ static int simulatedSysctl(const char *name, void *out, size_t *length, void *in
         case 2:
             if (sim.scenario == bootADSP) assert(sim.tick >= 14 && sim.port == 6);
             if (sim.scenario == bootNoADSP) assert(sim.tick > 16 && sim.tick < 22);
+            if (sim.scenario == muxChanges) sim.changes += 2;
             ++sim.starts;
             break;
         case 3:
@@ -110,11 +112,17 @@ static int simulatedSysctl(const char *name, void *out, size_t *length, void *in
             ++sim.retrains;
             break;
         case 18:
-            if (sim.scenario == noExtension) { errno = EINVAL; return -1; }
+            if (sim.scenario == noExtension || sim.scenario == preferredOnly || sim.scenario == hpdOnRelease) {
+                errno = EINVAL;
+                return -1;
+            }
             sim.mode = 18;
             break;
-        case 16:
         case 17:
+            if (sim.scenario == preferredOnly || sim.scenario == hpdOnRelease) { errno = EINVAL; return -1; }
+            sim.mode = *(int *)in;
+            break;
+        case 16:
             sim.mode = *(int *)in;
             break;
         case 13:
@@ -127,10 +135,12 @@ static int simulatedSysctl(const char *name, void *out, size_t *length, void *in
             ++sim.activations;
             sim.port |= 256;
             if (sim.scenario == savedLowRate) sim.mode = 16;
+            if (sim.scenario == hpdOnStart) sim.changes += 2;
             break;
         case 14:
             sim.port &= 255;
             sim.mode = 0;
+            if (sim.scenario == hpdOnRelease) sim.changes += 2;
             break;
         case 19:
             assert(!(sim.port & 256));
@@ -170,7 +180,8 @@ static void simulate(enum Scenario scenario)
     if (scenario == fastest || scenario == noExtension || scenario == stalledUSB || scenario == overcurrentUSB ||
         scenario == bootADSP || scenario == bootNoADSP ||
         scenario == failedRateInUse || scenario == failedRateRestart ||
-        scenario == savedLowRate || scenario == savedLowRateRestart) sim.policy = 3;
+        scenario == savedLowRate || scenario == savedLowRateRestart ||
+        scenario == preferredOnly || scenario == hpdOnRelease || scenario == hpdOnStart) sim.policy = 3;
     if (scenario == serviceRestart) {
         sim.policy = 0;
         sim.port = 257;
@@ -194,7 +205,7 @@ int main(void)
     simulate(failTraining);
     assert(sim.attempts == 2 && sim.retrains == 1 && sim.mode == 16 && sim.activations == 1);
     simulate(failAux);
-    assert(sim.starts == 3 && sim.probes == 15 && sim.releases == 3 && !sim.activations);
+    assert(sim.starts == 3 && sim.probes == 9 && sim.releases == 3 && !sim.activations);
     simulate(changeDuringTraining);
     assert(sim.starts == 2 && sim.releases == 1 && sim.activations == 1);
     simulate(manual);
@@ -207,6 +218,14 @@ int main(void)
     assert(sim.activations == 1 && sim.mode == 18);
     simulate(noExtension);
     assert(sim.activations == 1 && sim.mode == 17);
+    simulate(preferredOnly);
+    assert(sim.activations == 1 && sim.mode == 16 && sim.retrains == 0);
+    simulate(muxChanges);
+    assert(sim.starts == 1 && sim.releases == 0 && sim.activations == 1 && sim.mode == 17);
+    simulate(hpdOnRelease);
+    assert(sim.starts == 1 && sim.attempts == 3 && sim.activations == 1 && sim.mode == 16);
+    simulate(hpdOnStart);
+    assert(sim.starts == 1 && sim.activations == 1 && sim.releases == 0 && sim.mode == 18);
     simulate(serviceRestart);
     assert(!sim.starts && sim.releases == 1 && sim.port == 1);
     simulate(stalledUSB);

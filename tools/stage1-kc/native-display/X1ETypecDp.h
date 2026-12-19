@@ -1167,6 +1167,108 @@ static inline bool cta144Mode(const uint8_t *edid, uint32_t length, const VideoM
     return false;
 }
 
+static inline bool desktopMirrorFits(const VideoMode &mode)
+{
+    return mode.hdisplay > 0u && mode.vdisplay > 0u &&
+           mode.hdisplay <= 2560u && mode.vdisplay <= 1840u;
+}
+
+static inline bool ceaMirrorVicMode(uint8_t vic, VideoMode &mode)
+{
+    mode = VideoMode{};
+    if (vic == 16u) {
+        /* CEA-861 VIC 16: 1920x1080p60, H+ V+. */
+        mode.pclkKhz = 148500u;
+        mode.hdisplay = 1920u;
+        mode.hsyncStart = 2008u;
+        mode.hsyncEnd = 2052u;
+        mode.htotal = 2200u;
+        mode.vdisplay = 1080u;
+        mode.vsyncStart = 1084u;
+        mode.vsyncEnd = 1089u;
+        mode.vtotal = 1125u;
+        return true;
+    }
+    if (vic == 4u) {
+        /* CEA-861 VIC 4: 1280x720p60, H+ V+. */
+        mode.pclkKhz = 74250u;
+        mode.hdisplay = 1280u;
+        mode.hsyncStart = 1390u;
+        mode.hsyncEnd = 1430u;
+        mode.htotal = 1650u;
+        mode.vdisplay = 720u;
+        mode.vsyncStart = 725u;
+        mode.vsyncEnd = 730u;
+        mode.vtotal = 750u;
+        return true;
+    }
+    return false;
+}
+
+/*
+ * The second DPU mirror path is limited to 2560x1840.  A 4K sink often lists
+ * its 1920x1080 mode only as a CTA detailed timing (or a CTA VIC), not in the
+ * base EDID preferred DTD.  Pick the largest compatible timing instead of
+ * asking the mirror pipeline to start the 3840x2160 preferred mode.
+ */
+static inline bool desktopMirrorMode(const uint8_t *edid, uint32_t length, VideoMode &out)
+{
+    if (!edid || length < 128u) return false;
+    uint32_t bestArea = 0u, bestRefresh = 0u;
+    auto consider = [&](const EdidSummary &timing) {
+        VideoMode candidate{};
+        if (!videoModeFromEdid(timing, candidate) || !desktopMirrorFits(candidate) ||
+            timing.refreshMilliHz > 120100u) return;
+        const uint32_t area = uint32_t(candidate.hdisplay) * candidate.vdisplay;
+        if (area > bestArea || (area == bestArea && timing.refreshMilliHz > bestRefresh)) {
+            out = candidate;
+            bestArea = area;
+            bestRefresh = timing.refreshMilliHz;
+        }
+    };
+
+    for (uint32_t index = 0; index < 4u; ++index) {
+        EdidSummary timing{};
+        if (parseEdidBlock0(edid, timing, index)) consider(timing);
+    }
+    if (!edid[126] || length < 256u) return bestArea != 0u;
+
+    const uint8_t *cta = edid + 128;
+    if (cta[0] != 2u || cta[1] < 3u || cta[2] < 4u || cta[2] > 109u) return bestArea != 0u;
+    uint32_t checksum = 0u;
+    for (uint32_t offset = 0u; offset < 128u; ++offset) checksum += cta[offset];
+    if (checksum & 255u) return bestArea != 0u;
+
+    for (uint32_t offset = cta[2]; offset + 18u <= 127u; offset += 18u) {
+        EdidSummary timing{};
+        if (parseEdidBlock0(edid, timing, 0u, cta + offset)) consider(timing);
+    }
+    for (uint32_t offset = 4u; offset < cta[2];) {
+        const uint8_t header = cta[offset];
+        const uint8_t tag = header >> 5;
+        const uint8_t blockLength = header & 31u;
+        if (offset + 1u + blockLength > cta[2]) break;
+        if (tag == 2u) {
+            for (uint32_t i = 0u; i < blockLength; ++i) {
+                VideoMode candidate{};
+                if (!ceaMirrorVicMode(cta[offset + 1u + i] & 0x7fu, candidate) ||
+                    !desktopMirrorFits(candidate)) continue;
+                const uint32_t area = uint32_t(candidate.hdisplay) * candidate.vdisplay;
+                const uint32_t total = uint32_t(candidate.htotal) * candidate.vtotal;
+                const uint32_t refresh = total ?
+                    static_cast<uint32_t>((uint64_t(candidate.pclkKhz) * 1000000u + total / 2u) / total) : 0u;
+                if (area > bestArea || (area == bestArea && refresh > bestRefresh)) {
+                    out = candidate;
+                    bestArea = area;
+                    bestRefresh = refresh;
+                }
+            }
+        }
+        offset += 1u + blockLength;
+    }
+    return bestArea != 0u;
+}
+
 static inline uint32_t modeMilliHz(const VideoMode &mode)
 {
     const uint32_t total = uint32_t(mode.htotal) * mode.vtotal;
@@ -2768,6 +2870,15 @@ static inline int ctrlDp0TpgLocked(Dp0State *st, bool enable, bool desktop, unsi
     if (enable && !videoModeFromEdid(st->edidSum, vm)) {
         snprintf(st->status, sizeof(st->status), "ctrl=tpg err=no_mode");
         return EINVAL;
+    }
+    if (enable && !hz && (vm.hdisplay > 2560u || vm.vdisplay > 1840u)) {
+        VideoMode mirror{};
+        if (!desktopMirrorMode(st->edid, st->edidLen, mirror)) {
+            snprintf(st->status, sizeof(st->status),
+                     "desktop err=no_mirror_timing preferred=%ux%u", vm.hdisplay, vm.vdisplay);
+            return EINVAL;
+        }
+        vm = mirror;
     }
     uint32_t pixelNumerator = st->pixM, pixelDenominator = st->pixN;
     if (hz) {

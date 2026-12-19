@@ -11,11 +11,24 @@ if [ "$(id -u)" != 0 ]; then
     exit 1
 fi
 
-APP="/Applications/X1E Camera Extension.app"
+APP="/Applications/.X1E Camera Extension.app"
+LEGACY_APP="/Applications/X1E Camera Extension.app"
 EXT="$APP/Contents/Library/SystemExtensions/com.x1e.camera.sysext.Extension.systemextension"
-VIEWER="/Applications/X1E Camera.app"
+VIEWER="/Applications/X1E Camera Viewer.app"
 CAMCLI="/usr/local/bin/x1e-camsnap"
 AVTEST="/usr/local/bin/x1e-avcapture-test"
+
+# Older builds installed the activation host as a visible top-level app, so
+# Launchpad/Finder showed it beside the real viewer. Move the new host into a
+# dot-prefixed bundle under /Applications (sysextd still accepts /Applications)
+# and archive any legacy copy outside the application folders.
+if [ ! -d "$APP" ] && [ -d "$LEGACY_APP" ]; then
+    mv "$LEGACY_APP" "$APP"
+elif [ -d "$LEGACY_APP" ]; then
+    LEGACY_DIR="/Library/Application Support/X1E Camera"
+    mkdir -p "$LEGACY_DIR"
+    mv "$LEGACY_APP" "$LEGACY_DIR/X1E Camera Extension.legacy-$(date +%Y%m%d-%H%M%S).app"
+fi
 [ -d "$EXT" ] || { echo "missing camera extension: $EXT" >&2; exit 1; }
 
 HOST_ENT="$(mktemp /tmp/x1e-c5-host.XXXXXX)"
@@ -52,4 +65,19 @@ for p in "$APP" "$VIEWER" "$CAMCLI" "$AVTEST" /Library/Audio/Plug-Ins/HAL/X1EAud
     [ ! -e "$p" ] || /usr/bin/xattr -dr com.apple.quarantine "$p" 2>/dev/null || true
 done
 
+# Force LaunchServices and IconServices to resolve the refreshed viewer icon
+# instead of the old cached one, then unregister the legacy visible host.
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [ -x "$LSREGISTER" ]; then
+    "$LSREGISTER" -u "$LEGACY_APP" >/dev/null 2>&1 || true
+    "$LSREGISTER" -f "$APP" >/dev/null 2>&1 || true
+    [ ! -d "$VIEWER" ] || "$LSREGISTER" -f "$VIEWER" >/dev/null 2>&1 || true
+fi
+[ ! -d "$VIEWER" ] || touch "$VIEWER" "$VIEWER/Contents/Info.plist" "$VIEWER/Contents/Resources/X1ECamera.icns" 2>/dev/null || true
+
 "$APP/Contents/MacOS/X1ECameraInstaller"
+
+CONSOLE_UID="$(/usr/bin/stat -f '%u' /dev/console 2>/dev/null || true)"
+if [ -n "$CONSOLE_UID" ] && [ "$CONSOLE_UID" != "0" ]; then
+    /bin/launchctl asuser "$CONSOLE_UID" /usr/bin/killall Dock Finder iconservicesagent >/dev/null 2>&1 || true
+fi

@@ -19,22 +19,20 @@ from pathlib import Path
 
 
 MODES = {
-    # 2880x1620@120 native panel.  The ASUS 2880x1620 panel does not take the
-    # 1920x1080 or 2K/4K logical modes cleanly under macOS scaling, so keep
-    # 1600x900 as the only HiDPI mode above the native 1440x810 default.
+    # 2880x1620@120 native panel.  Keep common 16:9 logical modes, but omit
+    # 1152x648 and 1024x576: their 2304x1296 and 2048x1152 backing entries are
+    # also published as unwanted 1x modes by CoreDisplay.
     "asus-vivobook-s15": {
         # The ASUS port must not collide with Apple's sealed 0x0610:0xa068
         # MacBook Pro override on the system volume.  X1EGopDisplay publishes
         # 0xa550 for this machine, and only the Data-volume override below is
         # visible to CoreDisplay.
-        "product_ids": (0xA550,),
+        "product_ids": (0xA550, 0x756E6B6E),
         "primary": [
             (3200, 1800),  # 1600x900 HiDPI
             (2880, 1620),  # 1440x810 HiDPI (native panel 2x default)
-            (2732, 1536),  # 1366x768 HiDPI (common 16:9-class laptop mode)
+            (2732, 1536),  # 1366x768 HiDPI
             (2560, 1440),  # 1280x720 HiDPI
-            (2304, 1296),  # 1152x648 HiDPI
-            (2048, 1152),  # 1024x576 HiDPI
         ],
         "extra": [],
     },
