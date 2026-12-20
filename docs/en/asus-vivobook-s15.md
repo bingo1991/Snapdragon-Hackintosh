@@ -2,7 +2,7 @@
 
 [简体中文](../zh-CN/asus-vivobook-s15.md) · [繁體中文](../zh-TW/asus-vivobook-s15.md) · **English**
 
-Status date: 2026-12-19. Target: **ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / no touchscreen / active cooling**.
+Status date: 2026-12-21. Target: **ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / no touchscreen / active cooling**.
 
 The core optimization of this fork is that **neither system-disk construction nor userland builds require an extra Apple Silicon Mac**. “Measured” below means verified on ASUS or its Linux host; “built/simulated” means compiled or host-tested but not yet confirmed on ASUS hardware.
 
@@ -39,6 +39,8 @@ The core optimization of this fork is that **neither system-disk construction no
 > `radio request failed: -19` is the startup race when the system requests radio-on before `en0` has registered. The driver later prints `radio on applied` and reaches stage 4; it is not evidence of failed Wi‑Fi hardware.
 
 The key 2026-12-19 boot fix: `timesync_local=0` allowed `IOTimeSyncClockManager` to register, but the `MacBookPro17,1` target type `J293` is mapped by Apple's `IOgPTPPlugin` to the absent `PMU tdev7` HID temperature sensor, which made `IOTimeSyncgPTPManager::start` abort. Clearing that platform-specific `TemperatureSensor` map during KC assembly makes gPTP/clocksyncd register and reaches the desktop; once networking is up, macOS corrects the date, timezone and menu-bar time. The current `ArmDTPlatform` still uses a fixed startup seed; persistent cold-boot reads from PMK8350 RTC/UEFI `RTCInfo` remain pending.
+
+The 2026-12-21 warm-reboot fix: when Ubuntu warmed-rebooted into macOS through one-shot `BootNext`, the DWC_usb3 `usb-host-tf` controller occasionally stalled inside `AppleUSBXHCI::start`. `X1EUsbXhci` now performs halt + HCRST for handoff (checking HCRST and USBSTS.CNR clear), pulses `GCTL` core soft reset on the DWC_usb3 core with `GSNPSID` `0x5533`, and fixes the polled interrupt path clearing `IMAN.IP` during AppleUSBXHCI's unregister/register window. If `start` stalls, a watchdog dumps the controller register state into the p20 log ring. This build (KC SHA-256 `3a4ad67f83aab487486369938eb53ee6869be8b2ab6725dd4fe28be2f22cf20b`) was verified on ASUS: Ubuntu warm reboot reached the macOS desktop and accepted SSH.
 
 ## 2. Hardware differences from upstream Yoga
 

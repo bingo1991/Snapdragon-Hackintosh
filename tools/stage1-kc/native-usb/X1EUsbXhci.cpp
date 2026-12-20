@@ -110,6 +110,55 @@ static inline void mmioWrite64HiLo(volatile uint32_t *base, uint32_t off, uint64
     __asm__ volatile("dsb sy" ::: "memory");
 }
 
+// Quiesce and reset an xHCI controller before handing it to AppleUSBXHCI.
+// A Linux reboot can leave a DWC3 controller in a state where AppleUSBXHCI::start waits
+// forever (cold boot works because firmware has already reset it). Perform the standard
+// halt + HCRST + CNR-clear sequence ourselves with bounded polling; a controller that
+// cannot be made ready is skipped instead of hanging the whole boot.
+static bool haltAndResetXhciForHandoff(volatile uint32_t *base, uint32_t capLen, const char *name)
+{
+    uint32_t cmd = mmioRead32(base, capLen + 0x00u);
+    if (cmd & 1u) {
+        mmioWrite32(base, capLen + 0x00u, cmd & ~1u);
+        for (int i = 0; i < 50; i++) {
+            if (mmioRead32(base, capLen + 0x04u) & 1u)
+                break;
+            IOSleep(1);
+        }
+    }
+    uint32_t sts = mmioRead32(base, capLen + 0x04u);
+    if (!(sts & 1u)) {
+        IOLog("[x1e-usb]   %s halt timeout before HCRST: cmd=%#x sts=%#x\n",
+              name, mmioRead32(base, capLen + 0x00u), sts);
+        return false;
+    }
+
+    mmioWrite32(base, capLen + 0x00u, 2u); // USBCMD.HCRST
+    bool hcrstCleared = false;
+    for (int i = 0; i < 100; i++) {
+        if (!(mmioRead32(base, capLen + 0x00u) & 2u)) {
+            hcrstCleared = true;
+            break;
+        }
+        IOSleep(1);
+    }
+    bool cnrCleared = false;
+    for (int i = 0; i < 1000; i++) {
+        if (!(mmioRead32(base, capLen + 0x04u) & (1u << 11))) {
+            cnrCleared = true;
+            break;
+        }
+        IOSleep(1);
+    }
+    IOLog("[x1e-usb]   %s halt+HCRST for handoff: hcrst=%d cnr=%d cmd=%#x sts=%#x\n",
+          name, hcrstCleared ? 1 : 0, cnrCleared ? 1 : 0,
+          mmioRead32(base, capLen + 0x00u), mmioRead32(base, capLen + 0x04u));
+    if (!hcrstCleared || !cnrCleared)
+        return false;
+    IOSleep(1);
+    return true;
+}
+
 struct XhciTrb {
     uint64_t param;
     uint32_t status;
@@ -362,6 +411,74 @@ static volatile uint32_t gGuardWakes[kControllerCount][16] = {};
 static IOBufferMemoryDescriptor *gSmmuL1Table = nullptr;
 static uint32_t gSmmuBank = ~0u;
 static uint32_t gSmmuPages = 0;
+
+// Diagnostic watchdog: if AppleUSBXHCI::start() for one controller never returns, dump the
+// raw xHCI + DWC3 state a few times so the next p20 log shows where that controller stalled.
+static void x1eUsbStartWatchdog(void *arg, wait_result_t)
+{
+    const uint32_t bus = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(arg));
+    const X1EDwc3Desc *desc = nullptr;
+    for (uint32_t i = 0; i < kControllerCount; i++) {
+        if (kControllers[i].busNum == bus) {
+            desc = &kControllers[i];
+            break;
+        }
+    }
+    if (!desc)
+        return;
+    for (int pass = 1; pass <= 10; pass++) {
+        IOSleep(3000);
+        if (__atomic_load_n(&gXhciStartState[bus], __ATOMIC_ACQUIRE) != 1u)
+            return;
+        IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(desc->phys, kDwc3ProbeBytes, kIODirectionInOut);
+        if (!md)
+            return;
+        IOMemoryMap *map = md->createMappingInTask(kernel_task, 0, kIOMapAnywhere | kIOMapInhibitCache);
+        md->release();
+        if (!map)
+            return;
+        volatile uint32_t *base = reinterpret_cast<volatile uint32_t *>(map->getVirtualAddress());
+        const uint32_t capLen = mmioRead32(base, 0x00u) & 0xffu;
+        const uint32_t rtsOff = mmioRead32(base, 0x18u) & ~0x1fu;
+        uint32_t usbcmd = 0, usbsts = 0, crcrLo = 0, crcrHi = 0, dcbaapLo = 0, dcbaapHi = 0;
+        uint32_t iman = 0, erstsz = 0, erdpLo = 0, erdpHi = 0, erstbaLo = 0, erstbaHi = 0;
+        if (capLen >= 0x20u && capLen <= 0x100u && (capLen & 3u) == 0u) {
+            usbcmd = mmioRead32(base, capLen + 0x00u);
+            usbsts = mmioRead32(base, capLen + 0x04u);
+            crcrLo = mmioRead32(base, capLen + 0x18u);
+            crcrHi = mmioRead32(base, capLen + 0x1cu);
+            dcbaapLo = mmioRead32(base, capLen + 0x30u);
+            dcbaapHi = mmioRead32(base, capLen + 0x34u);
+        }
+        if (rtsOff >= 0x20u && rtsOff + 0x40u < kDwc3ProbeBytes) {
+            const uint32_t ir = rtsOff + 0x20u;
+            iman = mmioRead32(base, ir + 0x00u);
+            erstsz = mmioRead32(base, ir + 0x08u);
+            erstbaLo = mmioRead32(base, ir + 0x10u);
+            erstbaHi = mmioRead32(base, ir + 0x14u);
+            erdpLo = mmioRead32(base, ir + 0x18u);
+            erdpHi = mmioRead32(base, ir + 0x1cu);
+        }
+        const uint32_t gctl = mmioRead32(base, kDwc3Gctl);
+        const uint32_t gsts = mmioRead32(base, 0xC118u);
+        const uint32_t snps = mmioRead32(base, kDwc3Gsnpsid);
+        const uint32_t gver = mmioRead32(base, 0xC1A0u);
+        const uint32_t guctl = mmioRead32(base, kDwc3Guctl);
+        const uint32_t gusb2 = mmioRead32(base, kDwc3Gusb2PhyCfg);
+        const uint32_t gusb3 = mmioRead32(base, kDwc3Gusb3PipeCtl);
+        const uint32_t irq0 = bus < 8u ? __atomic_load_n(&gIrqDelivered[bus][0], __ATOMIC_RELAXED) : 0u;
+        const uint32_t irq1 = bus < 8u ? __atomic_load_n(&gIrqDelivered[bus][1], __ATOMIC_RELAXED) : 0u;
+        const uint32_t irq2 = bus < 8u ? __atomic_load_n(&gIrqDelivered[bus][2], __ATOMIC_RELAXED) : 0u;
+        IOLog("[x1e-usb-diag] %s pass=%d usbcmd=%#x usbsts=%#x crcr=%#x:%#x dcbaap=%#x:%#x "
+              "iman=%#x erstsz=%#x erstba=%#x:%#x erdp=%#x:%#x | gctl=%#x gsts=%#x snps=%#x gver=%#x "
+              "guctl=%#x gusb2=%#x gusb3=%#x | irq=%u/%u/%u r64=%llu w64=%llu\n",
+              desc->name, pass, usbcmd, usbsts, crcrHi, crcrLo, dcbaapHi, dcbaapLo,
+              iman, erstsz, erstbaHi, erstbaLo, erdpHi, erdpLo,
+              gctl, gsts, snps, gver, guctl, gusb2, gusb3, irq0, irq1, irq2,
+              (unsigned long long)gXhciReads64, (unsigned long long)gXhciWrites64);
+        map->release();
+    }
+}
 
 static inline uint32_t x1ePatchHcsparams1ForApple(uint32_t value)
 {
@@ -663,11 +780,15 @@ private:
     void pollLoop();
 
     static constexpr int kMaxIrqSources = 4;
+    static constexpr uint32_t kIrqEnabled = 1u;
+    static constexpr uint32_t kIrqBlocked = 2u;
+    static constexpr uint32_t kIrqTeardown = 4u;
     struct IrqSlot {
         OSObject *target = nullptr;
         IOInterruptAction handler = nullptr;
         void *refCon = nullptr;
-        volatile uint32_t enabled = 0;
+        volatile uint32_t state = 0;
+        volatile uint32_t inFlight = 0;
     };
     IrqSlot fIrq[kMaxIrqSources];
     volatile uint32_t fStopping = 0;
@@ -710,7 +831,7 @@ void X1EUsbXhciNub::free()
 {
     __atomic_store_n(&fStopping, 1u, __ATOMIC_RELEASE);
     for (int s = 0; s < kMaxIrqSources; s++)
-        __atomic_store_n(&fIrq[s].enabled, 0u, __ATOMIC_RELEASE);
+        __atomic_store_n(&fIrq[s].state, kIrqBlocked | kIrqTeardown, __ATOMIC_SEQ_CST);
     for (int i = 0; i < 200 && __atomic_load_n(&fThreadRunning, __ATOMIC_ACQUIRE); i++)
         IOSleep(1);
     IOService::free();
@@ -731,13 +852,16 @@ IOReturn X1EUsbXhciNub::registerInterrupt(int source, OSObject *target, IOInterr
 {
     if (source < 0 || source >= 3 || !handler)
         return kIOReturnNoInterrupt;
-    if (fIrq[source].handler)
+    IrqSlot &slot = fIrq[source];
+    if (__atomic_load_n(&slot.handler, __ATOMIC_ACQUIRE))
         return kIOReturnNoResources;
-    fIrq[source].target = target;
-    fIrq[source].refCon = refCon;
-    __atomic_store_n(&fIrq[source].enabled, 0u, __ATOMIC_RELEASE);
-    __atomic_thread_fence(__ATOMIC_RELEASE);
-    fIrq[source].handler = handler;
+    slot.target = target;
+    slot.refCon = refCon;
+    /* Apple's family unregisters and re-registers source 0 during start/recovery. Clear the
+     * blocked bit on registration and keep delivery disabled until enableInterrupt. */
+    __atomic_store_n(&slot.state, 0u, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&slot.handler, handler, __ATOMIC_RELEASE);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
 
     if (!__atomic_load_n(&fThreadRunning, __ATOMIC_ACQUIRE)) {
         __atomic_store_n(&fStopping, 0u, __ATOMIC_RELEASE);
@@ -749,7 +873,7 @@ IOReturn X1EUsbXhciNub::registerInterrupt(int source, OSObject *target, IOInterr
         } else {
             __atomic_store_n(&fThreadRunning, 0u, __ATOMIC_RELEASE);
             release();
-            fIrq[source].handler = nullptr;
+            __atomic_store_n(&slot.handler, (IOInterruptAction)nullptr, __ATOMIC_RELEASE);
             return kIOReturnNoResources;
         }
     }
@@ -761,26 +885,50 @@ IOReturn X1EUsbXhciNub::unregisterInterrupt(int source)
 {
     if (source < 0 || source >= kMaxIrqSources)
         return kIOReturnNoInterrupt;
-    __atomic_store_n(&fIrq[source].enabled, 0u, __ATOMIC_RELEASE);
-    fIrq[source].handler = nullptr;
-    fIrq[source].target = nullptr;
-    fIrq[source].refCon = nullptr;
+    IrqSlot &slot = fIrq[source];
+    __atomic_fetch_or(&slot.state, kIrqBlocked, __ATOMIC_SEQ_CST);
+    __atomic_fetch_and(&slot.state, ~kIrqEnabled, __ATOMIC_SEQ_CST);
+    /* Drain any handler already running in the poll thread before clearing the published
+     * callback. A timeout leaves the source blocked and handler intact. */
+    bool drained = false;
+    for (int i = 0; i < 1000; i++) {
+        if (__atomic_load_n(&slot.inFlight, __ATOMIC_SEQ_CST) == 0u) {
+            drained = true;
+            break;
+        }
+        IOSleep(1);
+    }
+    if (!drained)
+        return kIOReturnBusy;
+    __atomic_store_n(&slot.handler, (IOInterruptAction)nullptr, __ATOMIC_RELEASE);
+    slot.target = nullptr;
+    slot.refCon = nullptr;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
     return kIOReturnSuccess;
 }
 
 IOReturn X1EUsbXhciNub::enableInterrupt(int source)
 {
-    if (source < 0 || source >= kMaxIrqSources || !fIrq[source].handler)
+    if (source < 0 || source >= kMaxIrqSources)
         return kIOReturnNoInterrupt;
-    __atomic_store_n(&fIrq[source].enabled, 1u, __ATOMIC_RELEASE);
-    return kIOReturnSuccess;
+    IrqSlot &slot = fIrq[source];
+    if (!__atomic_load_n(&slot.handler, __ATOMIC_ACQUIRE))
+        return kIOReturnNoInterrupt;
+    uint32_t state = __atomic_load_n(&slot.state, __ATOMIC_SEQ_CST);
+    for (;;) {
+        if (state & (kIrqBlocked | kIrqTeardown))
+            return kIOReturnNotReady;
+        if (__atomic_compare_exchange_n(&slot.state, &state, state | kIrqEnabled, false,
+                                        __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
+            return kIOReturnSuccess;
+    }
 }
 
 IOReturn X1EUsbXhciNub::disableInterrupt(int source)
 {
     if (source < 0 || source >= kMaxIrqSources)
         return kIOReturnNoInterrupt;
-    __atomic_store_n(&fIrq[source].enabled, 0u, __ATOMIC_RELEASE);
+    __atomic_fetch_and(&fIrq[source].state, ~kIrqEnabled, __ATOMIC_SEQ_CST);
     return kIOReturnSuccess;
 }
 
@@ -812,6 +960,8 @@ void X1EUsbXhciNub::pollLoop()
 
     while (!__atomic_load_n(&fStopping, __ATOMIC_ACQUIRE)) {
         uint32_t pendingSources = 0x7u;
+        uint32_t pendingIman[3] = {0u, 0u, 0u};
+        bool singlePending = false;
         if (base && rtsOff >= 0x20u) {
             pendingSources = 0;
             if (hardwareInterrupters < 3u) {
@@ -826,9 +976,9 @@ void X1EUsbXhciNub::pollLoop()
                 const uint32_t irBase = rtsOff + 0x20u;
                 const uint32_t iman = mmioRead32(base, irBase);
                 const uint32_t erdpLo = mmioRead32(base, irBase + 0x18u);
+                pendingIman[0] = iman;
                 if ((iman & 1u) || (erdpLo & 8u)) {
-                    if (iman & 1u)
-                        mmioWrite32(base, irBase, iman | 1u);
+                    singlePending = true;
                     pendingSources = 0x7u;
                 }
             } else {
@@ -836,30 +986,62 @@ void X1EUsbXhciNub::pollLoop()
                     const uint32_t irBase = rtsOff + 0x20u + s * 0x20u;
                     const uint32_t iman = mmioRead32(base, irBase);
                     const uint32_t erdpLo = mmioRead32(base, irBase + 0x18u);
-                    if ((iman & 1u) || (erdpLo & 8u)) {
-                        if (iman & 1u)
-                            mmioWrite32(base, irBase, iman | 1u);
+                    pendingIman[s] = iman;
+                    if ((iman & 1u) || (erdpLo & 8u))
                         pendingSources |= (1u << s);
-                    }
+                }
+            }
+        }
+        /* Do not acknowledge/clear a controller's pending interrupt while every handler for
+         * it is disabled/unregistered: AppleUSBXHCI unregisters and re-registers its interrupt
+         * sources during start()/recovery, and consuming IP in that window loses the event
+         * completion it is waiting for. Leave IP latched until an enabled handler can run. */
+        bool willDeliver = false;
+        for (int s = 0; s < 3; s++) {
+            if ((pendingSources & (1u << s)) == 0u)
+                continue;
+            IrqSlot &slot = fIrq[s];
+            if ((__atomic_load_n(&slot.state, __ATOMIC_SEQ_CST) & kIrqEnabled) &&
+                __atomic_load_n(&slot.handler, __ATOMIC_ACQUIRE)) {
+                willDeliver = true;
+                break;
+            }
+        }
+        if (!willDeliver) {
+            IOSleep(1);
+            continue;
+        }
+        if (base && rtsOff >= 0x20u) {
+            if (hardwareInterrupters < 3u) {
+                if (singlePending && (pendingIman[0] & 1u))
+                    mmioWrite32(base, rtsOff + 0x20u, pendingIman[0] | 1u);
+            } else {
+                for (uint32_t s = 0; s < 3u; ++s) {
+                    if ((pendingSources & (1u << s)) && (pendingIman[s] & 1u))
+                        mmioWrite32(base, rtsOff + 0x20u + s * 0x20u, pendingIman[s] | 1u);
                 }
             }
         }
         for (int s = 0; s < 3; s++) {
-            if (__atomic_load_n(&fIrq[s].enabled, __ATOMIC_ACQUIRE) && fIrq[s].handler) {
-                const bool fire = (pendingSources & (1u << s)) != 0u;
-                if (fire) {
-                    if (fBusNum < 8u)
-                        __atomic_fetch_add(&gIrqDelivered[fBusNum][s], 1u, __ATOMIC_RELAXED);
-                    IOInterruptAction fn = fIrq[s].handler;
-                    OSObject *tgt = fIrq[s].target;
-                    void *ref = fIrq[s].refCon;
-                    if (fn) {
-                        boolean_t prev = ml_set_interrupts_enabled(FALSE);
-                        fn(tgt, ref, this, s);
-                        ml_set_interrupts_enabled(prev);
-                    }
-                }
+            if ((pendingSources & (1u << s)) == 0u)
+                continue;
+            IrqSlot &slot = fIrq[s];
+            if (!(__atomic_load_n(&slot.state, __ATOMIC_SEQ_CST) & kIrqEnabled))
+                continue;
+            __atomic_add_fetch(&slot.inFlight, 1u, __ATOMIC_SEQ_CST);
+            IOInterruptAction fn = nullptr;
+            if (__atomic_load_n(&slot.state, __ATOMIC_SEQ_CST) & kIrqEnabled)
+                fn = __atomic_load_n(&slot.handler, __ATOMIC_ACQUIRE);
+            if (fn) {
+                OSObject *tgt = slot.target;
+                void *ref = slot.refCon;
+                if (fBusNum < 8u)
+                    __atomic_fetch_add(&gIrqDelivered[fBusNum][s], 1u, __ATOMIC_RELAXED);
+                boolean_t prev = ml_set_interrupts_enabled(FALSE);
+                fn(tgt, ref, this, s);
+                ml_set_interrupts_enabled(prev);
             }
+            __atomic_sub_fetch(&slot.inFlight, 1u, __ATOMIC_SEQ_CST);
         }
         IOSleep(1);
     }
@@ -1278,6 +1460,11 @@ public:
             __atomic_store_n(&gXhciStartState[bus], 1u, __ATOMIC_RELEASE);
         IOLog("[x1e-usb] %s: AppleUSBXHCI start begin (provider=%s)\n",
               getName(), provider ? provider->getName() : "?");
+        if (bus < 8u) {
+            thread_t wth = THREAD_NULL;
+            if (kernel_thread_start(x1eUsbStartWatchdog, reinterpret_cast<void *>(static_cast<uintptr_t>(bus)), &wth) == KERN_SUCCESS)
+                thread_deallocate(wth);
+        }
         const bool started = AppleUSBXHCI::start(provider);
         if (bus < 8u)
             __atomic_store_n(&gXhciStartState[bus], started ? 2u : 1u, __ATOMIC_RELEASE);
@@ -1724,6 +1911,19 @@ bool X1EUsbManager::start(IOService *provider)
                          (prtCapDir == 1u || prtCapDir == 3u);
 
         if (validHost && enableHost) {
+            // DWC_usb3 (the usb-host-tf controller) needs a GCTL core soft reset when the core
+            // is reused after Linux owned it; otherwise AppleUSBXHCI::start can stall on a
+            // warm reboot. Re-apply the host quirk writes below after the reset.
+            if ((snpsid >> 16) == 0x5533u) {
+                const uint32_t before = mmioRead32(base, kDwc3Gctl);
+                mmioWrite32(base, kDwc3Gctl, before | (1u << 11));
+                IOSleep(50);
+                mmioWrite32(base, kDwc3Gctl, mmioRead32(base, kDwc3Gctl) & ~(1u << 11));
+                IOSleep(10);
+                gctl = mmioRead32(base, kDwc3Gctl);
+                IOLog("[x1e-usb]   %s DWC_usb3 core soft reset: GCTL %#x -> %#x GSTS=%#x\n",
+                      desc.name, before, gctl, mmioRead32(base, 0xC118u));
+            }
             // Apply X1E80100 DT quirks: force Host mode if OTG, disable clock gating (DSBLCLKGTNG),
             // disable U2/U3 SUSPHY & ENBLSLPM, and enable GUCTL.HSTINAUTORETRY (bit 14).
             uint32_t newGctl = (gctl & ~(3u << 12)) | (1u << 12) | 1u;
@@ -1749,19 +1949,14 @@ bool X1EUsbManager::start(IOService *provider)
             if (!(guctl & (1u << 14)))
                 mmioWrite32(base, kDwc3Guctl, guctl | (1u << 14));
 
-            // Ensure xHCI is cleanly halted before SMMU route switch and AppleUSBXHCI::start().
-            if ((usbcmd & 1u) || !(usbsts & 1u)) {
-                mmioWrite32(base, capLen + 0x00u, usbcmd & ~1u);
-                for (int i = 0; i < 50; i++) {
-                    if (mmioRead32(base, capLen + 0x04u) & 1u)
-                        break;
-                    IOSleep(1);
-                }
-                IOLog("[x1e-usb]   %s halted for handoff: sts=%#x\n", desc.name, mmioRead32(base, capLen + 0x04u));
+            // Ensure xHCI is halted and reset before SMMU route switch and AppleUSBXHCI::start().
+            if (!haltAndResetXhciForHandoff(base, capLen, desc.name)) {
+                IOLog("[x1e-usb]   %s not ready for AppleUSBXHCI; skipping controller\n", desc.name);
+            } else {
+                validMask[idx] = true;
+                connectedMask[idx] = hasConnectedPort;
+                validSids[validCount++] = desc.smmuSid;
             }
-            validMask[idx] = true;
-            connectedMask[idx] = hasConnectedPort;
-            validSids[validCount++] = desc.smmuSid;
         }
 
         map->release();

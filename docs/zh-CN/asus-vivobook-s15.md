@@ -2,7 +2,7 @@
 
 **简体中文** · [繁體中文](../zh-TW/asus-vivobook-s15.md) · [English](../en/asus-vivobook-s15.md)
 
-状态日期：2026-12-19。目标机：**ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / 无触摸屏 / 主动散热**。
+状态日期：2026-12-21。目标机：**ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / 无触摸屏 / 主动散热**。
 
 本分支的核心优化点是：**从系统盘构造到用户态构建都不依赖额外的 Apple Silicon Mac**。本页只把在 ASUS 或 Linux 宿主上验证过的结果标为“实测”，把“已构建/宿主模拟通过”和“未移植”明确区分开。
 
@@ -39,6 +39,8 @@
 > `radio request failed: -19` 是系统第一次请求开启无线电时 `en0` 还没注册的启动竞态。驱动之后仍会打印 `radio on applied` 并进入 stage 4；它不是 Wi‑Fi 硬件已损坏的证据。
 
 2026-12-19 的关键启动修复：`timesync_local=0` 已让 `IOTimeSyncClockManager` 完成注册，但 `MacBookPro17,1` 的 `target-type=J293` 会被 Apple `IOgPTPPlugin` 映射到不存在的 `PMU tdev7` HID 温度传感器，导致 `IOTimeSyncgPTPManager::start` 中止。构建时清空该机型的 `TemperatureSensor` 映射后，gPTP/clocksyncd 正常注册并进入桌面；联网后 macOS 会校正日期、时区与状态栏时间。当前 `ArmDTPlatform` 仍使用固定启动基准，PMK8350 RTC/UEFI `RTCInfo` 的冷启动持久读取尚未接入。
+
+2026-12-21 的热重启启动修复：Ubuntu 通过一次性 `BootNext` 热重启进入 macOS 时，DWC_usb3 控制器 `usb-host-tf` 偶发卡在 `AppleUSBXHCI::start`。`X1EUsbXhci` 现在在移交前执行 halt + HCRST（校验 HCRST 与 USBSTS.CNR 清零），对 `GSNPSID` 为 `0x5533` 的 DWC_usb3 核心补做 `GCTL` core soft reset，并修复轮询中断在 AppleUSBXHCI 反注册/重注册窗口提前清掉 `IMAN.IP` 的竞态；若 `start` 超时，看门狗会把控制器寄存器状态写入 p20 日志环。该构建（KC SHA-256 `3a4ad67f83aab487486369938eb53ee6869be8b2ab6725dd4fe28be2f22cf20b`）已在 ASUS 实测：Ubuntu 热重启后进入 macOS 桌面并可 SSH 登录。
 
 ## 2. ASUS 与上游 Yoga 的硬件差异
 
