@@ -52,7 +52,7 @@ All drivers remain clean-room: Linux/Windows drivers and ACPI/device trees are s
 | Directory | Driver | ASUS status |
 | --- | --- | --- |
 | `native-nvme/` | X1ENVMeBlock | Measured: p19 APFS, p20 iSC, write whitelist and log ring |
-| `native-display/` | X1EGopDisplay | Measured: no notch and desktop; default 1600×900 HiDPI (60 fps cadence) and native 1440×810@120 pass |
+| `native-display/` | X1EGopDisplay | Measured: no notch and desktop; default 1440×810 exact 2× HiDPI@120 passes; optional 1600×900 may show glyph distortion from non-integer scaling |
 | `native-gpu/` | X1EAdreno* + NativeAdrenoMetalV2 | Measured: GPU Native desktop and acceleration; the Linux-rebuilt Photos Color XR bundle supports Photos and WindowServer |
 | `native-input/` | X1EI2CHID | Measured: ASUS basic keyboard/pointer path; Fn/media keys, brightness/volume and keyboard backlight remain broken |
 | `native-usb/` | X1EUsbXhci | ASUS topology implemented; full peripheral regression pending |
