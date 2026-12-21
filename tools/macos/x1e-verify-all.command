@@ -516,6 +516,13 @@ if [ -s "$LOGS/builtin-modes.txt" ] && grep -q '^mode ' "$LOGS/builtin-modes.txt
     else
         result PASS "Non-integer 1600x900 mode is absent"
     fi
+    unexpected_modes=$(grep -E '^mode ' "$LOGS/builtin-modes.txt" 2>/dev/null |
+        grep -Ev '^mode (1440x810|2880x1620)([[:space:]]|$)' || true)
+    if [ -z "$unexpected_modes" ]; then
+        result PASS "Only 1440x810 2x and native 2880x1620 1x modes are exposed"
+    else
+        result FAIL "Unexpected display modes are exposed: $(echo "$unexpected_modes" | awk '{print $2}' | tr '\n' ' ')"
+    fi
 else
     result SKIP "Could not enumerate CoreGraphics display modes"
 fi

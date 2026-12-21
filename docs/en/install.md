@@ -331,6 +331,10 @@ sudo /usr/local/libexec/x1e-camera-setup.sh
 
 The KC now includes `X1ECamera` as the final fileset. The default GPU entry already carries `x1e-camera=3`, while the CPU fallback stays camera-free. The driver follows `OV02C10 → CSIPHY4 → CSID0 → IFE0`, does not touch Yoga's shutter GPIO99 or privacy LED GPIO110, and uses sensor HFLIP/VFLIP to correct the ASUS module's 180° orientation. Real capture and local preview are verified; for Photo Booth/FaceTime, confirm that `X1E Camera Extension` is approved in Privacy & Security.
 
+### Display defaults and modes
+
+Generate the ASUS display override with `tools/macos/make-display-override.py --machine asus-vivobook-s15 --out build/display-override/asus-vivobook-s15`, then install `DisplayVendorID-610/*` under `/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-610/`. Install `tools/macos/com.x1e.display-default.plist` as `~/Library/LaunchAgents/com.x1e.display-default.plist` (default `--ensure 1440 810`). Only `1440×810` exact 2× HiDPI and native `2880×1620` 1× are exposed; the 1× mode may require `System Settings > Displays > Advanced… > Show all resolutions`. Log out and back in (or reboot) after changing the override.
+
 ### Remote diagnostics
 
 Enable Remote Login in macOS so Terminal on the machine or a LAN SSH client can fetch logs and run read-only diagnostics:
@@ -338,6 +342,12 @@ Enable Remote Login in macOS so Terminal on the machine or a LAN SSH client can 
 ```bash
 sudo /usr/local/libexec/x1e-enable-remote.sh
 ```
+
+### Deferred / not in the default build
+
+- **Apple Account / App Store sign-in**: intentionally deferred; the current build does not include the unmerged `fix/apple-account-activation` branch, and the SEP/OIC limitation remains.
+- **USB4 / Thunderbolt 4**: the merged upstream driver is opt-in (`X1E_USB4=1` build, `x1e-usb4=7` boot arg) and has not been hardware-validated on ASUS.
+- **New upstream Metal frontend features**: the AIR compiler pool, disk pack cache and A740 blit changes are merged in source but not yet rebuilt/validated in the ASUS Linux GPU bundle, which remains pinned to the v59 frontend + Photos XR patch.
 
 ## 11. Recovery and troubleshooting
 

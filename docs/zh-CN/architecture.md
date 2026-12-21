@@ -54,7 +54,7 @@ UniXNU 菜单保留：
 | `native-nvme/` | X1ENVMeBlock | 实测：p19 APFS、p20 iSC、写白名单与日志环 |
 | `native-display/` | X1EGopDisplay | 实测：无刘海并进入桌面；默认 1440×810 精确 2× HiDPI@120 已通过；仅暴露精确 2× 与原生 2880×1620 1× 档位 |
 | `native-gpu/` | X1EAdreno* + NativeAdrenoMetalV2 | 实测：GPU Native 桌面与图形加速；Linux 重建的 Photos Color XR bundle 支持照片与 WindowServer |
-| `native-input/` | X1EI2CHID | 实测：ASUS 基础键盘/指针可用；Fn/媒体键、亮度/音量和键盘背光待修 |
+| `native-input/` | X1EI2CHID | 实测：ASUS 基础键盘/指针可用；触控板手势、Fn 亮度/音量键与键盘背光已人工验证正常（2026-12-21） |
 | `native-usb/` | X1EUsbXhci | 已实现 ASUS 拓扑，完整外设回归待验 |
 | `native-wifi/` | X1EWifi | 实测：可扫描并关联 5 GHz；首次启动偶发 `en0`/radio 竞态 |
 | `native-bt/` | X1EBluetooth | 启动参数已保留，实际使用待验 |

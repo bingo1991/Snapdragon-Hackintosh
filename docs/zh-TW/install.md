@@ -331,6 +331,10 @@ sudo /usr/local/libexec/x1e-camera-setup.sh
 
 目前 KC 已將 `X1ECamera` 作為最後一個 fileset 加入，預設 GPU 項的 `x1e-camera=3` 已允許取流；CPU 回退項保持不帶相機。驅動走 `OV02C10 → CSIPHY4 → CSID0 → IFE0`，不碰 Yoga 專用快門 GPIO99 與隱私燈 GPIO110，並以感測器 HFLIP/VFLIP 校正 ASUS 模組的 180° 安裝方向。實機取流與本機預覽已驗證；若使用 Photo Booth/FaceTime，仍須確認 `X1E Camera Extension` 已在「隱私與安全性」中核准。
 
+### 顯示預設值與模式
+
+以 `tools/macos/make-display-override.py --machine asus-vivobook-s15 --out build/display-override/asus-vivobook-s15` 產生 ASUS 顯示 override，再將 `DisplayVendorID-610/*` 安裝到 `/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-610/`。將 `tools/macos/com.x1e.display-default.plist` 安裝為 `~/Library/LaunchAgents/com.x1e.display-default.plist`（預設 `--ensure 1440 810`）。目前僅暴露 `1440×810` 精確 2× HiDPI 與原生 `2880×1620` 1×；1× 模式可能需在「系統設定 > 顯示器 > 進階…」開啟「顯示所有解析度」。修改 override 後需登出再登入（或重新開機）生效。
+
 ### 遠端診斷
 
 在 macOS 啟用 Remote Login，之後可在本機 Terminal 或區域網路 SSH 用戶端取得日誌及執行唯讀診斷：
@@ -338,6 +342,12 @@ sudo /usr/local/libexec/x1e-camera-setup.sh
 ```bash
 sudo /usr/local/libexec/x1e-enable-remote.sh
 ```
+
+### 暫緩 / 預設建置未包含
+
+- **Apple Account / App Store 登入**：暫緩；目前版本未包含未合併的 `fix/apple-account-activation` 分支，SEP/OIC 限制仍在。
+- **USB4 / Thunderbolt 4**：已合併的上游驅動為可選功能（`X1E_USB4=1` 建置、`x1e-usb4=7` 開機參數），尚未在 ASUS 硬體驗證。
+- **上游新 Metal 前端功能**：AIR 編譯池、磁碟 pack 快取與 A740 blit 改動已合入原始碼，但尚未在 ASUS Linux GPU bundle 中重建/驗證；目前仍固定使用 v59 前端 + Photos XR 修補。
 
 ## 11. 還原與疑難排解
 

@@ -20,21 +20,23 @@
 | --- | :---: | --- |
 | GPU Native 进桌面 | ASUS 实测 | 默认第 1 项已进入桌面，图形加速工作 |
 | 32 GB 内存 | ASUS 实测 | 系统信息识别 32 GB |
-| 2880×1620 OLED 与显示模式 | ASUS 实测 | 物理面板 2880×1620@120；仅保留默认 1440×810 HiDPI（2880×1620 backing、精确 2×、120 Hz）与原生 2880×1620 1×；非整数缩放 1600×900 及非原生 1366×768/1280×720/2560×1440/2732×1536 档位已移除，此前 1920×1080/2K/4K 的移除保持不变 |
+| 2880×1620 OLED 与显示模式 | ASUS 实测 | 物理面板 2880×1620@120；仅保留两个模式：默认 1440×810 精确 2× HiDPI（2880×1620 backing、120 Hz）与原生 2880×1620 1×（不缩放，可能需在「系统设置 > 显示器 > 高级…」勾选「显示所有分辨率」）；非整数 1.8× 缩放 1600×900 会导致字体/字形失真，已移除，非原生 1366×768/1280×720/2560×1440/2732×1536 及此前 1920×1080/2K/4K 档位同样已移除；LaunchAgent 默认值为 `--ensure 1440 810` |
 | 可见设备名称与 CPU 品牌 | ASUS 实测 | “关于本机”大标题与系统信息“芯片”已显示 ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100；兼容性机型为无刘海的 MacBookPro17,1 |
 | 内部 NVMe p19/p20 启动 | ASUS 实测 | p19 APFS 根盘、p20 iSC；p1–p18 未移动 |
-| 键盘与指针 | ASUS 实测 | GENI I²C 流修复后基础键盘与指针可用；Fn/媒体键、亮度和音量键、键盘背光待修 |
+| 键盘与指针 | ASUS 实测 | GENI I²C 流修复后基础键盘与指针可用；触控板手势已手动验证正常；Fn 亮度/音量键与键盘背光已手动验证正常 |
 | TimeSync / clocksyncd | ASUS 实测 | WindowServer/TimeSync 正常初始化；联网后系统时间、时区与状态栏时间正确。冷启动通过 PMK8350 `RTC_RW` 计数 + UEFI `RTCInfo` 偏移只读获取时间（缺失/非法时回退 2026-12-02 UTC 固定基准） |
 | 电池健康 | ASUS 实测 | `system_profiler SPPowerDataType` 显示 `Condition: Normal`、`Maximum Capacity: 84%`、循环 54；`powerd` 可无写入错误地把 `02:battery-health` 写入易失 CHRP NVRAM 代理。跨启动持久化仍需 `IONVRAMController` |
 | Wi-Fi | ASUS 实测 | 可扫描并关联 5 GHz 网络；首次启动偶有 `en0`/radio 竞态，重启后恢复 |
 | 音频 | ASUS 实测 | 单 WSA 总线、2× WSA884x、GPIO12 复位与 2 声道已生效；CoreAudio 默认输入/输出可见（2 通道、48 kHz），扬声器实机有声，DMIC 自检通过 |
-| 摄像头 | ASUS 实测 | OV02C10 → CSIPHY4 → CSID0 → IFE0 实机取流正常；传感器 HFLIP/VFLIP 将画面校正 180°，本地预览正向 |
-| Photos / 壁纸设置 | ASUS 实测 | 上游 Photos Color XR 兼容层已在 Linux 按 ASUS 路径重建；macOS 27.2 `26B8125` 下照片浏览与更换壁纸已通过 |
-| USB-C×2 / USB-A×2 / TF | 已构建 | ASUS DWC3 拓扑已实现；完整外设回归未完成 |
+| 摄像头 | ASUS 实测 | OV02C10 → CSIPHY4 → CSID0 → IFE0 实机取流正常；传感器 HFLIP/VFLIP 将画面校正 180°，本地预览正向；X1E Camera CMIO 扩展已批准（`[activated enabled]`），`system_profiler SPCameraDataType` 列出 `X1E FaceTime HD Camera`（OV02C10），Photo Booth / AVFoundation 预览已于 2026-12-21 手动验证正常，`x1e-camsnap` 直采约 4 秒 ~60 帧（~15 fps，AE 正常）；FaceTime 本身尚未单独测试 |
+| Photos / 壁纸设置 | ASUS 实测 | Photos Color XR GPU bundle 已从合并后的源码树带 Photos XR 补丁重建（cdhash `86dcefdc66b3632cf8ff2edbb999cabf96f7aba2`），并安装到 p19 `/Library/GPUBundles/NativeAdrenoMetalV2.bundle`；trustcache 已更新，保留旧模块并仅加入新 CDHash；Photos 可启动并保持运行，图库缩略图视觉验证仍待完成 |
+| USB-C×2 / USB-A×2 / TF | 已构建 | ASUS DWC3 拓扑已实现；完整外设回归未完成；同步引入的可选 3 端口 USB4/Thunderbolt 4 驱动（`X1E_USB4=1`、启动参数 `x1e-usb4=7`）尚未在 ASUS 实机验证 |
 | ASUS 风扇/EC | 未移植 | 已禁用 Yoga EC 访问，未读取 ASUS 风扇 |
 | 隐私管理、定位、录屏权限 | ASUS 实测 | 移除对 `/usr/libexec/dasd` 的错误禁用后，隐私与安全性页面可直接打开，定位/录屏等权限项可管理 |
-| WorkBuddy、天气等 App | 部分处理 | Photos 与壁纸已通过；其余第三方/系统 App 待逐项回归 |
-| 蓝牙、睡眠/唤醒、外接显示 | 待验证 | 不在当前已确认主路径内 |
+| WorkBuddy、天气等 App | 部分处理 | Photos 可启动并保持运行；其余第三方/系统 App 待逐项回归 |
+| Apple Account / App Store 登录 | 暂缓 | 有意暂缓；当前构建不包含尚未合并的 `fix/apple-account-activation` 分支 |
+| 蓝牙 | 待解决 | 固件可加载，但控制器报告 `State: Off`、`Address: NULL`，`bluetoothd` 未打开 `/dev/cu.BLTH`；仍需传输层/HCI 绑定 |
+| 睡眠/唤醒、外接显示 | 待验证 | 不在当前已确认主路径内 |
 
 > [!NOTE]
 > `radio request failed: -19` 是系统第一次请求开启无线电时 `en0` 还没注册的启动竞态。驱动之后仍会打印 `radio on applied` 并进入 stage 4；它不是 Wi‑Fi 硬件已损坏的证据。
@@ -45,11 +47,13 @@
 
 2026-12-21 的热重启启动修复：Ubuntu 通过一次性 `BootNext` 热重启进入 macOS 时，DWC_usb3 控制器 `usb-host-tf` 偶发卡在 `AppleUSBXHCI::start`。`X1EUsbXhci` 现在在移交前执行 halt + HCRST（校验 HCRST 与 USBSTS.CNR 清零），对 `GSNPSID` 为 `0x5533` 的 DWC_usb3 核心补做 `GCTL` core soft reset，并修复轮询中断在 AppleUSBXHCI 反注册/重注册窗口提前清掉 `IMAN.IP` 的竞态；若 `start` 超时，看门狗会把控制器寄存器状态写入 p20 日志环。该构建（KC SHA-256 `3a4ad67f83aab487486369938eb53ee6869be8b2ab6725dd4fe28be2f22cf20b`）已在 ASUS 实测：Ubuntu 热重启后进入 macOS 桌面并可 SSH 登录。
 
+2026-12-21 的上游同步：将 `sqlsec/Snapdragon-Hackintosh` 的 `c0d3d98`（新增 35 个提交）合并到本地 `dev`；据此构建的 KC SHA-256 为 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`，已在 ASUS 实机启动验证。本次同步带来可选的 3 端口 USB4/Thunderbolt 4 驱动（`X1E_USB4=1`，启动参数 `x1e-usb4=7`）、圆角工具，以及上游 Metal AIR 编译器 pool/pack cache/A740 blit 改动；USB4 与这些新 Metal 功能均未在 ASUS 实机验证，新的上游用户态 Metal 前端功能也尚未在 ASUS Linux GPU bundle 中重建/验证，当前 ASUS bundle 重建仍使用固定的 v59 前端加 Photos XR 补丁。
+
 ## 2. ASUS 与上游 Yoga 的硬件差异
 
 | 子系统 | ASUS S5507QAD | 上游 Yoga Slim 7x |
 | --- | --- | --- |
-| 面板 | 2880×1620，340×190 mm，无刘海、无触控；仅提供默认 1440×810 精确 2× HiDPI 与原生 2880×1620 1× | 2944×1840，90 Hz，有触控与刘海 |
+| 面板 | 2880×1620，340×190 mm，无刘海、无触控；仅提供默认 1440×810 精确 2× HiDPI 与原生 2880×1620 1×（原生模式可能需勾选「显示所有分辨率」） | 2944×1840，90 Hz，有触控与刘海 |
 | 键盘 | GENI `0x00B94000`，地址 `0x3A`，0B05:4543，HID report `0x36/0x37` | GENI `0x00B80000`，048D:8987，`0x32/0x33` |
 | 触控板 | GENI `0x00B80000`，地址 `0x15`，093A:3016，desc reg `0x01` | 同总线，地址 `0x2C`，desc reg `0x20` |
 | 触摸屏 | 本 SKU 没有，ADT 不生成节点 | Goodix 27C6:0123 |
@@ -209,16 +213,16 @@ ASUS 的 aarch64 Ubuntu 使用 DVM 原生 `toolchains/linux-aarch64`；EDK2 `Gen
 
 ### 音频、Wi-Fi 与相机
 
-- **上游同步基线**：参考 `sqlsec/Snapdragon-Hackintosh` 的 `5057ceb`。本 fork 直接沿用其 HID 锁序修复、Metal 前端提交/回调修复、Adreno CP 修复以及电池/SMC 脚本；音频、显示和相机则保留上游实现，同时把 ASUS 的硬件差异隔离在机器配置宏中，避免维护一份分叉协议栈。
+- **上游同步基线**：`sqlsec/Snapdragon-Hackintosh` 的 `c0d3d98`（35 个新提交已合并到本地 `dev`；ASUS 启动验证 KC SHA-256 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`）。本 fork 沿用其 HID 锁序修复、Metal 前端提交/回调修复、Adreno CP 修复、电池/SMC 脚本、可选的 3 端口 USB4/Thunderbolt 4 驱动（`X1E_USB4=1`、启动参数 `x1e-usb4=7`）、圆角工具以及 Metal AIR 编译器 pool/pack cache/A740 blit 改动；USB4 与新的上游用户态 Metal 前端功能尚未在 ASUS 实机验证，ASUS GPU bundle 重建仍使用固定的 v59 前端加 Photos XR 补丁。音频、显示和相机则保留上游实现，同时把 ASUS 的硬件差异隔离在机器配置宏中，避免维护一份分叉协议栈。
 - **已按 ASUS 适配并纳入 KC 的模块**：`X1ECamera` 使用 OV02C10、CSIPHY4、完整 CSID0→IFE0 路径、单个 2.8 V 供电轨，并移除 Yoga 的机械快门/LED 假设；ASUS 模组相对 Yoga 旋转 180°，驱动在传感器内同时启用 HFLIP/VFLIP（`XWin=2/YWin=2/0x3820=0xB0`），因此预览、CMIO 与 AVFoundation 共用正确方向且 Bayer 相位不变。宿主测试在 Yoga 与 ASUS 配置下均为 `30/30 passed`。相机作为最后一个 native fileset；地址由确定性槽位分配器决定，不再要求与历史构建逐地址一致。默认 GPU 启动项启用 `x1e-camera=3`，CPU 回退项不启用相机，保留安全恢复入口。
-- **已移植的 Photos/壁纸兼容层**：上游 Photos Color XR 补丁已适配当前 ASUS 前端并在 Linux 重建为独立 GPU bundle；当前 `26B8125` 与上游 `26C60` 都会启用受限 XR 路径，并以 CDHash 配套更新 trustcache，其他系统构建自动回退原路径。
+- **已移植的 Photos/壁纸兼容层**：上游 Photos Color XR 补丁已适配固定 v59 的 ASUS 前端，并在 Linux 从合并后的源码树重建为独立 GPU bundle（cdhash `86dcefdc66b3632cf8ff2edbb999cabf96f7aba2`），安装到 p19 `/Library/GPUBundles/NativeAdrenoMetalV2.bundle`；trustcache 已更新，保留旧模块并仅加入新 CDHash。当前 `26B8125` 与上游 `26C60` 都会启用受限 XR 路径，其他系统构建自动回退原路径。Photos 可启动并保持运行，图库缩略图视觉验证仍待完成。
 - **暂缓引入的上游项**：Hexagon NPU/CDSP 仅在上游 `26C60`/27.3 构建中启用，当前 `26B8125` 不适用；26C60 实验内核配置和只适用于 Yoga 面板的 Dynamic Island/90 Hz 代码也暂缓。上游 `0047-dev-no-assertions` 在 ASUS 上两次进入 launchd 阶段后停滞，补丁保留在仓库中但默认不启用，需单独回归后再决定。
 - `tools/stage5-wifi/build-supplicant-macos.sh`：在 Linux 交叉编译 macOS arm64 `wpa_supplicant`，并随 addon 提供离线安装脚本。
 - `tools/stage1-kc/native-audio/hal/build-hal-linux.sh`：在 Linux 构建 universal `arm64 + arm64e` 的 `X1EAudio.driver`，并生成带 `Info.plist`/`CodeResources` 专用槽的 ad-hoc CodeDirectory。
 - `tools/stage5-camera/build-macos.sh` 与 `cmio/build.sh`：在 Linux 交叉编译相机工具、查看器和 CMIO 扩展。
 - 目标 macOS 内的 `codesign` 仅用于本机 ad-hoc 签名和系统扩展激活；不需要第二台 Mac。
 
-音频 HAL 的 Linux 交叉构建已补上 `arm64e` slice，并修正了尾页哈希规则：XNU 与 Apple `codesign` 对最后一个不足一页的页只校验 `codeLimit` 以内的实际字节，不会先补零。实机已确认扬声器、摄像头的本地取流和 180° 方向校正；Photos 与壁纸兼容层也已在 `26B8125` 上通过验证。
+音频 HAL 的 Linux 交叉构建已补上 `arm64e` slice，并修正了尾页哈希规则：XNU 与 Apple `codesign` 对最后一个不足一页的页只校验 `codeLimit` 以内的实际字节，不会先补零。实机已确认扬声器、摄像头的本地取流和 180° 方向校正；Photos XR bundle 在 `26B8125` 上可启动并保持运行，图库缩略图视觉验证仍待完成。
 
 ## KC 布局与结构校验
 
@@ -291,7 +295,8 @@ Linux 文件系统；这用于故障恢复，不是要求新旧构建地址逐�
 
 ## 下一步优先级
 
-1. 修复 Fn/媒体键、屏幕亮度、音量和键盘背光控制。
-2. 完成 BLE、睡眠/唤醒、USB-C×2、USB-A×2、TF、风扇/EC 回归，并建立 ASUS 自己的性能与流畅度基线。
-3. 接入 PMK8350 RTC/UEFI `RTCInfo`，补齐无网络冷启动时的持久硬件时间。
-4. 继续排查 WorkBuddy、天气等剩余应用的启动异常，并补做 Photo Booth/FaceTime 的 CMIO 回归。
+1. 打通蓝牙传输层/HCI 绑定（控制器 `State: Off`、`Address: NULL`，`bluetoothd` 未打开 `/dev/cu.BLTH`），完成睡眠/唤醒、USB-C×2、USB-A×2、TF 与 DP 回归，并移植 ASUS EC/风扇遥测。
+2. 排查麦克风零输入与关机卡住问题，并建立 `swap_wait` 与 ASUS 性能/流畅度基线。
+3. 实现 `IONVRAMController`，补齐跨启动 NVRAM 持久化（含电池健康）。
+4. 在 ASUS Linux GPU bundle 中移植并验证上游用户态 Metal 前端功能（AIR 编译器 pool/pack cache/A740 blit），完成 Photos 图库缩略图验证并单独验证 FaceTime；继续排查 WorkBuddy、天气等剩余应用的启动异常。
+5. Apple Account / App Store 登录继续有意暂缓（尚未合并的 `fix/apple-account-activation` 分支不在当前构建中）。
