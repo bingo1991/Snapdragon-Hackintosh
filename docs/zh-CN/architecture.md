@@ -52,7 +52,7 @@ UniXNU 菜单保留：
 | 目录 | 驱动 | ASUS 状态 |
 | --- | --- | --- |
 | `native-nvme/` | X1ENVMeBlock | 实测：p19 APFS、p20 iSC、写白名单与日志环 |
-| `native-display/` | X1EGopDisplay | 实测：无刘海并进入桌面；默认 1440×810 精确 2× HiDPI@120 已通过；可选 1600×900 可能因非整数缩放出现字形异常 |
+| `native-display/` | X1EGopDisplay | 实测：无刘海并进入桌面；默认 1440×810 精确 2× HiDPI@120 已通过；仅暴露精确 2× 与原生 2880×1620 1× 档位 |
 | `native-gpu/` | X1EAdreno* + NativeAdrenoMetalV2 | 实测：GPU Native 桌面与图形加速；Linux 重建的 Photos Color XR bundle 支持照片与 WindowServer |
 | `native-input/` | X1EI2CHID | 实测：ASUS 基础键盘/指针可用；Fn/媒体键、亮度/音量和键盘背光待修 |
 | `native-usb/` | X1EUsbXhci | 已实现 ASUS 拓扑，完整外设回归待验 |

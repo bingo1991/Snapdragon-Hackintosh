@@ -66,7 +66,7 @@ Legend: **measured** = verified on ASUS hardware; **built/simulated** = compiled
 | Oryon CPU, 12 cores in 3 clusters | Measured | Reaches macOS user space and WindowServer |
 | Adreno X1-85 native GPU boot | Measured | Default entry 1 reaches the desktop with graphics acceleration |
 | 32 GB memory | Measured | System Information reports 32 GB |
-| 2880×1620 OLED and display modes | Measured | Physical 2880×1620@120 panel; default 1600×900 HiDPI (3200×1800 backing, 60 fps cadence), plus native 1440×810@120 and 1366×768/1280×720/1152×648/1024×576; 1920×1080, 2K and 4K modes were removed |
+| 2880×1620 OLED and display modes | Measured | Physical 2880×1620@120 panel; default 1440×810 exact 2× HiDPI (2880×1620 backing, 120 Hz), plus native 2880×1620 1×; non-integer 1600×900 and other non-native modes were removed |
 | Visible device/CPU branding | Measured | The About This Mac title and System Information Chip field show ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100; the compatibility model is the notch-free MacBookPro17,1 |
 | Keyboard and basic pointer input | Measured | GENI I²C streaming fix makes the ASUS 0B05:4543 keyboard and pointer usable; Fn/media keys, brightness/volume and keyboard backlight remain broken |
 | Internal NVMe APFS/iSC boot | Measured | p19 root and p20 iSC/log ring; p1–p18 untouched |

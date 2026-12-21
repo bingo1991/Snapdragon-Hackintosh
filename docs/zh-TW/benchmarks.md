@@ -2,7 +2,7 @@
 
 [简体中文](../zh-CN/benchmarks.md) · **繁體中文** · [English](../en/benchmarks.md)
 
-本頁保留上游 **Lenovo Yoga Slim 7x** 的效能紀錄與測試方法，供 ASUS Vivobook S 15 移植做回歸參考。歷史成績**不是 ASUS 實測結果**；ASUS 預設 1440×810 精確 2× HiDPI@120 路徑已可用（1600×900 可選），但尚未發布自己的 GPU 基準成績，不能用 Yoga 的 90 Hz 成績代替。ASUS 改動必須在 ASUS 上重新量測並附前後對比（見 [CONTRIBUTING.zh-TW.md](../../CONTRIBUTING.zh-TW.md)）。
+本頁保留上游 **Lenovo Yoga Slim 7x** 的效能紀錄與測試方法，供 ASUS Vivobook S 15 移植做回歸參考。歷史成績**不是 ASUS 實測結果**；ASUS 預設 1440×810 精確 2× HiDPI@120 路徑已可用（同時保留原生 2880×1620 1×），但尚未發布自己的 GPU 基準成績，不能用 Yoga 的 90 Hz 成績代替。ASUS 改動必須在 ASUS 上重新量測並附前後對比（見 [CONTRIBUTING.zh-TW.md](../../CONTRIBUTING.zh-TW.md)）。
 
 ## 主線歷史最高成績（截至 2026-12-19，macOS 27.3 26C60）
 
