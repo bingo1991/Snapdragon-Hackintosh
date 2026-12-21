@@ -1,0 +1,10 @@
+--- a/ArmDTPlatform/ArmDTPlatform.cpp
++++ b/ArmDTPlatform/ArmDTPlatform.cpp
+@@ -54,7 +54,7 @@
+ const char *ArmDTPlatform::excludeList (void)
+ {
+-  return "()";
++  return "('options')"; // keep IODTNVRAM canonical at /options (powerd battery-health NVRAM)
+ }
+ 
+ bool ArmDTPlatform::hasNVRAMProxy (IOService *provider)

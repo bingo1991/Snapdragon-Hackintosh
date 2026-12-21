@@ -4,7 +4,7 @@
 
 本頁保留上游 **Lenovo Yoga Slim 7x** 的效能紀錄與測試方法，供 ASUS Vivobook S 15 移植做回歸參考。歷史成績**不是 ASUS 實測結果**；ASUS 預設 1600×900 60 fps 路徑已可用，但尚未發布自己的 GPU 基準成績，不能用 Yoga 的 90 Hz 成績代替。ASUS 改動必須在 ASUS 上重新量測並附前後對比（見 [CONTRIBUTING.zh-TW.md](../../CONTRIBUTING.zh-TW.md)）。
 
-## 主線歷史最高成績（截至 2026-12-18，macOS 27.3 26C60）
+## 主線歷史最高成績（截至 2026-12-19，macOS 27.3 26C60）
 
 上游參考測試機：Lenovo Yoga Slim 7x 83ED，X1E-78-100，32 GB LPDDR5X-8448，接交流電源，90 Hz。
 
@@ -26,13 +26,22 @@ CPU 成績實測於 12 月 12 日；純 GPU 最高成績為 12 月 14 日不同�
 
 在[重建核心後的單輪對照](npu.md#kernel-ab)中，候選版純 GPU → NPU 協同為 **20,689 → 22,671 (+9.58%)**。原有自動啟動設定曾出現意外重新啟動。改用[延後啟動並檢查裝置狀態](npu.md#startup-retest)後連續通過 3 次啟動。三輪套件的同緩衝區派送中位耗時（DCVS）為 1.50 → 1.45 ms，底層重設原因未確認。
 
+<a id="dec19"></a>
+
+### 12 月 19 日實機進度
+
+- **照片（Photos XR）與 Color LCD 色彩描述檔**：修復 Color LCD 下零平面 554 路徑的「所有照片 / 月 / 年」圖庫格狀檢視縮圖空白（先發布線性收據再喚醒、依批次限定實際寫者並觸發圖庫切層，搭配 ARM64 NEON 554 寫回 ~2.2–2.4 ms）。在 26C60 完成 TRACE 版與正式版各 3 次冷啟動、30 次圖庫往返、單張檢視、編輯及完整 HDR 開關實測，GPU 重設 `0`。預設仍為 `X1E_PHOTOS_XR=0`（實體螢幕短幀閃爍與 HDR 色準仍建議目視核對）。詳見 [Photos XR 說明](../../tools/stage4-native-metal/photos/README.zh-TW.md)。
+- **靈動島與矮選單列（`compact_menubar.py`）**：原位替換本機 `SystemAppearance.bundle/Contents/Resources/Assets.car` 中的 `Eraserhead_1986` 向量圖，選單列由 `45 pt` 降至 `35 pt` 並保留活躍靈動島（`57×28 pt`、離頂 `4 pt`），不改可執行檔、無需重建信任快取（見[安裝教學 §6.3](install.md#compact-menubar)）。
+- **USB4 / Thunderbolt 4（實驗里程碑，尚未合入日用 KC）**：完成 Port 0/1/2 三埠 Host Router 冷啟動（10,000 次控制讀 0 錯，系統資訊顯示 `Qualcomm 0x05C6:0x0938`）、根治 CL0 硬重設、與 M1 Max MacBook Pro 完成雙向 XDomain 發現（列舉 `Qualcomm / Yoga Slim 7x` 與 `Internet Protocol`）及 ThunderboltIP 網路橋接 `en5`（雙向 `ping` 10/10 0% 遺失，64 MiB TCP Yoga→Mac 實測 **380.13 MiB/s / 3.189 Gbps**）。Mac→Yoga 方向 RX 4096 B TSO 分片截斷、x2 20 Gb/s Bonding、PCIe/USB3/DP 通道及動態熱插拔仍在推進中。
+- **社群修復（`6ba03ad`，`#21/#22/#23/#24`）**：`mockfs` 型別號改為 `24`（`vfs.generic.maxtypenum` `1836016492 → 29`，`lsvfs 0.00s`）、6 處 SMMU GR0 `TLBIALLNSNH` 偏移修正（`0x78 → 0x68`）、ELAN `0x04f3:0x3303` 觸控板支援與 `SnapI2CHID` 葉鎖保護環形佇列加固。已於 83ED `26C60` 實機驗收通過（三看門狗與 GPU 重設為 `0`，零新增當機）。
+
 <a id="dec18"></a>
 
 ### 12 月 18 日實機進度
 
 - **Hexagon NPU**：`Live Text` K1B 端到端中位數降至 **630 ms**；`Super Resolution` 整圖卸載至 NPU 提速 **2.4x**；`Face Tracking` 啟用 VTCM 分塊後達 **21.6 ms**；Metal 計算路徑在顯式開啟 `NM_V2_NPU_OFFLOAD=1` 時 Geekbench 7 Metal 達 **22,418**（同時保留純 GPU 峰值 `20,999` 作為無 NPU 基準）。
 - **顯示與色彩描述檔**：修正內建螢幕 `SPDisplays` 報告；合入照片/Color XR 擴展格式與像素路徑修復（PR #10，`b7acd86`）；修正 `&BGA` BPE 相容（`4 / 1 / 1024`）及 10-bit 模式校驗（Issue #15）。
-- **SMC 與開發核心最佳化**：`X1EAppleSmc` 補齊 type-0 與 `0xa8` 列舉，用戶端拒絕計數由 `1,928` 降至 **`0`**，`PerfPowerServices` 維持 `0.0%` CPU；選用修補 `0043-x1e-dev-no-assertions.patch`（`XNU_ASSERTIONS=0`，參考 `AFK-surf/xnulinux#203`）3 輪中位數對比：`open_close_50k` **-28.0%**、`spawn_true_200` **-22.0%**、`mmap_fault_64k_2k` **-19.2%**、`ioreg_smc_25` **-19.0%**。
+- **SMC 與開發核心最佳化**：`X1EAppleSmc` 補齊 type-0 與 `0xa8` 列舉，用戶端拒絕計數由 `1,928` 降至 **`0`**，`PerfPowerServices` 維持 `0.0%` CPU；選用修補 `0047-x1e-dev-no-assertions.patch`（`XNU_ASSERTIONS=0`，參考 `AFK-surf/xnulinux#203`）3 輪中位數對比：`open_close_50k` **-28.0%**、`spawn_true_200` **-22.0%**、`mmap_fault_64k_2k` **-19.2%**、`ioreg_smc_25` **-19.0%**。
 - **社群 PR 與穩定性**：合入 `SnapI2CHID` 鎖序修復（PR #17，`af212fd`）、Metal 命令提交最佳化（PR #20，`82c86c3`）、GPU 搶占逾時恢復與 fence 故障計數修正（Issue #15）、`FairPlayIOKit` KC 保留（Issue #16）及 `ath12k` clang 自動回退（Issue #15），均已在 `565` 實機驗證。
 
 <a id="dec16"></a>

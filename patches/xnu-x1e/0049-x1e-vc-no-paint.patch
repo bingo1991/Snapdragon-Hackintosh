@@ -1,0 +1,42 @@
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -159,6 +159,7 @@
+ static uint32_t vc_text_scale = 1;
+ static uint32_t vc_cell_width = ISO_CHAR_WIDTH;
+ static uint32_t vc_cell_height = ISO_CHAR_HEIGHT;
++static bool vc_no_paint = FALSE;
+ #endif
+ 
+ 
+@@ -1243,6 +1244,11 @@
+ void
+ vcputc_options(char c, __unused bool poll)
+ {
++#if defined(BCM2837)
++	if (vc_no_paint) {
++		return;
++	}
++#endif
+ 	if (boot_progress_active()) { boot_progress_putc(c); return; }
+ 	if (gc_initialized && gc_enabled) {
+ 		VCPUTC_LOCK_LOCK();
+@@ -1281,7 +1287,7 @@
+ vcputc(char c)
+ {
+ #if defined(BCM2837)
+-	x1e_klog_putc(c);
++	if (!vc_no_paint) x1e_klog_putc(c);
+ #endif
+ 	vcputc_options(c, false);
+ }
+@@ -2931,6 +2937,10 @@
+ 	vc_text_scale = scale;
+ 	vc_cell_width = ISO_CHAR_WIDTH * vc_text_scale;
+ 	vc_cell_height = ISO_CHAR_HEIGHT * vc_text_scale;
++	uint32_t no_paint = 0;
++	if (PE_parse_boot_argn("vc-no-paint", &no_paint, sizeof(no_paint)) && no_paint) {
++		vc_no_paint = TRUE;
++	}
+ 	vinfo.v_rows = vinfo.v_height / vc_cell_height;
+ 	vinfo.v_columns = vinfo.v_width / vc_cell_width;
+ #else

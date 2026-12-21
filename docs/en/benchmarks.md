@@ -4,7 +4,7 @@
 
 This page preserves upstream **Lenovo Yoga Slim 7x** measurements and the test method as a regression reference for the ASUS Vivobook S 15 port. The historical scores here are **not ASUS measurements**. The ASUS 1600×900 60 fps path works, but no ASUS GPU benchmark series has been published yet; Yoga's 90 Hz scores must not be substituted. New ASUS PRs must be measured on ASUS and include before/after results (see [CONTRIBUTING.en.md](../../CONTRIBUTING.en.md)).
 
-## Mainline best results (as of 2026-12-18, macOS 27.3 26C60)
+## Mainline best results (as of 2026-12-19, macOS 27.3 26C60)
 
 Upstream reference machine: Lenovo Yoga Slim 7x 83ED, X1E-78-100, 32 GB LPDDR5X-8448, on AC power, 90 Hz.
 
@@ -26,13 +26,22 @@ The [branch retest](npu.md#retest) used three alternating pairs on one bundle. M
 
 In the [single run with rebuilt kernels](npu.md#kernel-ab), the candidate scored **20,689 → 22,671 (+9.58%)** on Metal (GPU only → NPU assisted). Unexpected restarts occurred with the old startup jobs. [Delayed startup and readiness checks](npu.md#startup-retest) passed three consecutive boots. Median same-buffer dispatch time with DCVS was 1.50 → 1.45 ms across three suite runs. The underlying reset cause is unknown.
 
+<a id="dec19"></a>
+
+### Hardware results from December 19
+
+- **Photos (XR) and Color LCD compatibility**. Fixed blank All Photos / Months / Years thumbnails on the zero-plane 554 path under Color LCD (publish the linear receipt before scheduling, restrict writers per batch, trigger the gallery scan, and speed up ARM64 NEON 554 writeback to ~2.2–2.4 ms). On 26C60, both the trace and release builds passed three cold starts, 30 Library/Collections round trips, single-asset viewing, edit, and full HDR toggle with `0` GPU resets. `X1E_PHOTOS_XR=0` remains the default; please visually verify short-frame flicker and HDR color accuracy on the physical OLED panel. See [Photos XR notes](../../tools/stage4-native-metal/photos/README.en.md).
+- **Compact menu bar with Dynamic Island (`compact_menubar.py`)**. Patches the `Eraserhead_1986` vector shape in the user's own `SystemAppearance.bundle/Contents/Resources/Assets.car` in place, lowering the menu bar from `45 pt` to `35 pt` while keeping the active Dynamic Island (`57×28 pt`, `4 pt` below the top edge). No executables or trust cache changes are needed (see [install guide §6.3](install.md#compact-menubar)).
+- **Thunderbolt / USB4 (experimental milestone, not yet in the daily KC)**. Completed cold boot of all three Host Routers (10,000 control reads with 0 errors; System Information shows `Qualcomm 0x05C6:0x0938`), eliminated CL0 hard resets, achieved bidirectional XDomain discovery with an M1 Max MacBook Pro (enumerating `Qualcomm / Yoga Slim 7x` and `Internet Protocol`), and brought up the ThunderboltIP bridge `en5` (`ping` 10/10 0% loss; 64 MiB TCP Yoga→Mac **380.13 MiB/s / 3.189 Gbps**). Mac→Yoga RX 4096 B TSO fragment reassembly, x2 20 Gb/s bonding, PCIe/USB3/DP tunneling, and dynamic hot-plug remain in progress.
+- **Community fixes (`6ba03ad`, `#21/#22/#23/#24`)**. Lowered `FT_MOCKFS` to `24` (`vfs.generic.maxtypenum` `1836016492 → 29`, `lsvfs` `0.00s`), fixed 6 SMMU GR0 `TLBIALLNSNH` offsets (`0x78 → 0x68`), added ELAN `0x04f3:0x3303` touchpad descriptor support, and hardened `SnapI2CHID` with the leaf-locked `SnapHIDReportQueue` ring buffer. Verified on 83ED `26C60` with zero watchdogs, zero GPU resets, and zero new crashes.
+
 <a id="dec18"></a>
 
 ### Hardware results from December 18
 
 - **Hexagon NPU**. `Live Text` K1B median dropped to **630 ms**; `Super Resolution` whole-graph NPU offload ran **2.4x** faster; `Face Tracking` reached **21.6 ms** with VTCM tiling; opt-in `NM_V2_NPU_OFFLOAD=1` lifted Geekbench 7 Metal to **22,418**, while the pure-GPU peak (**20,999**) remains tracked separately as the no-NPU baseline.
 - **Display and color profile**. Fixed built-in `SPDisplays` reporting; merged Photos/Color XR extended-range pixel fixes (PR #10, `b7acd86`); fixed `&BGA` BPE (`4 / 1 / 1024`) and 10-bit digital-out validation (Issue #15).
-- **SMC and kernel assertions**. `X1EAppleSmc` added type-0 and `0xa8` enumeration (`X1EAppleSmcRefusedClients` `1,928 → 0`, `PerfPowerServices` steady at `0.0%` CPU); optional `0043-x1e-dev-no-assertions.patch` (`XNU_ASSERTIONS=0`, inspired by `AFK-surf/xnulinux#203`) yielded 3-run median gains of **-28.0%** on `open_close_50k`, **-22.0%** on `spawn_true_200`, **-19.2%** on `mmap_fault_64k_2k`, and **-19.0%** on `ioreg_smc_25`.
+- **SMC and kernel assertions**. `X1EAppleSmc` added type-0 and `0xa8` enumeration (`X1EAppleSmcRefusedClients` `1,928 → 0`, `PerfPowerServices` steady at `0.0%` CPU); optional `0047-x1e-dev-no-assertions.patch` (`XNU_ASSERTIONS=0`, inspired by `AFK-surf/xnulinux#203`) yielded 3-run median gains of **-28.0%** on `open_close_50k`, **-22.0%** on `spawn_true_200`, **-19.2%** on `mmap_fault_64k_2k`, and **-19.0%** on `ioreg_smc_25`.
 - **Community PRs and stability**. Merged `SnapI2CHID` lock-ordering fix (PR #17, `af212fd`), Metal submit optimization (PR #20, `82c86c3`), GPU preemption timeout recovery and fence fault accounting fix (Issue #15), `FairPlayIOKit` KC keep (Issue #16), and `ath12k` clang fallback (Issue #15), all verified on build `565`.
 
 <a id="dec16"></a>

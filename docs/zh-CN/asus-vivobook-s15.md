@@ -2,7 +2,7 @@
 
 **简体中文** · [繁體中文](../zh-TW/asus-vivobook-s15.md) · [English](../en/asus-vivobook-s15.md)
 
-状态日期：2026-12-19。目标机：**ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / 无触摸屏 / 主动散热**。
+状态日期：2026-12-21。目标机：**ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / 无触摸屏 / 主动散热**。
 
 本分支的核心优化点是：**从系统盘构造到用户态构建都不依赖额外的 Apple Silicon Mac**。本页只把在 ASUS 或 Linux 宿主上验证过的结果标为“实测”，把“已构建/宿主模拟通过”和“未移植”明确区分开。
 
@@ -24,7 +24,8 @@
 | 可见设备名称与 CPU 品牌 | ASUS 实测 | “关于本机”大标题与系统信息“芯片”已显示 ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100；兼容性机型为无刘海的 MacBookPro17,1 |
 | 内部 NVMe p19/p20 启动 | ASUS 实测 | p19 APFS 根盘、p20 iSC；p1–p18 未移动 |
 | 键盘与指针 | ASUS 实测 | GENI I²C 流修复后基础键盘与指针可用；Fn/媒体键、亮度和音量键、键盘背光待修 |
-| TimeSync / clocksyncd | ASUS 实测 | WindowServer/TimeSync 正常初始化；联网后系统时间、时区与状态栏时间正确。硬件 RTC 的冷启动持久时间仍未接入 |
+| TimeSync / clocksyncd | ASUS 实测 | WindowServer/TimeSync 正常初始化；联网后系统时间、时区与状态栏时间正确。冷启动通过 PMK8350 `RTC_RW` 计数 + UEFI `RTCInfo` 偏移只读获取时间（缺失/非法时回退 2026-12-02 UTC 固定基准） |
+| 电池健康 | ASUS 实测 | `system_profiler SPPowerDataType` 显示 `Condition: Normal`、`Maximum Capacity: 84%`、循环 54；`powerd` 可无写入错误地把 `02:battery-health` 写入易失 CHRP NVRAM 代理。跨启动持久化仍需 `IONVRAMController` |
 | Wi-Fi | ASUS 实测 | 可扫描并关联 5 GHz 网络；首次启动偶有 `en0`/radio 竞态，重启后恢复 |
 | 音频 | ASUS 实测 | 单 WSA 总线、2× WSA884x、GPIO12 复位与 2 声道已生效；CoreAudio 默认输入/输出可见（2 通道、48 kHz），扬声器实机有声，DMIC 自检通过 |
 | 摄像头 | ASUS 实测 | OV02C10 → CSIPHY4 → CSID0 → IFE0 实机取流正常；传感器 HFLIP/VFLIP 将画面校正 180°，本地预览正向 |
@@ -38,7 +39,11 @@
 > [!NOTE]
 > `radio request failed: -19` 是系统第一次请求开启无线电时 `en0` 还没注册的启动竞态。驱动之后仍会打印 `radio on applied` 并进入 stage 4；它不是 Wi‑Fi 硬件已损坏的证据。
 
-2026-12-19 的关键启动修复：`timesync_local=0` 已让 `IOTimeSyncClockManager` 完成注册，但 `MacBookPro17,1` 的 `target-type=J293` 会被 Apple `IOgPTPPlugin` 映射到不存在的 `PMU tdev7` HID 温度传感器，导致 `IOTimeSyncgPTPManager::start` 中止。构建时清空该机型的 `TemperatureSensor` 映射后，gPTP/clocksyncd 正常注册并进入桌面；联网后 macOS 会校正日期、时区与状态栏时间。当前 `ArmDTPlatform` 仍使用固定启动基准，PMK8350 RTC/UEFI `RTCInfo` 的冷启动持久读取尚未接入。
+2026-12-19 的关键启动修复：`timesync_local=0` 已让 `IOTimeSyncClockManager` 完成注册，但 `MacBookPro17,1` 的 `target-type=J293` 会被 Apple `IOgPTPPlugin` 映射到不存在的 `PMU tdev7` HID 温度传感器，导致 `IOTimeSyncgPTPManager::start` 中止。构建时清空该机型的 `TemperatureSensor` 映射后，gPTP/clocksyncd 正常注册并进入桌面；联网后 macOS 会校正日期、时区与状态栏时间。
+
+2026-12-21 的 RTC、电池健康与文字控制台修复：`ArmDTPlatform::getGMTTimeOfDay()` 现在通过只读 PMK8350 `RTC_RW` 计数 + `x1e-rtc-offset=` 指定的 UEFI `RTCInfo` 偏移获取时间（p20 实测：APID 51，count + 1785720245 得到正确 UTC；缺失或非法时回退 2026-12-02 UTC 固定基准）。电池健康改用 `ArmDTPlatform::excludeList() = "('options')"`，让 `IODeviceTree:/options` 唯一解析为 `IODTNVRAM` 而不再被 `IOPlatformDevice` 遮蔽；`AppleSmartBatteryPack` 在同步注册前发布完整 `BatteryData`（`FullyCharged`、`Temperature`/`VirtualTemperature`、`StateOfCharge`、`FullChargeCapacity`、`AppleRawCurrentCapacity`、`InstantAmperage`、`AvgTimeToEmpty`）并设置 `BankCount=0`。ASUS 实测（KC SHA-256 `9c8cab161f1f13d0a919bb7679e23f4ce284abd9c1866d9cad191df0c4fd1e26`）：`system_profiler SPPowerDataType` 显示 `Condition: Normal`、`Maximum Capacity: 84%`（循环 54），`powerd` 可无错误写入易失 CHRP NVRAM 代理中的 `battery-health`；跨启动持久化仍需要 `IONVRAMController`。另外，XNU 补丁 `0049-x1e-vc-no-paint.patch` 与 `vc-no-paint=1` 保留 p20 日志环但跳过 framebuffer 文字绘制，避免 verbose 控制台绘制卡死；同时移除了在关中断上下文运行的 XHCI 寄存器钩子中的调试 `IOLog`。
+
+2026-12-21 的热重启启动修复：Ubuntu 通过一次性 `BootNext` 热重启进入 macOS 时，DWC_usb3 控制器 `usb-host-tf` 偶发卡在 `AppleUSBXHCI::start`。`X1EUsbXhci` 现在在移交前执行 halt + HCRST（校验 HCRST 与 USBSTS.CNR 清零），对 `GSNPSID` 为 `0x5533` 的 DWC_usb3 核心补做 `GCTL` core soft reset，并修复轮询中断在 AppleUSBXHCI 反注册/重注册窗口提前清掉 `IMAN.IP` 的竞态；若 `start` 超时，看门狗会把控制器寄存器状态写入 p20 日志环。该构建（KC SHA-256 `3a4ad67f83aab487486369938eb53ee6869be8b2ab6725dd4fe28be2f22cf20b`）已在 ASUS 实测：Ubuntu 热重启后进入 macOS 桌面并可 SSH 登录。
 
 ## 2. ASUS 与上游 Yoga 的硬件差异
 

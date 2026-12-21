@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -37,6 +38,10 @@ def run(argv: list[str | Path], **kwargs) -> subprocess.CompletedProcess:
 
 
 def main() -> None:
+    trace_raw = os.environ.get("X1E_PHOTOS_XR_TRACE", "0")
+    if trace_raw not in ("0", "1"):
+        raise SystemExit("X1E_PHOTOS_XR_TRACE must be 0 or 1")
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--native-root", type=Path, default=DEFAULT_NATIVE)
     parser.add_argument("--sdk", type=Path, default=DEFAULT_SDK)
@@ -120,6 +125,7 @@ def main() -> None:
             "-fPIC",
             "-fstack-protector-strong",
             "-std=c++20",
+            f"-DX1E_PHOTOS_XR_TRACE={trace_raw}",
             "-fobjc-arc",
             "-Wno-deprecated-declarations",
             "-I",
@@ -181,6 +187,7 @@ def main() -> None:
     )
     print(f"BUILT_BUNDLE={bundle}")
     print(f"PHOTOS_XR={'1' if args.photos_xr else '0'}")
+    print(f"PHOTOS_XR_TRACE={trace_raw}")
     print(f"FRONTEND_BASE_SHA256={base_digest}")
 
 
