@@ -35,7 +35,7 @@ The core optimization of this fork is that **neither system-disk construction no
 | Privacy, Location and Screen Recording settings | ASUS measured | After removing the erroneous `/usr/libexec/dasd` deny-entry, Privacy & Security opens directly and its permission panes can be managed |
 | WorkBuddy, Weather and other apps | Partly addressed | Photos launches and stays running; remaining third-party/system apps still need regression |
 | Apple Account / App Store sign-in | Deferred | Intentionally deferred; the current build does not include the unmerged `fix/apple-account-activation` branch |
-| Bluetooth | Pending / unresolved | Firmware loads, but the controller reports `State: Off`, `Address: NULL`, and `bluetoothd` does not open `/dev/cu.BLTH`; transport/HCI binding is still needed |
+| Bluetooth | ASUS measured | With `x1e-bluetool` installed as the `com.apple.BlueTool` replacement and stock `BlueTool` disabled, the controller reports `State: On` with a valid address; `bluetoothd` holds `/dev/cu.BLTH` and BLE/Classic discovery finds nearby devices. Kernel firmware loading and `/dev/cu.BLTH` were already working before the userspace fix |
 | Sleep/wake, external display | Pending | Outside the currently verified main path |
 
 > [!NOTE]
@@ -298,7 +298,7 @@ Repository source, documentation, commit history and redacted log summaries are 
 
 ## Next priorities
 
-1. Bring up Bluetooth transport/HCI binding (`State: Off`, `Address: NULL`, `/dev/cu.BLTH` not opened), complete sleep/wake, USB-C×2, USB-A×2, TF and DP regression, and port ASUS EC/fan telemetry.
+1. Complete sleep/wake, USB-C×2, USB-A×2, TF and DP regression, and port ASUS EC/fan telemetry.
 2. Investigate microphone zero input and the shutdown stall, and establish `swap_wait` and ASUS performance/smoothness baselines.
 3. Implement an `IONVRAMController` for cross-boot NVRAM persistence (including battery health).
 4. Port and validate the upstream userspace Metal frontend features (AIR compiler pool/pack cache/A740 blit) in the ASUS Linux GPU bundle, finish Photos gallery thumbnail validation and separately verify FaceTime; continue investigating remaining WorkBuddy/Weather launch issues.

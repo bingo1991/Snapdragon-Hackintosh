@@ -79,7 +79,8 @@ Legend: **measured** = verified on ASUS hardware; **built/simulated** = compiled
 | ASUS fan/EC telemetry | Not ported | Yoga EC access is disabled in ASUS builds to avoid wrong I²C addresses |
 | Privacy, Location and Screen Recording settings | Measured | After removing the erroneous `/usr/libexec/dasd` deny-entry, Privacy & Security opens directly and its permission panes can be managed |
 | WorkBuddy, Weather and other apps | Needs regression | Photos and wallpaper now pass; remaining third-party/system apps need individual checks |
-| Bluetooth, sleep/wake, external displays | Pending | Outside the currently confirmed main path |
+| Bluetooth (WCN7850) | Measured | With `x1e-bluetool` installed instead of stock `BlueTool`, the controller reports `State: On` with a valid address, `bluetoothd` opens `/dev/cu.BLTH`, and BLE/Classic discovery finds nearby devices |
+| Sleep/wake, external displays | Pending | Outside the currently confirmed main path |
 | Apple Account / App Store sign-in | Deferred | This build does not include the unmerged `fix/apple-account-activation` branch; the SEP/OIC limitation remains, so sign-in is not a supported feature yet |
 | USB4 / Thunderbolt, new upstream Metal frontend | Not validated on ASUS | Upstream `c0d3d98` source is merged (optional `X1E_USB4=1`, default off); the ASUS GPU bundle remains on the pinned v59 frontend + Photos XR and has not rebuilt/validated the new AIR compiler pool/cache/A740 blit changes |
 

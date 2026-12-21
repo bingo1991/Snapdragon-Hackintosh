@@ -305,6 +305,11 @@ if grep -q 'bluetoothd' "$LOGS/ps.txt" 2>/dev/null; then
 else
     result FAIL "bluetoothd is not running"
 fi
+if [ -x /usr/local/libexec/x1e-bluetool ] && launchctl print system/org.x1e.bluetool >/dev/null 2>&1; then
+    result PASS "x1e-bluetool LaunchDaemon is active"
+else
+    result FAIL "x1e-bluetool is not installed or the LaunchDaemon is not active"
+fi
 if grep -Eq '^[[:space:]]*State:[[:space:]]*On([[:space:]]|$)' "$LOGS/bluetooth.txt" 2>/dev/null; then
     result PASS "Bluetooth controller reports State: On"
 elif grep -Eq '^[[:space:]]*State:[[:space:]]*Off([[:space:]]|$)' "$LOGS/bluetooth.txt" 2>/dev/null; then
@@ -312,8 +317,19 @@ elif grep -Eq '^[[:space:]]*State:[[:space:]]*Off([[:space:]]|$)' "$LOGS/bluetoo
 else
     result WARN "Bluetooth controller power state could not be determined"
 fi
+BT_ADDRESS_OK=0
+if grep -Eq '^[[:space:]]*Address:[[:space:]]*[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}' "$LOGS/bluetooth.txt" 2>/dev/null; then
+    BT_ADDRESS_OK=1
+    result PASS "Bluetooth controller reports a valid address"
+else
+    result FAIL "Bluetooth controller address is NULL or missing"
+fi
 if grep -Eq 'Stack is not ready|Returning bluetooth power state: deadbeef|Daemon central manager isn.t powered on|state is "(Unknown|Unsupported)"' "$LOGS/log-bluetooth.txt" 2>/dev/null; then
-    result FAIL "Bluetooth HCI is published, but controller power-up/initialization has not completed"
+    if grep -Eq '^[[:space:]]*State:[[:space:]]*On([[:space:]]|$)' "$LOGS/bluetooth.txt" 2>/dev/null && [ "$BT_ADDRESS_OK" = 1 ]; then
+        result PASS "Bluetooth controller is initialized (startup log keywords are stale)"
+    else
+        result FAIL "Bluetooth HCI is published, but controller power-up/initialization has not completed"
+    fi
 elif grep -Eqi 'CRITICAL|firmware.*fail|download.*fail' "$LOGS/log-bluetooth.txt" 2>/dev/null; then
     result WARN "Bluetooth logs contain a failure; see bundle"
 else

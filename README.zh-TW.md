@@ -79,7 +79,8 @@ macOS 位於內建 NVMe 上獨立的 APFS/iSC 分割區。既有 Ubuntu、Window
 | ASUS 風扇/EC 遙測 | 未移植 | ASUS 建置已停用 Yoga EC，避免存取錯誤 I²C 位址 |
 | 隱私管理、定位、螢幕錄製權限 | 實測 | 移除對 `/usr/libexec/dasd` 的錯誤禁用後，隱私與安全性頁面可直接開啟，定位/螢幕錄製等權限可管理 |
 | WorkBuddy、天氣等 App | 待回歸 | Photos 與桌布鏈路已通過；其餘第三方/系統 App 需逐項複核 |
-| 藍牙、睡眠/喚醒、外接顯示 | 待驗 | 不在目前確認的主路徑中 |
+| 藍牙（WCN7850） | 實測 | 安裝 `x1e-bluetool` 取代 stock `BlueTool` 後，控制器 `State: On` 且位址有效，`bluetoothd` 開啟 `/dev/cu.BLTH`，BLE/Classic 掃描可發現鄰近裝置 |
+| 睡眠/喚醒、外接顯示 | 待驗 | 不在目前確認的主路徑中 |
 | Apple Account / App Store 登入 | 暫緩 | 目前版本未包含未合併的 `fix/apple-account-activation`；SEP/OIC 限制仍在，暫不列為支援項目 |
 | USB4 / Thunderbolt、上游新 Metal 前端 | 未在 ASUS 驗證 | 已同步上游 `c0d3d98` 原始碼（`X1E_USB4=1` 可選、預設關閉）；ASUS GPU bundle 仍基於固定 v59 前端 + Photos XR，新 AIR 編譯池/快取/A740 blit 尚未重建驗證 |
 
