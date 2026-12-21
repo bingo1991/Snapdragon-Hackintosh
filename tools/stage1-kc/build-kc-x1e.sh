@@ -1078,7 +1078,7 @@ if [[ -z "${X1E_ADT_IDENTITY:-}" ]]; then
     *) X1E_ADT_IDENTITY="Mac17,11" ;;
   esac
 fi
-python3 "$ROOT/tools/stage1-kernel/build_x1e_adt.py" --for-kc --no-ramdisk --window-gib 8 --lp-sip0 0x802 --identity "$X1E_ADT_IDENTITY" "${ADT_ADDON[@]}" "${ADT_GAMUT_ARGS[@]}" --output "$OUT_EFI/kc-x1e${KCONF_SUFFIX}.macho.adt"
+python3 "$ROOT/tools/stage1-kernel/build_x1e_adt.py" --for-kc --no-ramdisk --window-gib 8 --lp-sip0 0x803 --identity "$X1E_ADT_IDENTITY" "${ADT_ADDON[@]}" "${ADT_GAMUT_ARGS[@]}" --output "$OUT_EFI/kc-x1e${KCONF_SUFFIX}.macho.adt"
 llvm-nm -n --defined-only "$KC_KERNEL" > "$WORK/kc-x1e${KCONF_SUFFIX}.nm"
 if [[ "$DARWIN_VERSION" == 27.3.0 ]]; then
   verify_args=(--apple-kc "$KC27_BIN")

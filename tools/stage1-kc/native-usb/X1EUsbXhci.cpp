@@ -745,8 +745,8 @@ static bool setupUsbSmmuCoherency(const uint16_t *sids, uint32_t numSids)
         routed++;
     }
 
-    // Global TLB invalidate after SMR/S2CR updates (ARM SMMUv2 GR0: 0x78=TLBIALLNSNH, 0x70=TLBGSYNC, 0x74=TLBGSTATUS)
-    mmioWrite32(smmu, 0x78u, 0xFFFFFFFFu); // TLBIALLNSNH
+    // Global TLB invalidate after SMR/S2CR updates (ARM SMMUv2 GR0: 0x68=TLBIALLNSNH, 0x70=TLBGSYNC, 0x74=TLBGSTATUS)
+    mmioWrite32(smmu, 0x68u, 0xFFFFFFFFu); // TLBIALLNSNH
     mmioWrite32(smmu, 0x70u, 0xFFFFFFFFu); // TLBGSYNC
     for (int i = 0; i < 1000 && (mmioRead32(smmu, 0x74u) & 1u); i++)
         IODelay(1);
@@ -1522,10 +1522,7 @@ public:
         if (offset == 0u)
             hi = x1ePatchHcsparams1ForApple(hi);
         uint64_t val = (uint64_t)lo | ((uint64_t)hi << 32);
-        if (++gXhciReads64 <= 6) {
-            IOLog("[x1e-usb] xhci read64 #%llu +%#x = %#llx\n",
-                  (unsigned long long)gXhciReads64, offset, (unsigned long long)val);
-        }
+        gXhciReads64++;
         return val;
     }
 
@@ -1568,11 +1565,7 @@ public:
                 __atomic_store_n(&gPortLastOrig[bus][p], orig, __ATOMIC_RELAXED);
                 __atomic_store_n(&gPortLastWritten[bus][p], value, __ATOMIC_RELAXED);
             }
-            uint32_t n = __atomic_fetch_add(&gPortScWrLogCount, 1u, __ATOMIC_RELAXED);
-            if (n < 64u) {
-                IOLog("[x1e-usb] regWrite32 PORT[%u] off=%#x orig=%#x -> wr=%#x\n",
-                      portNum, offset, orig, value);
-            }
+            __atomic_fetch_add(&gPortScWrLogCount, 1u, __ATOMIC_RELAXED);
         }
         r[offset / 4u] = value;
         __asm__ volatile("dsb sy" ::: "memory");
@@ -1586,10 +1579,7 @@ public:
         __asm__ volatile("dsb sy" ::: "memory");
         r[offset / 4u] = static_cast<uint32_t>(value & 0xffffffffu);
         __asm__ volatile("dsb sy" ::: "memory");
-        if (++gXhciWrites64 <= 6) {
-            IOLog("[x1e-usb] xhci write64 #%llu +%#x = %#llx\n",
-                  (unsigned long long)gXhciWrites64, offset, (unsigned long long)value);
-        }
+        gXhciWrites64++;
     }
 };
 OSDefineMetaClassAndStructors(X1EUsbXhci, AppleUSBXHCI)

@@ -11,6 +11,7 @@
 #include <IOKit/pwr_mgt/IOPMPowerSource.h>
 #include <libkern/c++/OSBoolean.h>
 #include <libkern/c++/OSDictionary.h>
+#include <libkern/c++/OSArray.h>
 #include <libkern/c++/OSNumber.h>
 #include <libkern/c++/OSString.h>
 #include <libkern/c++/OSSymbol.h>
@@ -285,6 +286,26 @@ static inline bool dictionarySetBool(OSDictionary *dictionary, const char *key, 
     return dictionary->setObject(key, value ? kOSBooleanTrue : kOSBooleanFalse);
 }
 
+static inline OSDictionary *createBatteryHealth(const BattSnapshot &s)
+{
+    OSDictionary *health = OSDictionary::withCapacity(4);
+    if (!health) return nullptr;
+    const uint32_t full = capacityMah(s.fullCap, s.powerUnit);
+    const uint32_t design = capacityMah(s.designCap, s.powerUnit);
+    uint32_t percent = 0u;
+    if (full > 0u && design > 0u) {
+        uint64_t value = (static_cast<uint64_t>(full) * 100ULL) / design;
+        percent = value > 100ULL ? 100u : static_cast<uint32_t>(value);
+    }
+    const bool ok = dictionarySetString(health, "Battery Service State", "Good") &&
+        dictionarySetNumber(health, "Maximum Capacity Percent", percent);
+    if (!ok) {
+        health->release();
+        return nullptr;
+    }
+    return health;
+}
+
 static inline OSDictionary *createBatteryData(const BattSnapshot &s)
 {
     OSDictionary *data = OSDictionary::withCapacity(12);
@@ -398,6 +419,30 @@ public:
             setDictionary("BatteryData", batteryData);
             batteryData->release();
         }
+        OSDictionary *batteryHealth = x1e_batt::createBatteryHealth(s);
+        if (batteryHealth) {
+            setDictionary("BatteryHealth", batteryHealth);
+            /* SPPowerReporter reads IOPSGetPowerSourceDescription()["BatteryPacks"].firstObject["BatteryHealth"]. */
+            OSDictionary *packInfo = OSDictionary::withCapacity(4);
+            if (packInfo) {
+                if (s.stableSerial[0])
+                    x1e_batt::dictionarySetString(packInfo, "Serial", s.stableSerial);
+                x1e_batt::dictionarySetNumber(packInfo, "CycleCount", s.cycleCount);
+                packInfo->setObject("BatteryHealth", batteryHealth);
+                OSArray *packs = OSArray::withCapacity(1);
+                if (packs) {
+                    packs->setObject(packInfo);
+                    const OSSymbol *packsSym = OSSymbol::withCString("BatteryPacks");
+                    if (packsSym) {
+                        setPSProperty(packsSym, packs);
+                        OSSafeReleaseNULL(packsSym);
+                    }
+                    packs->release();
+                }
+                packInfo->release();
+            }
+            batteryHealth->release();
+        }
         OSDictionary *chargerData = OSDictionary::withCapacity(4);
         if (chargerData) {
             const uint32_t chargingCurrent = s.charging && s.amperageMa > 0 ? static_cast<uint32_t>(s.amperageMa) : 0u;
@@ -474,6 +519,11 @@ public:
             setProperty("BatteryData", batteryData);
             batteryData->release();
         }
+        OSDictionary *batteryHealth = x1e_batt::createBatteryHealth(s);
+        if (batteryHealth) {
+            setProperty("BatteryHealth", batteryHealth);
+            batteryHealth->release();
+        }
     }
 };
 
@@ -488,6 +538,11 @@ public:
         if (batteryData) {
             setProperty("BatteryData", batteryData);
             batteryData->release();
+        }
+        OSDictionary *batteryHealth = x1e_batt::createBatteryHealth(s);
+        if (batteryHealth) {
+            setProperty("BatteryHealth", batteryHealth);
+            batteryHealth->release();
         }
     }
 };

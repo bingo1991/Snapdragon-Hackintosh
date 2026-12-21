@@ -17,6 +17,7 @@
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOService.h>
+#include <kern/thread.h>
 #include <libkern/libkern.h>
 #include <mach/kmod.h>
 #include <pexpert/pexpert.h>
@@ -361,6 +362,16 @@ static void probeGpuHardware(uint32_t powerMode)
                 waited += 10u;
             }
             if (gdscOn(cxHwCtrl)) {
+                /*
+                 * On warm reboots the gds hw controller can report PWR_ON on the
+                 * very first poll (waited == 0) while the CX rail/isolator
+                 * sequencer is still settling. Touching the GPUCC branch clocks
+                 * in that window has been observed to wedge the boot after the
+                 * "GPU_CX_GDSC enable (0 us)" line. Linux gdsc_enable() also
+                 * inserts settle delays between power-on, RETAIN_MEM/PERIPH and
+                 * RETAIN_FF_ENABLE; keep an unconditional delay for the fast path.
+                 */
+                IODelay(20);
                 uint32_t v = rd32(gpucc.va, kCcCxGdscr);
                 v |= (1u << 14) | (1u << 13); // RETAIN_MEM | RETAIN_PERIPH
                 wr32(gpucc.va, kCcCxGdscr, v);
@@ -375,9 +386,13 @@ static void probeGpuHardware(uint32_t powerMode)
         }
 
         if (gdscOn(cxGdscr) || gdscOn(cxHwCtrl)) {
+            IODelay(20);
+            IOLog("[x1e-gpu] GPUCC clock vote: CB=%#x AHB=%#x SMMU=%#x\n",
+                  rd32(gpucc.va, kCcCbClkCbcr), rd32(gpucc.va, kCcAhbCbcr), rd32(gpucc.va, kCcSmmuVoteCbcr));
             setBit0(gpucc.va, kCcCbClkCbcr);
             setBit0(gpucc.va, kCcAhbCbcr);
             setBit0(gpucc.va, kCcSmmuVoteCbcr);
+            IODelay(10);
             unsigned waited = 0;
             for (;;) {
                 smmuCbcr = rd32(gpucc.va, kCcSmmuVoteCbcr);
@@ -413,19 +428,31 @@ static void probeGpuHardware(uint32_t powerMode)
             uint32_t numCb  = idr1 & 0xFFu;
             IOLog("[x1e-gpu] GPU_SMMU(0x3da0000): SCR0=%#x IDR0=%#x(smrg=%u) IDR1=%#x(cb=%u) IDR2=%#x GFSR=%#x\n",
                   scr0, idr0, numSmr, idr1, numCb, idr2, gfsr);
-            uint32_t validCnt = 0;
-            for (uint32_t i = 0; i < numSmr && i < 128u; i++) {
-                uint32_t smr = rd32(smmu.va, 0x800u + 4u * i);
-                if (smr & 0x80000000u) {
-                    uint32_t s2cr = rd32(smmu.va, 0xC00u + 4u * i);
-                    validCnt++;
-                    if (validCnt <= 16u) {
-                        IOLog("[x1e-gpu]   SMR[%u]=%#x(id=%#x mask=%#x) S2CR[%u]=%#x\n",
-                              i, smr, smr & 0x7FFFu, (smr >> 16) & 0x7FFFu, i, s2cr);
+            /*
+             * The GR0 SMR/S2CR block is read-only diagnostic only; accessing it
+             * has been observed to wedge the boot right after the ID register
+             * dump on warm reboots. Keep it opt-in so bring-up can continue to
+             * the GMU stage.
+             */
+            uint32_t scanSmr = 0;
+            PE_parse_boot_argn("x1e-gpu-smmu-scan", &scanSmr, sizeof(scanSmr));
+            if (scanSmr) {
+                uint32_t validCnt = 0;
+                for (uint32_t i = 0; i < numSmr && i < 128u; i++) {
+                    uint32_t smr = rd32(smmu.va, 0x800u + 4u * i);
+                    if (smr & 0x80000000u) {
+                        uint32_t s2cr = rd32(smmu.va, 0xC00u + 4u * i);
+                        validCnt++;
+                        if (validCnt <= 16u) {
+                            IOLog("[x1e-gpu]   SMR[%u]=%#x(id=%#x mask=%#x) S2CR[%u]=%#x\n",
+                                  i, smr, smr & 0x7FFFu, (smr >> 16) & 0x7FFFu, i, s2cr);
+                        }
                     }
                 }
+                IOLog("[x1e-gpu] GPU_SMMU valid SMR count: %u\n", validCnt);
+            } else {
+                IOLog("[x1e-gpu] GPU_SMMU SMR scan skipped (x1e-gpu-smmu-scan=0)\n");
             }
-            IOLog("[x1e-gpu] GPU_SMMU valid SMR count: %u\n", validCnt);
         } else {
             IOLog("[x1e-gpu] GPU_SMMU map failed\n");
         }
@@ -510,8 +537,21 @@ class X1EAdrenoProbe : public IOService {
     OSDeclareDefaultStructors(X1EAdrenoProbe)
 public:
     bool start(IOService *provider) override;
+private:
+    static void probeThread(void *arg, wait_result_t);
+    uint32_t fPowerMode = 3;
 };
 OSDefineMetaClassAndStructors(X1EAdrenoProbe, IOService)
+
+void X1EAdrenoProbe::probeThread(void *arg, wait_result_t)
+{
+    X1EAdrenoProbe *self = static_cast<X1EAdrenoProbe *>(arg);
+    IOLog("[x1e-gpu] async probe thread started (power=%u)\n", self->fPowerMode);
+    probeCmdDb();
+    probeGpuHardware(self->fPowerMode);
+    IOLog("[x1e-gpu] async probe thread finished\n");
+    self->release();
+}
 
 bool X1EAdrenoProbe::start(IOService *provider)
 {
@@ -522,11 +562,20 @@ bool X1EAdrenoProbe::start(IOService *provider)
     PE_parse_boot_argn("x1e-gpu-probe", &enableProbe, sizeof(enableProbe));
     PE_parse_boot_argn("x1e-gpu-power", &powerMode, sizeof(powerMode));
     IOLog("[x1e-gpu] X1EAdrenoProbe starting (probe=%u power=%u)\n", enableProbe, powerMode);
-    if (enableProbe) {
-        probeCmdDb();
-        probeGpuHardware(powerMode);
-    }
     registerService();
+    if (enableProbe) {
+        fPowerMode = powerMode;
+        retain();
+        thread_t thr = nullptr;
+        if (kernel_thread_start(probeThread, this, &thr) == KERN_SUCCESS) {
+            thread_deallocate(thr);
+        } else {
+            release();
+            IOLog("[x1e-gpu] async probe thread start failed; probing inline\n");
+            probeCmdDb();
+            probeGpuHardware(powerMode);
+        }
+    }
     return true;
 }
 
