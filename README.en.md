@@ -68,7 +68,7 @@ Legend: **measured** = verified on ASUS hardware; **built/simulated** = compiled
 | 32 GB memory | Measured | System Information reports 32 GB |
 | 2880×1620 OLED and display modes | Measured | Physical 2880×1620@120 panel; default 1440×810 exact 2× HiDPI (2880×1620 backing, 120 Hz), plus native 2880×1620 1×; non-integer 1600×900 and other non-native modes were removed |
 | Visible device/CPU branding | Measured | The About This Mac title and System Information Chip field show ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100; the compatibility model is the notch-free MacBookPro17,1 |
-| Keyboard and basic pointer input | Measured | GENI I²C streaming fix makes the ASUS 0B05:4543 keyboard and pointer usable; Fn/media keys, brightness/volume and keyboard backlight remain broken |
+| Keyboard and basic pointer input | Measured | GENI I²C streaming fix makes the ASUS 0B05:4543 keyboard and pointer usable; touchpad gestures, Fn brightness/volume keys and keyboard backlight were manually verified normal (2026-12-21) |
 | Internal NVMe APFS/iSC boot | Measured | p19 root and p20 iSC/log ring; p1–p18 untouched |
 | TimeSync / clocksyncd | Measured | WindowServer/TimeSync initializes normally; after networking comes up, date, timezone and menu-bar time are correct. Persistent cold-boot hardware RTC storage is still pending |
 | Wi-Fi (WCN7850) | Measured | Scans and associates with a 5 GHz network; an occasional first-boot `en0`/radio race can require a restart |
@@ -80,6 +80,8 @@ Legend: **measured** = verified on ASUS hardware; **built/simulated** = compiled
 | Privacy, Location and Screen Recording settings | Measured | After removing the erroneous `/usr/libexec/dasd` deny-entry, Privacy & Security opens directly and its permission panes can be managed |
 | WorkBuddy, Weather and other apps | Needs regression | Photos and wallpaper now pass; remaining third-party/system apps need individual checks |
 | Bluetooth, sleep/wake, external displays | Pending | Outside the currently confirmed main path |
+| Apple Account / App Store sign-in | Deferred | This build does not include the unmerged `fix/apple-account-activation` branch; the SEP/OIC limitation remains, so sign-in is not a supported feature yet |
+| USB4 / Thunderbolt, new upstream Metal frontend | Not validated on ASUS | Upstream `c0d3d98` source is merged (optional `X1E_USB4=1`, default off); the ASUS GPU bundle remains on the pinned v59 frontend + Photos XR and has not rebuilt/validated the new AIR compiler pool/cache/A740 blit changes |
 
 > [!NOTE]
 > `radio request failed: -19` is logged when the system requests Wi‑Fi before `en0` has registered. The driver later reaches stage 4, and actual scanning and association are now verified; this line represents a first-boot race rather than a hardware failure.
@@ -124,7 +126,7 @@ Historical Yoga Slim 7x scores and optimization records remain in [benchmarks](d
 
 ## Lenovo upstream sync
 
-This branch includes upstream updates through `5057ceb`: the SnapI2CHID lock-order fix, Photos XR/EDR and Metal submission-ordering fixes, experimental Hexagon NPU/CDSP work with [trilingual NPU documentation](docs/en/npu.md), and the optional on-demand Dynamic Island tool. Yoga measurements for Dynamic Island and NPU do not count as ASUS verification and still require separate on-device testing. Because this fork already uses patch numbers `0043`–`0046`, the upstream `dev-no-assertions` patch is renumbered to `0047-x1e-dev-no-assertions.patch`.
+This branch includes upstream updates through `c0d3d98`: the SnapI2CHID lock-order fix, Photos XR/EDR and Metal submission-ordering fixes, experimental Hexagon NPU/CDSP work with [trilingual NPU documentation](docs/en/npu.md), and the optional on-demand Dynamic Island tool; it also brings the optional 3-port USB4/Thunderbolt 4 driver (`X1E_USB4=1`, boot arg `x1e-usb4=7`), the rounded-corners tool, and Metal AIR compiler-pool/disk-pack-cache/A740 blit changes. The ASUS kernel KC was boot-verified on hardware (SHA-256 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`); USB4 and the new upstream Metal frontend features are not yet hardware-validated on ASUS, and the ASUS GPU bundle still uses the pinned v59 frontend + Photos XR patch. Yoga measurements for Dynamic Island and NPU do not count as ASUS verification and still require separate on-device testing. Because this fork already uses patch numbers `0043`–`0046`, the upstream `dev-no-assertions` patch is renumbered to `0047-x1e-dev-no-assertions.patch`.
 
 ## Original repository and credits
 

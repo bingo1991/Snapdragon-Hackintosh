@@ -68,7 +68,7 @@ macOS 位於內建 NVMe 上獨立的 APFS/iSC 分割區。既有 Ubuntu、Window
 | 32 GB 記憶體 | 實測 | 系統資訊顯示 32 GB |
 | 2880×1620 OLED 與顯示模式 | 實測 | 物理面板 2880×1620@120；預設 1440×810 精確 2× HiDPI（2880×1620 backing、120 Hz），並保留原生 2880×1620 1×；非整數縮放 1600×900 及其他非原生模式已移除 |
 | 可見裝置名稱與 CPU 品牌 | 實測 | 「關於本機」大標題與系統資訊「晶片」已顯示 ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100；相容性機型為無瀏海的 MacBookPro17,1 |
-| 鍵盤與指標基本輸入 | 實測 | 修正 GENI I²C 串流後，ASUS 0B05:4543 鍵盤與指標可用；Fn/多媒體鍵、亮度/音量與鍵盤背光仍待修 |
+| 鍵盤與指標基本輸入 | 實測 | 修正 GENI I²C 串流後，ASUS 0B05:4543 鍵盤與指標可用；觸控板手勢、Fn 亮度/音量鍵與鍵盤背光已人工驗證正常（2026-12-21） |
 | 內建 NVMe APFS/iSC 啟動 | 實測 | p19 根卷、p20 iSC/日誌環；p1–p18 不改動 |
 | TimeSync / clocksyncd | 實測 | WindowServer/TimeSync 已正常初始化，連網後日期、時區與狀態列時間正確；硬體 RTC 冷開機持久寫入仍未接入 |
 | Wi-Fi（WCN7850） | 實測 | 可掃描並關聯 5 GHz 網路；首次開機偶有 `en0`/radio 競態，重新啟動後可恢復 |
@@ -80,6 +80,8 @@ macOS 位於內建 NVMe 上獨立的 APFS/iSC 分割區。既有 Ubuntu、Window
 | 隱私管理、定位、螢幕錄製權限 | 實測 | 移除對 `/usr/libexec/dasd` 的錯誤禁用後，隱私與安全性頁面可直接開啟，定位/螢幕錄製等權限可管理 |
 | WorkBuddy、天氣等 App | 待回歸 | Photos 與桌布鏈路已通過；其餘第三方/系統 App 需逐項複核 |
 | 藍牙、睡眠/喚醒、外接顯示 | 待驗 | 不在目前確認的主路徑中 |
+| Apple Account / App Store 登入 | 暫緩 | 目前版本未包含未合併的 `fix/apple-account-activation`；SEP/OIC 限制仍在，暫不列為支援項目 |
+| USB4 / Thunderbolt、上游新 Metal 前端 | 未在 ASUS 驗證 | 已同步上游 `c0d3d98` 原始碼（`X1E_USB4=1` 可選、預設關閉）；ASUS GPU bundle 仍基於固定 v59 前端 + Photos XR，新 AIR 編譯池/快取/A740 blit 尚未重建驗證 |
 
 > [!NOTE]
 > `radio request failed: -19` 是系統在 `en0` 尚未註冊前過早開啟 Wi‑Fi 所產生；驅動之後仍會到 stage 4，實際 Wi‑Fi 掃描與關聯已確認可用。這行代表首次開機競態，不是硬體故障。
@@ -124,7 +126,7 @@ Yoga Slim 7x 的歷史成績與最佳化紀錄保留在 [benchmarks](docs/zh-TW/
 
 ## Lenovo 上游同步
 
-本分支已合入上游 `5057ceb` 的更新，包含 SnapI2CHID 鎖順序修正、Photos XR/EDR 與 Metal 提交順序修正、Hexagon NPU/CDSP 實驗程式與[三語 NPU 文件](docs/zh-TW/npu.md)，以及按需 Dynamic Island 工具。Yoga 對動態島與 NPU 的實測結果不能直接視為 ASUS 結果，仍需在本機另行驗證。由於 ASUS 已使用 `0043`–`0046` 修補編號，上游 `dev-no-assertions` 修補依序重新編號為 `0047-x1e-dev-no-assertions.patch`。
+本分支已合入上游 `c0d3d98` 的更新，包含 SnapI2CHID 鎖順序修正、Photos XR/EDR 與 Metal 提交順序修正、Hexagon NPU/CDSP 實驗程式與[三語 NPU 文件](docs/zh-TW/npu.md)，以及按需 Dynamic Island 工具；同時帶來可選的 3 埠 USB4/Thunderbolt 4 驅動（`X1E_USB4=1`，開機參數 `x1e-usb4=7`）、圓角視窗工具以及 Metal AIR 編譯池/磁碟 pack 快取/A740 blit 改動。ASUS 核心 KC 已在實機開機驗證（SHA-256 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`）；USB4 和上游新 Metal 前端功能尚未在 ASUS 硬體驗證，ASUS GPU bundle 仍使用固定 v59 前端 + Photos XR 修補。Yoga 對動態島與 NPU 的實測結果不能直接視為 ASUS 結果，仍需在本機另行驗證。由於 ASUS 已使用 `0043`–`0046` 修補編號，上游 `dev-no-assertions` 修補依序重新編號為 `0047-x1e-dev-no-assertions.patch`。
 
 ## 原倉庫與致謝
 

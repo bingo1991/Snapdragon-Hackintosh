@@ -68,7 +68,7 @@
 | 32 GB 内存 | 实测 | 系统信息已识别 32 GB |
 | 2880×1620 OLED 与显示模式 | 实测 | 物理面板 2880×1620@120；默认 1440×810 精确 2× HiDPI（2880×1620 backing、120 Hz），并保留原生 2880×1620 1×；非整数缩放 1600×900 及其他非原生档位已移除 |
 | 可见设备名称与 CPU 品牌 | 实测 | “关于本机”大标题与系统信息“芯片”已显示 ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100；兼容性机型为无刘海的 MacBookPro17,1 |
-| 键盘与指针基础输入 | 实测 | GENI I²C 流修复后 ASUS 0B05:4543 键盘和指针可用；Fn/媒体键、亮度/音量与键盘背光待修 |
+| 键盘与指针基础输入 | 实测 | GENI I²C 流修复后 ASUS 0B05:4543 键盘和指针可用；触控板手势、Fn 亮度/音量键与键盘背光已人工验证正常（2026-12-21） |
 | 内部 NVMe APFS/iSC 启动 | 实测 | p19 根盘、p20 iSC/日志环；p1–p18 不改动 |
 | TimeSync / clocksyncd | 实测 | WindowServer/TimeSync 已正常初始化，联网后系统时间与时区可校准，状态栏时间正确；硬件 RTC 的冷启动持久写入仍未接入 |
 | Wi-Fi（WCN7850） | 实测 | 可扫描并关联 5 GHz 网络；首次启动偶有 `en0`/radio 竞态，重启后可恢复 |
@@ -80,6 +80,8 @@
 | 隐私管理、定位、录屏授权 | 实测 | 去除对 `/usr/libexec/dasd` 的错误禁用后，隐私与安全性页面可直接打开，定位/录屏等权限项可管理 |
 | WorkBuddy、天气等应用 | 待回归 | Photos 与壁纸链路已通过；其余第三方/系统应用需逐项复核 |
 | 蓝牙、睡眠/唤醒、外接显示器 | 待验证 | 不在当前已确认的主路径中 |
+| Apple Account / App Store 登录 | 暂缓 | 当前版本未包含未合并的 `fix/apple-account-activation`；SEP/OIC 限制仍在，暂不作为支持项 |
+| USB4 / Thunderbolt、上游新 Metal 前端 | 未在 ASUS 验证 | 已同步上游 `c0d3d98` 源码（`X1E_USB4=1` 可选、默认关闭）；ASUS GPU bundle 仍基于固定 v59 前端 + Photos XR，新 AIR 编译池/缓存/A740 blit 尚未重建验证 |
 
 > [!NOTE]
 > `radio request failed: -19` 出现在系统过早请求打开 Wi‑Fi、`en0` 尚未注册时。驱动随后会进入 stage 4，实际 Wi‑Fi 扫描和关联已验证可用；该日志表示首次启动竞态，不是硬件失败。
@@ -124,7 +126,7 @@ Yoga Slim 7x 的历史成绩与优化记录保留在 [benchmarks](docs/zh-CN/ben
 
 ## 联想上游同步
 
-本分支已合入上游 `5057ceb` 的更新，包括 SnapI2CHID 锁顺序修复、Photos XR/EDR 与 Metal 提交顺序修复、Hexagon NPU/CDSP 实验代码和[三语 NPU 文档](docs/zh-CN/npu.md)，以及按需 Dynamic Island 工具。动态岛和 NPU 的 Yoga 实测结论不能直接视为 ASUS 结果，仍需在本机单独验证。由于 ASUS 已使用 `0043`–`0046` 补丁编号，上游 `dev-no-assertions` 补丁按顺序重编号为 `0047-x1e-dev-no-assertions.patch`。
+本分支已合入上游 `c0d3d98` 的更新，包括 SnapI2CHID 锁顺序修复、Photos XR/EDR 与 Metal 提交顺序修复、Hexagon NPU/CDSP 实验代码和[三语 NPU 文档](docs/zh-CN/npu.md)，以及按需 Dynamic Island 工具；同时带来可选的 3 口 USB4/雷电 4 驱动（`X1E_USB4=1`，启动参数 `x1e-usb4=7`）、圆角窗口工具以及 Metal AIR 编译池/磁盘 pack 缓存/A740 blit 改动。ASUS 内核 KC 已在真机启动验证（SHA-256 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`）；USB4 和上游新 Metal 前端功能尚未在 ASUS 硬件验证，ASUS GPU bundle 仍使用固定 v59 前端 + Photos XR 补丁。动态岛和 NPU 的 Yoga 实测结论不能直接视为 ASUS 结果，仍需在本机单独验证。由于 ASUS 已使用 `0043`–`0046` 补丁编号，上游 `dev-no-assertions` 补丁按顺序重编号为 `0047-x1e-dev-no-assertions.patch`。
 
 ## 原仓库与致谢
 

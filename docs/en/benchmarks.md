@@ -89,7 +89,7 @@ These measurements come from several builds on the 32 GB Yoga Slim 7x 83ED.
 
 ### Ground rules
 
-1. On AC power with the battery above 80%. The table above was measured at Yoga's 90 Hz mode; new ASUS measurements use the currently verified 60 Hz GOP `macOS 27 (native GPU)` path and must state the actual refresh rate.
+1. On AC power with the battery above 80%. The table above was measured at Yoga's 90 Hz mode; new ASUS measurements use the default 1440×810 exact 2× HiDPI@120 `macOS 27 (native GPU)` path (native 2880×1620 1× is also available) and must state the actual refresh rate.
 2. **Wait 5 minutes** after reaching the desktop so background work such as Spotlight indexing finishes. Close every app except Terminal.
 3. Run each test **at least 3 times and report the median**. Include the model, RAM, macOS version and the commit you tested.
 4. Take both sets of numbers on **the same machine under the same conditions**: `main` first, then your branch.

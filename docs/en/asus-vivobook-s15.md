@@ -20,21 +20,23 @@ The core optimization of this fork is that **neither system-disk construction no
 | --- | :---: | --- |
 | GPU Native reaches desktop | ASUS measured | Default entry 1 reaches the desktop with graphics acceleration |
 | 32 GB memory | ASUS measured | System Information reports 32 GB |
-| 2880×1620 OLED and display modes | ASUS measured | Physical 2880×1620@120 panel; only default 1440×810 HiDPI (2880×1620 backing, exact 2×, 120 Hz) and native 2880×1620 1× remain; non-integer 1600×900 and non-native 1366×768/1280×720/2560×1440/2732×1536 modes were removed; earlier 1920×1080/2K/4K removal is preserved |
+| 2880×1620 OLED and display modes | ASUS measured | Physical 2880×1620@120 panel; only two modes remain: default 1440×810 exact 2× HiDPI (2880×1620 backing, 120 Hz) and native 2880×1620 1× (no scaling; may require System Settings > Displays > Advanced… > "Show all resolutions"); non-integer 1.8× 1600×900 caused font/glyph distortion and was removed, as were non-native 1366×768/1280×720/2560×1440/2732×1536 and earlier 1920×1080/2K/4K modes; LaunchAgent default is `--ensure 1440 810` |
 | Visible device/CPU branding | ASUS measured | The About This Mac title and System Information Chip field show ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100; the compatibility model is the notch-free MacBookPro17,1 |
 | Internal NVMe p19/p20 boot | ASUS measured | p19 APFS root and p20 iSC; p1–p18 untouched |
-| Keyboard and pointer | ASUS measured | GENI I²C streaming fix makes basic keyboard and pointer input usable; Fn/media keys, brightness/volume and keyboard backlight remain broken |
+| Keyboard and pointer | ASUS measured | GENI I²C streaming fix makes basic keyboard and pointer input usable; touchpad gestures were manually verified normal; Fn brightness/volume keys and keyboard backlight were manually verified normal |
 | TimeSync / clocksyncd | ASUS measured | WindowServer/TimeSync initializes normally; once networking is up, date, timezone and menu-bar time are correct. Cold-boot time reads the PMK8350 `RTC_RW` counter plus the UEFI `RTCInfo` offset (read-only; fixed 2026-12-02 UTC floor fallback) |
 | Battery health | ASUS measured | `system_profiler SPPowerDataType` reports `Condition: Normal`, `Maximum Capacity: 84%` and Cycle Count 54; `powerd` writes `02:battery-health` to the volatile CHRP NVRAM proxy without write errors. Cross-boot persistence still needs an `IONVRAMController` |
 | Wi-Fi | ASUS measured | Scans and associates with a 5 GHz network; an occasional first-boot `en0`/radio race requires a restart |
 | Audio | ASUS measured | The one-WSA-bus, 2× WSA884x, GPIO12 reset and stereo path works; CoreAudio exposes default input/output devices (2 channels, 48 kHz), speakers are audible and the DMIC self-test passes |
-| Camera | ASUS measured | The OV02C10 → CSIPHY4 → CSID0 → IFE0 path captures frames on hardware; sensor HFLIP/VFLIP correct the 180° orientation and local preview is upright |
-| Photos / Wallpaper settings | ASUS measured | The upstream Photos Color XR compatibility layer was rebuilt on Linux for the ASUS path; Photos browsing and wallpaper changes pass on macOS 27.2 `26B8125` |
-| USB-C×2 / USB-A×2 / TF | Built | ASUS DWC3 topology implemented; full peripheral regression incomplete |
+| Camera | ASUS measured | The OV02C10 → CSIPHY4 → CSID0 → IFE0 path captures frames on hardware; sensor HFLIP/VFLIP correct the 180° orientation and local preview is upright; the X1E Camera CMIO extension is approved (`[activated enabled]`), `system_profiler SPCameraDataType` lists `X1E FaceTime HD Camera` (OV02C10), Photo Booth / AVFoundation preview was manually verified normal on 2026-12-21, and direct `x1e-camsnap` captured ~60 frames in 4 s (~15 fps, AE OK); FaceTime itself remains unverified |
+| Photos / Wallpaper settings | ASUS measured | The Photos Color XR GPU bundle was rebuilt from the merged tree with the Photos XR patch (cdhash `86dcefdc66b3632cf8ff2edbb999cabf96f7aba2`) and installed to p19 `/Library/GPUBundles/NativeAdrenoMetalV2.bundle`; the trustcache was updated preserving old modules and adding only the new CDHash; Photos launches and stays running, but visual gallery thumbnail validation is still pending |
+| USB-C×2 / USB-A×2 / TF | Built | ASUS DWC3 topology implemented; full peripheral regression incomplete; the synced optional 3-port USB4/Thunderbolt 4 driver (`X1E_USB4=1`, boot arg `x1e-usb4=7`) is not ASUS hardware-validated |
 | ASUS fan/EC | Not ported | Yoga EC access disabled; ASUS fan has not been read |
 | Privacy, Location and Screen Recording settings | ASUS measured | After removing the erroneous `/usr/libexec/dasd` deny-entry, Privacy & Security opens directly and its permission panes can be managed |
-| WorkBuddy, Weather and other apps | Partly addressed | Photos and wallpapers now pass; remaining third-party/system apps still need regression |
-| Bluetooth, sleep/wake, external display | Pending | Outside the currently verified main path |
+| WorkBuddy, Weather and other apps | Partly addressed | Photos launches and stays running; remaining third-party/system apps still need regression |
+| Apple Account / App Store sign-in | Deferred | Intentionally deferred; the current build does not include the unmerged `fix/apple-account-activation` branch |
+| Bluetooth | Pending / unresolved | Firmware loads, but the controller reports `State: Off`, `Address: NULL`, and `bluetoothd` does not open `/dev/cu.BLTH`; transport/HCI binding is still needed |
+| Sleep/wake, external display | Pending | Outside the currently verified main path |
 
 > [!NOTE]
 > `radio request failed: -19` is the startup race when the system requests radio-on before `en0` has registered. The driver later prints `radio on applied` and reaches stage 4; it is not evidence of failed Wi‑Fi hardware.
@@ -45,11 +47,13 @@ The 2026-12-21 RTC, battery-health and console fixes: `ArmDTPlatform::getGMTTime
 
 The 2026-12-21 warm-reboot fix: when Ubuntu warmed-rebooted into macOS through one-shot `BootNext`, the DWC_usb3 `usb-host-tf` controller occasionally stalled inside `AppleUSBXHCI::start`. `X1EUsbXhci` now performs halt + HCRST for handoff (checking HCRST and USBSTS.CNR clear), pulses `GCTL` core soft reset on the DWC_usb3 core with `GSNPSID` `0x5533`, and fixes the polled interrupt path clearing `IMAN.IP` during AppleUSBXHCI's unregister/register window. If `start` stalls, a watchdog dumps the controller register state into the p20 log ring. This build (KC SHA-256 `3a4ad67f83aab487486369938eb53ee6869be8b2ab6725dd4fe28be2f22cf20b`) was verified on ASUS: Ubuntu warm reboot reached the macOS desktop and accepted SSH.
 
+The 2026-12-21 upstream sync merged `sqlsec/Snapdragon-Hackintosh` at `c0d3d98` (35 newer commits) into local `dev`; the resulting kernel was built as KC SHA-256 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0` and boot-verified on ASUS. The sync brings the optional 3-port USB4/Thunderbolt 4 driver (`X1E_USB4=1`, boot arg `x1e-usb4=7`), the rounded-corners tool, and upstream Metal AIR compiler pool/pack cache/A740 blit changes. Neither USB4 nor the new Metal features have been hardware-validated on ASUS; the new upstream userspace Metal frontend features are not yet rebuilt or verified in the ASUS Linux GPU bundle, whose current rebuild still uses the pinned v59 frontend plus the Photos XR patch.
+
 ## 2. Hardware differences from upstream Yoga
 
 | Subsystem | ASUS S5507QAD | Upstream Yoga Slim 7x |
 | --- | --- | --- |
-| Panel | 2880×1620, 340×190 mm, no notch or touch; only default 1440×810 exact 2× HiDPI and native 2880×1620 1× are exposed | 2944×1840, 90 Hz, touch and notch |
+| Panel | 2880×1620, 340×190 mm, no notch or touch; only default 1440×810 exact 2× HiDPI and native 2880×1620 1× are exposed (the native mode may require "Show all resolutions") | 2944×1840, 90 Hz, touch and notch |
 | Keyboard | GENI `0x00B94000`, address `0x3A`, 0B05:4543, HID reports `0x36/0x37` | GENI `0x00B80000`, 048D:8987, `0x32/0x33` |
 | Touchpad | GENI `0x00B80000`, address `0x15`, 093A:3016, desc reg `0x01` | Same bus, address `0x2C`, desc reg `0x20` |
 | Touchscreen | Absent on this SKU; no ADT node | Goodix 27C6:0123 |
@@ -209,16 +213,16 @@ The ASUS aarch64 Ubuntu host uses DVM's native `toolchains/linux-aarch64`; EDK2 
 
 ### Audio, Wi-Fi and camera
 
-- **Upstream sync baseline**: `sqlsec/Snapdragon-Hackintosh` at `5057ceb`. This fork directly carries its HID lock-order fix, Metal frontend submission/callback fixes, Adreno CP fix, and battery/SMC scripts. Audio, display and camera keep the upstream implementations while isolating ASUS hardware differences behind the machine macro instead of maintaining a separate protocol stack.
+- **Upstream sync baseline**: `sqlsec/Snapdragon-Hackintosh` at `c0d3d98` (35 newer commits merged into local `dev`; ASUS boot-verified KC SHA-256 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`). This fork carries its HID lock-order fix, Metal frontend submission/callback fixes, Adreno CP fix, battery/SMC scripts, the optional 3-port USB4/Thunderbolt 4 driver (`X1E_USB4=1`, boot arg `x1e-usb4=7`), the rounded-corners tool, and Metal AIR compiler pool/pack cache/A740 blit changes; USB4 and the new upstream userspace Metal frontend features are not yet ASUS hardware-validated, and the ASUS GPU bundle rebuild still uses the pinned v59 frontend plus the Photos XR patch. Audio, display and camera keep the upstream implementations while isolating ASUS hardware differences behind the machine macro instead of maintaining a separate protocol stack.
 - **Adapted for ASUS and included in the KC**: `X1ECamera` uses OV02C10, CSIPHY4, the full CSID0→IFE0 path and one 2.8 V supply rail, with the Yoga shutter/LED assumptions removed. The ASUS module is rotated 180° relative to the Yoga reference, so the driver enables HFLIP and VFLIP in the sensor (`XWin=2/YWin=2/0x3820=0xB0`); preview, CMIO and AVFoundation therefore share the correct orientation without changing the Bayer phase. The host test passes `30/30` for both Yoga and ASUS configurations. The camera is the final native fileset; deterministic slots choose its address and no historical address equality is required. The default GPU entry enables `x1e-camera=3`; the CPU fallback leaves the camera disabled as a safe recovery path.
-- **Portable Photos/wallpaper compatibility**: the upstream Photos Color XR patch is adapted to the current ASUS frontend and rebuilt on Linux as a separate GPU bundle. The restricted XR path is enabled for current `26B8125` and upstream `26C60`; other OS builds automatically keep the original path.
+- **Portable Photos/wallpaper compatibility**: the upstream Photos Color XR patch is adapted to the pinned v59 ASUS frontend and rebuilt on Linux from the merged tree as a separate GPU bundle (cdhash `86dcefdc66b3632cf8ff2edbb999cabf96f7aba2`), installed to p19 `/Library/GPUBundles/NativeAdrenoMetalV2.bundle`. The trustcache was updated preserving old modules and adding only the new CDHash. The restricted XR path is enabled for current `26B8125` and upstream `26C60`; other OS builds automatically keep the original path. Photos launches and stays running; visual gallery thumbnail validation is still pending.
 - **Deferred upstream work**: Hexagon NPU/CDSP is enabled only by the upstream `26C60`/27.3 build and does not apply to the current `26B8125`. The experimental 26C60 kernel profile and Yoga-panel-only Dynamic Island/90 Hz code remain deferred. Upstream `0047-dev-no-assertions` stalled after launchd twice on ASUS and stays disabled by default; the patch remains in-tree for an isolated retest.
 - `tools/stage5-wifi/build-supplicant-macos.sh` cross-builds macOS arm64 `wpa_supplicant` on Linux and packages its offline installer.
 - `tools/stage1-kc/native-audio/hal/build-hal-linux.sh` builds a universal `arm64 + arm64e` `X1EAudio.driver` with an ad-hoc CodeDirectory containing the `Info.plist`/`CodeResources` special slots.
 - `tools/stage5-camera/build-macos.sh` and `cmio/build.sh` cross-build camera tools, viewer and CMIO extension on Linux.
 - The target's built-in `codesign` only signs/activates local extensions; no second Mac is required.
 
-The Linux HAL builder now emits the `arm64e` slice and follows XNU's exact tail-page rule: like Apple's `codesign`, the final page hashes only the bytes within `codeLimit` and never zero-pads first. Hardware testing confirmed speaker audio, local camera capture and the 180° orientation correction; Photos and wallpaper changes also pass on `26B8125`.
+The Linux HAL builder now emits the `arm64e` slice and follows XNU's exact tail-page rule: like Apple's `codesign`, the final page hashes only the bytes within `codeLimit` and never zero-pads first. Hardware testing confirmed speaker audio, local camera capture and the 180° orientation correction; the Photos XR bundle launches and stays running on `26B8125`, but visual gallery thumbnail validation is still pending.
 
 ## KC layout and structural validation
 
@@ -294,7 +298,8 @@ Repository source, documentation, commit history and redacted log summaries are 
 
 ## Next priorities
 
-1. Fix Fn/media keys, brightness, volume and keyboard-backlight controls.
-2. Complete BLE, sleep/wake, USB-C×2, USB-A×2, TF and fan/EC regression, and establish ASUS-specific performance and smoothness baselines.
-3. Wire PMK8350 RTC/UEFI `RTCInfo` for persistent hardware time without networking.
-4. Continue investigating remaining WorkBuddy/Weather launch issues and finish a Photo Booth/FaceTime CMIO regression.
+1. Bring up Bluetooth transport/HCI binding (`State: Off`, `Address: NULL`, `/dev/cu.BLTH` not opened), complete sleep/wake, USB-C×2, USB-A×2, TF and DP regression, and port ASUS EC/fan telemetry.
+2. Investigate microphone zero input and the shutdown stall, and establish `swap_wait` and ASUS performance/smoothness baselines.
+3. Implement an `IONVRAMController` for cross-boot NVRAM persistence (including battery health).
+4. Port and validate the upstream userspace Metal frontend features (AIR compiler pool/pack cache/A740 blit) in the ASUS Linux GPU bundle, finish Photos gallery thumbnail validation and separately verify FaceTime; continue investigating remaining WorkBuddy/Weather launch issues.
+5. Apple Account / App Store sign-in remains intentionally deferred (the unmerged `fix/apple-account-activation` branch is not in the current build).
