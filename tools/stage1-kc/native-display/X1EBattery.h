@@ -308,21 +308,33 @@ static inline OSDictionary *createBatteryHealth(const BattSnapshot &s)
 
 static inline OSDictionary *createBatteryData(const BattSnapshot &s)
 {
-    OSDictionary *data = OSDictionary::withCapacity(12);
+    OSDictionary *data = OSDictionary::withCapacity(18);
     if (!data) return nullptr;
     const uint32_t remaining = capacityMah(s.curCap, s.powerUnit);
     const uint32_t maximum = capacityMah(s.fullCap, s.powerUnit);
     const uint32_t design = capacityMah(s.designCap, s.powerUnit);
+    const uint32_t timeToEmptyMin = s.timeToEmptyValid ? (s.timeToEmptySec + 59u) / 60u : 65535u;
     bool ok = dictionarySetString(data, "Serial", s.stableSerial[0] ? s.stableSerial : "X1E-BATTERY") &&
         dictionarySetNumber(data, "RemainingCapacity", remaining) &&
         dictionarySetNumber(data, "MaxCapacity", maximum) &&
         dictionarySetNumber(data, "AppleRawMaxCapacity", maximum) &&
+        dictionarySetNumber(data, "AppleRawCurrentCapacity", remaining) &&
         dictionarySetNumber(data, "DesignCapacity", design) &&
-        dictionarySetNumber(data, "Voltage", s.voltageMv) &&
-        dictionarySetNumber(data, "AverageCurrent", static_cast<int32_t>(s.amperageMa)) &&
-        dictionarySetNumber(data, "CycleCount", s.cycleCount) &&
+        dictionarySetNumber(data, "FullChargeCapacity", maximum) &&
         dictionarySetNumber(data, "NominalChargeCapacity", maximum) &&
+        dictionarySetNumber(data, "StateOfCharge", s.percent) &&
+        dictionarySetNumber(data, "Voltage", s.voltageMv) &&
+        dictionarySetNumber(data, "AverageCurrent", static_cast<int64_t>(static_cast<int32_t>(s.amperageMa)), 64u) &&
+        dictionarySetNumber(data, "InstantAmperage", static_cast<int64_t>(static_cast<int32_t>(s.amperageMa)), 64u) &&
+        dictionarySetNumber(data, "FullyCharged", s.full ? 1 : 0) &&
+        dictionarySetNumber(data, "CycleCount", s.cycleCount) &&
+        dictionarySetNumber(data, "AvgTimeToEmpty", timeToEmptyMin) &&
         dictionarySetNumber(data, "PermanentFailureStatus", 0);
+    if (ok && s.tempDeciK > 2000u && s.tempDeciK < 4000u) {
+        const int64_t temperature = static_cast<int64_t>(s.tempDeciK) * 10;
+        ok = dictionarySetNumber(data, "Temperature", temperature, 64u) &&
+            dictionarySetNumber(data, "VirtualTemperature", temperature, 64u);
+    }
     if (!ok) {
         data->release();
         return nullptr;
@@ -513,7 +525,8 @@ class AppleSmartBatteryPack : public IOService {
 public:
     void publishSnapshot(const x1e_batt::BattSnapshot &s) {
         setProperty("ID", 0ULL, 32u);
-        setProperty("FeatureFlags", 1024ULL, 32u);
+        setProperty("BankCount", 0ULL, 32u);
+        setProperty("FeatureFlags", 1024ULL, 64u);
         OSDictionary *batteryData = x1e_batt::createBatteryData(s);
         if (batteryData) {
             setProperty("BatteryData", batteryData);

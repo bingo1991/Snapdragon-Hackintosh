@@ -2905,39 +2905,59 @@ static void x1ePmicStateCb(void *, QcomGlinkChannel *, int up)
     IOLog("X1EBattery: PMIC_RTR_ADSP_APPS channel %s\n", gX1EPmicUp ? "UP" : "DOWN");
 }
 
+static AppleSmartBatteryPack *x1eEnsureBatteryPackLocked()
+{
+    if (!gX1ESmartBattery)
+        return nullptr;
+    if (__atomic_load_n(&gX1EBattPackEnabled, __ATOMIC_ACQUIRE) == 0 || gX1ESmartBatteryPack)
+        return gX1ESmartBatteryPack;
+    AppleSmartBatteryPack *pack = OSTypeAlloc(AppleSmartBatteryPack);
+    if (!pack)
+        return nullptr;
+    if (!pack->init()) {
+        pack->release();
+        return nullptr;
+    }
+    // powerd matches AppleSmartBatteryPack and ID=0, then reads BatteryData.
+    // Populate the complete dictionary before registering the service so the
+    // first AppleSmartBattery update never races an empty pack.
+    pack->publishSnapshot(gX1EBattSnap);
+    if (!pack->attach(gX1ESmartBattery)) {
+        pack->release();
+        return nullptr;
+    }
+    pack->registerService(kIOServiceSynchronous);
+    gX1ESmartBatteryPack = pack;
+    IOLog("X1EBattery: published AppleSmartBatteryPack ID=0\n");
+    return pack;
+}
+
 static void x1eBattPublishServicesLocked()
 {
     if (!gX1EBattSnap.infoValid || !gX1EBattSnap.statusValid || !gX1EDisplay)
         return;
     if (!gX1ESmartBattery) {
         gX1ESmartBattery = OSTypeAlloc(AppleSmartBattery);
-        if (gX1ESmartBattery) {
-            if (gX1ESmartBattery->init() && gX1ESmartBattery->attach(gX1EDisplay)) {
-                gX1ESmartBattery->registerService();
-                IOLog("X1EBattery: published AppleSmartBattery (IOPMPowerSource)\n");
-            } else {
-                gX1ESmartBattery->release();
-                gX1ESmartBattery = nullptr;
-            }
+        if (!gX1ESmartBattery)
+            return;
+        if (!gX1ESmartBattery->init() || !gX1ESmartBattery->attach(gX1EDisplay)) {
+            gX1ESmartBattery->release();
+            gX1ESmartBattery = nullptr;
+            return;
         }
-    }
-    if (!gX1ESmartBattery) return;
-
-    gX1ESmartBattery->publishSnapshot(gX1EBattSnap);
-    if (__atomic_load_n(&gX1EBattPackEnabled, __ATOMIC_ACQUIRE) != 0 && !gX1ESmartBatteryPack) {
-        gX1ESmartBatteryPack = OSTypeAlloc(AppleSmartBatteryPack);
-        if (gX1ESmartBatteryPack) {
-            if (gX1ESmartBatteryPack->init() && gX1ESmartBatteryPack->attach(gX1ESmartBattery)) {
-                gX1ESmartBatteryPack->registerService();
-                IOLog("X1EBattery: published AppleSmartBatteryPack ID=0\n");
-            } else {
-                gX1ESmartBatteryPack->release();
-                gX1ESmartBatteryPack = nullptr;
-            }
-        }
+        gX1ESmartBattery->publishSnapshot(gX1EBattSnap);
+        if (AppleSmartBatteryPack *pack = x1eEnsureBatteryPackLocked())
+            pack->publishSnapshot(gX1EBattSnap);
+        gX1ESmartBattery->registerService();
+        IOLog("X1EBattery: published AppleSmartBattery (IOPMPowerSource)\n");
+    } else {
+        if (gX1ESmartBatteryPack)
+            gX1ESmartBatteryPack->publishSnapshot(gX1EBattSnap);
+        else if (AppleSmartBatteryPack *pack = x1eEnsureBatteryPackLocked())
+            pack->publishSnapshot(gX1EBattSnap);
+        gX1ESmartBattery->publishSnapshot(gX1EBattSnap);
     }
     if (gX1ESmartBatteryPack) {
-        gX1ESmartBatteryPack->publishSnapshot(gX1EBattSnap);
         if (!gX1ESmartBatteryBank) {
             gX1ESmartBatteryBank = OSTypeAlloc(AppleSmartBatteryBank);
             if (gX1ESmartBatteryBank) {
