@@ -92,7 +92,7 @@ tail -n 100 /var/log/x1e-dp0.log
 - [ ] 用一台已开启蓝牙的手机搜索这台电脑，或反过来搜索手机
 - [ ] 至少完成一次设备扫描；配对不是本轮必须项
 
-当前蓝牙仍可能停留在 `State: Off`。如果失败，请保留验证包中的：
+若蓝牙停留在 `State: Off`，先确认已安装 `/usr/local/libexec/x1e-bluetool` 并在 `系统设置 → 通用 → 登录项与扩展` 之外由 launchd 启用 `org.x1e.bluetool`、禁用 `com.apple.BlueTool`。如果仍失败，请保留验证包中的：
 
 ```text
 bt-x1e-stats.txt

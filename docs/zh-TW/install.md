@@ -331,6 +331,24 @@ sudo /usr/local/libexec/x1e-camera-setup.sh
 
 目前 KC 已將 `X1ECamera` 作為最後一個 fileset 加入，預設 GPU 項的 `x1e-camera=3` 已允許取流；CPU 回退項保持不帶相機。驅動走 `OV02C10 → CSIPHY4 → CSID0 → IFE0`，不碰 Yoga 專用快門 GPIO99 與隱私燈 GPIO110，並以感測器 HFLIP/VFLIP 校正 ASUS 模組的 180° 安裝方向。實機取流與本機預覽已驗證；若使用 Photo Booth/FaceTime，仍須確認 `X1E Camera Extension` 已在「隱私與安全性」中核准。
 
+### 藍牙
+
+用 `tools/stage5-bt/build-bluetool-macos.sh` 建置 `x1e-bluetool`，將產生的 `build/stage5-bt/x1e-bluetool` 複製到 macOS 資料卷；若於 Linux 交叉編譯，需在 macOS 上補做 ad-hoc 簽署：
+
+```bash
+bash tools/stage5-bt/build-bluetool-macos.sh
+sudo install -o root -g wheel -m 755 build/stage5-bt/x1e-bluetool /usr/local/libexec/x1e-bluetool
+sudo codesign --force --sign - --timestamp=none /usr/local/libexec/x1e-bluetool
+sudo install -o root -g wheel -m 644 tools/stage5-bt/org.x1e.bluetool.plist /Library/LaunchDaemons/org.x1e.bluetool.plist
+sudo launchctl disable system/com.apple.BlueTool
+sudo launchctl bootout system /System/Library/LaunchDaemons/com.apple.BlueTool.plist 2>/dev/null || true
+sudo launchctl enable system/org.x1e.bluetool
+sudo launchctl bootstrap system /Library/LaunchDaemons/org.x1e.bluetool.plist
+sudo launchctl kickstart -k system/com.apple.bluetoothd
+```
+
+ASUS 必須安裝 `x1e-bluetool` 替代服務：stock `BlueTool` 會讓控制器停在 `State: Off` / `Address: NULL`，即使核心驅動已載入韌體並提供 `/dev/cu.BLTH`。以 `system_profiler SPBluetoothDataType` 確認 `State: On` 且 `Address` 非空。
+
 ### 顯示預設值與模式
 
 以 `tools/macos/make-display-override.py --machine asus-vivobook-s15 --out build/display-override/asus-vivobook-s15` 產生 ASUS 顯示 override，再將 `DisplayVendorID-610/*` 安裝到 `/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-610/`。將 `tools/macos/com.x1e.display-default.plist` 安裝為 `~/Library/LaunchAgents/com.x1e.display-default.plist`（預設 `--ensure 1440 810`）。目前僅暴露 `1440×810` 精確 2× HiDPI 與原生 `2880×1620` 1×；1× 模式可能需在「系統設定 > 顯示器 > 進階…」開啟「顯示所有解析度」。修改 override 後需登出再登入（或重新開機）生效。

@@ -331,6 +331,24 @@ sudo /usr/local/libexec/x1e-camera-setup.sh
 
 The KC now includes `X1ECamera` as the final fileset. The default GPU entry already carries `x1e-camera=3`, while the CPU fallback stays camera-free. The driver follows `OV02C10 → CSIPHY4 → CSID0 → IFE0`, does not touch Yoga's shutter GPIO99 or privacy LED GPIO110, and uses sensor HFLIP/VFLIP to correct the ASUS module's 180° orientation. Real capture and local preview are verified; for Photo Booth/FaceTime, confirm that `X1E Camera Extension` is approved in Privacy & Security.
 
+### Bluetooth
+
+Build `x1e-bluetool` with `tools/stage5-bt/build-bluetool-macos.sh`, copy the resulting `build/stage5-bt/x1e-bluetool` to the macOS Data volume, and ad-hoc sign it there if it was cross-compiled on Linux:
+
+```bash
+bash tools/stage5-bt/build-bluetool-macos.sh
+sudo install -o root -g wheel -m 755 build/stage5-bt/x1e-bluetool /usr/local/libexec/x1e-bluetool
+sudo codesign --force --sign - --timestamp=none /usr/local/libexec/x1e-bluetool
+sudo install -o root -g wheel -m 644 tools/stage5-bt/org.x1e.bluetool.plist /Library/LaunchDaemons/org.x1e.bluetool.plist
+sudo launchctl disable system/com.apple.BlueTool
+sudo launchctl bootout system /System/Library/LaunchDaemons/com.apple.BlueTool.plist 2>/dev/null || true
+sudo launchctl enable system/org.x1e.bluetool
+sudo launchctl bootstrap system /Library/LaunchDaemons/org.x1e.bluetool.plist
+sudo launchctl kickstart -k system/com.apple.bluetoothd
+```
+
+The `x1e-bluetool` replacement is required on ASUS: stock `BlueTool` leaves the controller at `State: Off` / `Address: NULL` even though the kernel driver loaded firmware and exposed `/dev/cu.BLTH`. Verify with `system_profiler SPBluetoothDataType` (`State: On`, non-null `Address`).
+
 ### Display defaults and modes
 
 Generate the ASUS display override with `tools/macos/make-display-override.py --machine asus-vivobook-s15 --out build/display-override/asus-vivobook-s15`, then install `DisplayVendorID-610/*` under `/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-610/`. Install `tools/macos/com.x1e.display-default.plist` as `~/Library/LaunchAgents/com.x1e.display-default.plist` (default `--ensure 1440 810`). Only `1440×810` exact 2× HiDPI and native `2880×1620` 1× are exposed; the 1× mode may require `System Settings > Displays > Advanced… > Show all resolutions`. Log out and back in (or reboot) after changing the override.

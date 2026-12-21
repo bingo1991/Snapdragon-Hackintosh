@@ -79,7 +79,8 @@
 | ASUS 风扇/EC 遥测 | 未移植 | Yoga EC 读取已在 ASUS 构建中禁用，避免访问错误 I²C 地址 |
 | 隐私管理、定位、录屏授权 | 实测 | 去除对 `/usr/libexec/dasd` 的错误禁用后，隐私与安全性页面可直接打开，定位/录屏等权限项可管理 |
 | WorkBuddy、天气等应用 | 待回归 | Photos 与壁纸链路已通过；其余第三方/系统应用需逐项复核 |
-| 蓝牙、睡眠/唤醒、外接显示器 | 待验证 | 不在当前已确认的主路径中 |
+| 蓝牙（WCN7850） | 实测 | 安装 `x1e-bluetool` 替代 stock `BlueTool` 后，控制器 `State: On` 且地址有效，`bluetoothd` 打开 `/dev/cu.BLTH`，BLE/Classic 扫描可发现附近设备 |
+| 睡眠/唤醒、外接显示器 | 待验证 | 不在当前已确认的主路径中 |
 | Apple Account / App Store 登录 | 暂缓 | 当前版本未包含未合并的 `fix/apple-account-activation`；SEP/OIC 限制仍在，暂不作为支持项 |
 | USB4 / Thunderbolt、上游新 Metal 前端 | 未在 ASUS 验证 | 已同步上游 `c0d3d98` 源码（`X1E_USB4=1` 可选、默认关闭）；ASUS GPU bundle 仍基于固定 v59 前端 + Photos XR，新 AIR 编译池/缓存/A740 blit 尚未重建验证 |
 

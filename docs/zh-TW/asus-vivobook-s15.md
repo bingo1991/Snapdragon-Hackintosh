@@ -35,7 +35,7 @@
 | 隱私管理、定位、螢幕錄製權限 | ASUS 實測 | 移除對 `/usr/libexec/dasd` 的錯誤禁用後，隱私與安全性頁面可直接開啟，定位/螢幕錄製等權限可管理 |
 | WorkBuddy、天氣等 App | 部分處理 | Photos 可啟動並保持執行；其餘第三方/系統 App 待逐項回歸 |
 | Apple Account / App Store 登入 | 暫緩 | 有意暫緩；目前建置不包含尚未合併的 `fix/apple-account-activation` 分支 |
-| 藍牙 | 待解決 | 韌體可載入，但控制器回報 `State: Off`、`Address: NULL`，`bluetoothd` 未開啟 `/dev/cu.BLTH`；仍需傳輸層/HCI 綁定 |
+| 藍牙 | ASUS 實測 | 安裝 `x1e-bluetool` 取代 `com.apple.BlueTool` 並停用 stock `BlueTool` 後，控制器回報 `State: On` 與有效位址；`bluetoothd` 已開啟 `/dev/cu.BLTH`，BLE/Classic 掃描可發現鄰近裝置。核心韌體載入與 `/dev/cu.BLTH` 在用戶空間修正前已正常 |
 | 睡眠/喚醒、外接顯示 | 待驗 | 不在目前確認主路徑內 |
 
 > [!NOTE]
@@ -287,7 +287,7 @@ NOP、填充陣列或日誌長度調整。
 
 ## 後續優先順序
 
-1. 打通藍牙傳輸層/HCI 綁定（控制器 `State: Off`、`Address: NULL`，`bluetoothd` 未開啟 `/dev/cu.BLTH`），完成睡眠/喚醒、USB-C×2、USB-A×2、TF 與 DP 回歸，並移植 ASUS EC/風扇遙測。
+1. 完成睡眠/喚醒、USB-C×2、USB-A×2、TF 與 DP 回歸，並移植 ASUS EC/風扇遙測。
 2. 排查麥克風零輸入與關機卡住問題，並建立 `swap_wait` 與 ASUS 效能/流暢度基準。
 3. 實作 `IONVRAMController`，補齊跨開機 NVRAM 持久化（含電池健康）。
 4. 在 ASUS Linux GPU bundle 中移植並驗證上游使用者空間 Metal 前端功能（AIR 編譯器 pool/pack cache/A740 blit），完成 Photos 圖庫縮圖驗證並單獨驗證 FaceTime；繼續排查 WorkBuddy、天氣等剩餘 App 的啟動異常。
