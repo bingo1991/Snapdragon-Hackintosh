@@ -22,8 +22,8 @@ enabled = true
 
 # Full desktop: native Adreno Metal (needs NativeAdrenoMetalV2.bundle installed),
 # 120 Hz boot timing, Wi-Fi, Bluetooth and battery. ASUS display-mode enumeration
-# uses the dedicated ProductID override; 1600x900 is the only HiDPI mode above
-# the native 1440x810 default.
+# uses the dedicated ProductID override; only the native-panel exact 2x 1440x810
+# mode (plus native 2880x1620 1x) is exposed.
 # This S5507QAD SKU has no touchscreen.  X1EAudio stays dormant until the
 # org.x1e.audio-auto LaunchDaemon runs after the Data volume is mounted and
 # loads qcadsp8380.  The KC carries X1ECamera as its final fileset; only the

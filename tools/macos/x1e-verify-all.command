@@ -506,10 +506,15 @@ if [ -s "$LOGS/builtin-modes.txt" ] && grep -q '^mode ' "$LOGS/builtin-modes.txt
         result PASS "2048x1152 and 2304x1296 raw modes are absent"
     fi
     if grep -Eq '^mode 1440x810([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null &&
-       grep -Eq '^mode 1600x900([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null; then
-        result PASS "Required 1440x810 and 1600x900 modes are present"
+       grep -Eq '^mode 2880x1620([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null; then
+        result PASS "Required 1440x810 2x and 2880x1620 native 1x modes are present"
     else
-        result FAIL "Required 1440x810 or 1600x900 mode is missing"
+        result FAIL "Required 1440x810 or 2880x1620 mode is missing"
+    fi
+    if grep -Eq '^mode 1600x900([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null; then
+        result FAIL "Non-integer 1600x900 mode is still exposed"
+    else
+        result PASS "Non-integer 1600x900 mode is absent"
     fi
 else
     result SKIP "Could not enumerate CoreGraphics display modes"
