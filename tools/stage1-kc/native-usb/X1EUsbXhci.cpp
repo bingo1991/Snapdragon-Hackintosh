@@ -26,6 +26,14 @@
 #include "X1EUsbXhciABI.h"
 #include "../X1EMachineDefs.h"
 #include "../native-display/X1EPlatformShared.h"
+#if X1E_USB4_HANDOFF
+#include "../native-usb4/X1EUsb4Reservation.h"
+#endif
+#if X1E_USB4_PORT2
+#include "../native-usb4/X1EUsb4ClockSample.h"
+#elif X1E_USB4_HANDOFF
+#include "../native-usb4/X1EUsb4Lease.h"
+#endif
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
@@ -77,6 +85,13 @@ static constexpr X1EDwc3Desc kControllers[] = {
 
 static constexpr uint32_t kControllerCount =
     (uint32_t)(sizeof(kControllers) / sizeof(kControllers[0]));
+
+#if X1E_USB4_HANDOFF
+// 在创建守护线程和 nub 之前确定，本次启动内不再释放。
+static uint32_t gExcludedBus = 0;
+static uint32_t gUsb4PortMask = 0;
+static bool gBootIdle = false;
+#endif
 
 static constexpr IOPhysicalAddress kAppsSmmuPhys = 0x15000000ULL;
 static constexpr uint32_t kAppsSmmuBytes = 0x100000u; // 1 MiB (qcom,x1e80100-smmu-500)
@@ -512,6 +527,10 @@ static void usbU3GuardianThread(void *, wait_result_t)
     uint32_t wakeLogs = 0;
 
     for (uint32_t i = 0; i < kControllerCount; i++) {
+#if X1E_USB4_HANDOFF
+        if (kControllers[i].busNum == gExcludedBus ||
+            x1e_usb4::isBusReservedForUsb4(gUsb4PortMask, kControllers[i].busNum)) continue;
+#endif
         IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(
             kControllers[i].phys, kXhciWindowBytes, kIODirectionInOut);
         if (!md) continue;
@@ -1099,6 +1118,8 @@ static bool displayTouchPublished(void *, void *, IOService *service, IONotifier
     return true;
 }
 
+#include "X1EHubResume.hpp"
+
 class X1EUsbTouchDevice : public IOUSBHostDevice {
     OSDeclareDefaultStructors(X1EUsbTouchDevice)
 
@@ -1155,6 +1176,10 @@ public:
     {
         auto *shared = x1ePlatformShared();
         const int mode = shared ? __atomic_load_n(&shared->displayTouchMode, __ATOMIC_ACQUIRE) : 0;
+        if (client == this && buffer && request.bmRequestType == 0x80 &&
+            request.bRequest == 6 && request.wValue == 0x100 && !request.wIndex &&
+            (request.wLength == 8 || request.wLength == 18) && !isInactive() &&
+            !getProperty("idVendor")) X1EHubResume::wake(getProvider());
         if (mode && client == this && buffer && request.bmRequestType == 0x80 &&
             request.bRequest == 6 && request.wValue == 0x100 && !request.wIndex &&
             request.wLength == 8 && isMonitorPort()) {
@@ -1476,13 +1501,17 @@ public:
     {
         const auto *shared = x1ePlatformShared();
         const int mode = shared ? __atomic_load_n(&shared->displayTouchMode, __ATOMIC_ACQUIRE) : 0;
-        if (speed == 1 && mode && hasDisplayHub()) {
+        if (speed == 1 && mode && hasRootHub()) {
+            if (auto *device = X1EUsbTouchDevice::create(this, speed, address)) return device;
+        }
+        // A nonzero flags argument requires the original controller factory.
+        if (!flags && speed >= 1u && speed <= 4u && hasRootHub(true)) {
             if (auto *device = X1EUsbTouchDevice::create(this, speed, address)) return device;
         }
         return AppleUSBXHCI::opaque299_226219(speed, address, flags);
     }
 
-    bool hasDisplayHub()
+    bool hasRootHub(bool downstream = false)
     {
         OSIterator *children = getChildIterator(gIOServicePlane);
         if (!children) return false;
@@ -1491,7 +1520,8 @@ public:
             OSIterator *devices = port->getChildIterator(gIOServicePlane);
             if (!devices) continue;
             while (auto *device = OSDynamicCast(IOService, devices->getNextObject())) {
-                if (displayHub(device)) { found = true; break; }
+                if (downstream ? (usbProperty(device, "bDeviceClass") == 9u && !displayHub(device))
+                               : displayHub(device)) { found = true; break; }
             }
             devices->release();
             if (found) break;
@@ -1592,12 +1622,73 @@ class X1EUsbManager : public IOService {
 
 public:
     bool start(IOService *provider) override;
+#if X1E_USB4_HANDOFF
+    IOReturn callPlatformFunction(const OSSymbol *name, bool wait, void *a, void *b, void *c, void *d) override {
+#if X1E_USB4_PORT2
+        if (name && name->isEqualTo(x1e_usb4::kBootFunction)) {
+            if (!a) return kIOReturnBadArgument;
+            *static_cast<x1e_usb4::BootState *>(a) = bootState;
+            return kIOReturnSuccess;
+        }
+#else
+        if (name && name->isEqualTo(x1e_usb4::kHaltedFunction))
+            return gBootIdle ? kIOReturnSuccess : kIOReturnNotReady;
+        if (name && name->isEqualTo(x1e_usb4::kUsbLease)) {
+            if (!a) return kIOReturnBadArgument;
+            auto *shared = x1ePlatformShared();
+            const bool available = gBootIdle && gExcludedBus == x1e_usb4::kReservedBus && !isInactive() &&
+                shared && !__atomic_load_n(&shared->systemSleeping, __ATOMIC_ACQUIRE);
+            return usbLease.process(*static_cast<const x1e_usb4::LeaseRequest *>(a), available) ?
+                kIOReturnSuccess : kIOReturnNotReady;
+        }
+#endif
+        return IOService::callPlatformFunction(name, wait, a, b, c, d);
+    }
+#endif
 
 private:
+#if X1E_USB4_PORT2
+    x1e_usb4::BootState bootState = x1e_usb4::BootState::Unavailable;
+    void sampleClockConfig(const char *key);
+#elif X1E_USB4_HANDOFF
+    x1e_usb4::Port0Peer usbLease{};
+#endif
     static void diagThreadEntry(void *arg, wait_result_t);
     void logUsbDiagnostics(const char *tag);
 };
 OSDefineMetaClassAndStructors(X1EUsbManager, IOService)
+
+#if X1E_USB4_PORT2
+// 启动和已有诊断线程各阶段仅双读一次。IORegistry 只发布缓存，不提供触发器。
+void X1EUsbManager::sampleClockConfig(const char *key)
+{
+    using namespace x1e_usb4;
+    if (!port2::eligible(gExcludedBus, bootState) || isInactive()) return;
+    auto *shared = x1ePlatformShared();
+    if (!shared || __atomic_load_n(&shared->systemSleeping, __ATOMIC_ACQUIRE)) return;
+    auto *md = IOMemoryDescriptor::withPhysicalAddress(kGccPhys, kGccSize, kIODirectionIn);
+    if (!md) { setProperty(key, "no-descriptor"); return; }
+    auto *map = md->createMappingInTask(kernel_task, 0, kIOMapAnywhere | kIOMapInhibitCache | kIOMapReadOnly);
+    md->release();
+    if (!map || !map->getVirtualAddress() || map->getLength() != kGccSize) {
+        if (map) map->release();
+        setProperty(key, "no-map");
+        return;
+    }
+    const auto *base = reinterpret_cast<volatile const uint32_t *>(map->getVirtualAddress());
+    port2::Clocks sample{};
+    const auto result = port2::capture(gExcludedBus, bootState, [base,shared](uint32_t offset) {
+        if (__atomic_load_n(&shared->systemSleeping, __ATOMIC_ACQUIRE)) return UINT32_MAX;
+        const uint32_t value = base[offset / 4];
+        __asm__ volatile("dsb ld" ::: "memory");
+        return value;
+    }, sample);
+    map->release();
+    if (result == port2::Result::Stable) setProperty(key, &sample, sizeof(sample));
+    else setProperty(key, result == port2::Result::Changed ? "changed" : "no-data");
+    IOLog("[x1e-usb] %s GCC stable=%u\n", key, unsigned(result == port2::Result::Stable));
+}
+#endif
 
 void X1EUsbManager::diagThreadEntry(void *arg, wait_result_t)
 {
@@ -1606,6 +1697,10 @@ void X1EUsbManager::diagThreadEntry(void *arg, wait_result_t)
     const char *tags[3] = { "t+8s", "t+25s", "t+60s" };
     for (int i = 0; i < 3; i++) {
         IOSleep(delaysSec[i] * 1000u);
+#if X1E_USB4_PORT2
+        const char *keys[] = { "X1EUsb4GccV1At8", "X1EUsb4GccV1At25", "X1EUsb4GccV1At60" };
+        self->sampleClockConfig(keys[i]);
+#endif
 #if X1E_USB_TOUCH_TEST
         if (!gUsbTouchTestRegistered) {
             sysctl_register_oid(&sysctl__debug_x1e_usb_touch_test);
@@ -1624,6 +1719,10 @@ void X1EUsbManager::logUsbDiagnostics(const char *tag)
 
     // 1. Live xHCI controller state (USBCMD, USBSTS, DCBAAP, PORTSC)
     for (const auto &desc : kControllers) {
+#if X1E_USB4_HANDOFF
+        if (desc.busNum == gExcludedBus ||
+            x1e_usb4::isBusReservedForUsb4(gUsb4PortMask, desc.busNum)) continue;
+#endif
         // Map the full DWC3 wrapper too: GCTL/SNPSID live at 0xC110/0xC120,
         // beyond the 32 KiB xHCI window and inside this 64 KiB probe window.
         IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(desc.phys, kDwc3ProbeBytes, kIODirectionInOut);
@@ -1845,17 +1944,33 @@ bool X1EUsbManager::start(IOService *provider)
     bool connectedMask[kControllerCount] = {};
     uint16_t validSids[kControllerCount] = {};
     uint32_t validCount = 0;
+#if X1E_USB4_HANDOFF
+    uint32_t portMask = 0;
+    PE_parse_boot_argn("x1e-usb4", &portMask, sizeof(portMask));
+    gUsb4PortMask = ((portMask & ~0x5u) == 0u) ? portMask : 0u;
+    gExcludedBus = x1e_usb4::reserveAtBoot(portMask) ? x1e_usb4::kReservedBus : 0;
+    gBootIdle = false;
+#if X1E_USB4_PORT2
+    bootState = gExcludedBus ? x1e_usb4::BootState::Excluded : x1e_usb4::BootState::Unavailable;
+#endif
+#endif
 
     // Pass 1: inspect, apply X1E80100 DWC3 host quirks, and cleanly halt all live controllers
     // BEFORE reprogramming APPS SMMU stream routes.
     for (uint32_t idx = 0; idx < kControllerCount; idx++) {
         const auto &desc = kControllers[idx];
-        IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(desc.phys, kDwc3ProbeBytes, kIODirectionInOut);
+        bool excluded = false;
+#if X1E_USB4_HANDOFF
+        excluded = (desc.busNum == gExcludedBus) ||
+                   x1e_usb4::isBusReservedForUsb4(gUsb4PortMask, desc.busNum);
+#endif
+        IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(desc.phys, kDwc3ProbeBytes,
+            excluded ? kIODirectionIn : kIODirectionInOut);
         if (!md) {
             IOLog("[x1e-usb] %s @ %#llx: IOMemoryDescriptor failed\n", desc.name, (unsigned long long)desc.phys);
             continue;
         }
-        IOMemoryMap *map = md->createMappingInTask(kernel_task, 0, kIOMapAnywhere | kIOMapInhibitCache);
+        IOMemoryMap *map = md->createMappingInTask(kernel_task, 0, kIOMapAnywhere | kIOMapInhibitCache | (excluded ? kIOMapReadOnly : 0));
         md->release();
         if (!map) {
             IOLog("[x1e-usb] %s @ %#llx: map failed\n", desc.name, (unsigned long long)desc.phys);
@@ -1882,6 +1997,32 @@ bool X1EUsbManager::start(IOService *provider)
               desc.name, (unsigned long long)desc.phys, hciVer, capLen, maxSlots, maxPorts,
               usbcmd, usbsts, gctl, prtCapDir, snpsid);
 
+#if X1E_USB4_HANDOFF
+        // 两次检查都通过才回执。条件变化或映射失败时仍隔离，禁止落回普通写路径。
+        if (excluded) {
+            using namespace x1e_usb4;
+            if (enableHost && matchesDwc3(portMask, desc.phys, desc.busNum, desc.smmuSid,
+                                          capVer, hcs1, snpsid, gctl)) {
+                const Dwc3BootSample a{usbcmd, usbsts, mmioRead32(base, 0x420), mmioRead32(base, 0x430)};
+                const Dwc3BootSample b{mmioRead32(base, 0x20), mmioRead32(base, 0x24),
+                                       mmioRead32(base, 0x420), mmioRead32(base, 0x430)};
+                const auto result = classifyBoot(a, b);
+                gBootIdle = result == BootState::Idle;
+#if X1E_USB4_PORT2
+                bootState = result;
+                sampleClockConfig("X1EUsb4GccV1Boot");
+                setProperty("X1EUsb4BootHalted", gBootIdle || result == BootState::Halted || result == BootState::HaltedPCD);
+                setProperty("X1EUsb4BootPCD", result == BootState::HaltedPCD);
+                IOLog("[x1e-usb] %s cmd/sts/usb2/usb3 A=%x/%x/%08x/%08x B=%x/%x/%08x/%08x\n",
+                      desc.name, a.cmd, a.sts, a.usb2, a.usb3, b.cmd, b.sts, b.usb2, b.usb3);
+#endif
+            }
+            IOLog("[x1e-usb] %s excluded for Port %u before xHCI attach, boot_idle=%u\n",
+                  desc.name, x1e_usb4::kReservedPort, unsigned(gBootIdle));
+            map->release();
+            continue;
+        }
+#endif
         bool hasConnectedPort = false;
         if (capLen >= 0x20u && capLen <= 0x100u && maxPorts > 0 && maxPorts <= 16) {
             for (uint32_t p = 0; p < maxPorts; p++) {
@@ -1995,6 +2136,13 @@ bool X1EUsbManager::start(IOService *provider)
 
     IOLog("[x1e-usb] X1EUsbManager done: %u/%u controllers published\n",
           published, kControllerCount);
+#if X1E_USB4_HANDOFF
+    setProperty("X1EUsb4XhciReserved", gBootIdle);
+    setProperty("X1EUsb4ExcludedBus", (unsigned long long)gExcludedBus, 32);
+#if X1E_USB4_PORT2
+    setProperty("X1EUsb4BootState", x1e_usb4::bootStateName(bootState));
+#endif
+#endif
     if (published > 0 && usbDiag) {
         retain();
         thread_t th = THREAD_NULL;
