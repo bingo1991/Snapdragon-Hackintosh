@@ -17,6 +17,7 @@
 #define PARAM_SG_LIST           0x08001005u
 #define PARAM_PCM_OUTPUT        0x08001008u
 #define PARAM_MEDIA_FORMAT      0x0800100Cu
+#define PARAM_MFC_OUTPUT        0x08001024u
 #define PROP_SG_PERF            0x0800100Eu
 #define PROP_SG_DIRECTION       0x0800100Fu
 #define PROP_SG_SCENARIO        0x08001010u
@@ -209,7 +210,13 @@ static void pcm_output(W *w, uint32_t iid, const X1EArFormat *f, uint32_t interl
 
 static void mfc_output(W *w, uint32_t iid, const X1EArFormat *f)
 {
-    (void)w; (void)iid; (void)f;
+    const uint32_t at = param_begin(w, iid, PARAM_MFC_OUTPUT);
+    put32(w, f->rate);
+    put16(w, f->bits);
+    put16(w, f->channels);
+    for (uint16_t i = 0; i < f->channels; ++i)
+        put16(w, i + 1u);
+    param_end(w, at);
 }
 
 uint32_t x1e_ar_open_speaker_device(uint8_t *out, uint32_t cap, uint32_t port, uint32_t token)
@@ -345,17 +352,19 @@ uint32_t x1e_ar_open_capture_stream(uint8_t *out, uint32_t cap, uint32_t port, u
 {
     const Sg sg = { X1E_AR_SG_CAPTURE, PERF_LOW_LATENCY, DIR_TX, SCENARIO_RECORD };
     const Container c = { X1E_AR_SG_CAPTURE, POS_GLOBAL_DEV };
-    const Module m[3] = {
+    const Module m[4] = {
+        { X1E_AR_MOD_MFC,      X1E_AR_IID_CAP_MFC,   1, 1 },
         { X1E_AR_MOD_PCM_CNV,  X1E_AR_IID_CAP_CNV,   1, 1 },
         { X1E_AR_MOD_PCM_ENC,  X1E_AR_IID_CAP_ENC,   1, 1 },
         { X1E_AR_MOD_RD_SHMEM, X1E_AR_IID_CAP_SHMEM, 1, 0 },
     };
-    const Link l[3] = {
-        { X1E_AR_IID_MIC_DMA, X1E_AR_IID_CAP_CNV   },
+    const Link l[4] = {
+        { X1E_AR_IID_MIC_DMA, X1E_AR_IID_CAP_MFC   },
+        { X1E_AR_IID_CAP_MFC, X1E_AR_IID_CAP_CNV   },
         { X1E_AR_IID_CAP_CNV, X1E_AR_IID_CAP_ENC   },
         { X1E_AR_IID_CAP_ENC, X1E_AR_IID_CAP_SHMEM },
     };
-    return graph_open(out, cap, port, token, &sg, &c, m, 3, l, 3);
+    return graph_open(out, cap, port, token, &sg, &c, m, 4, l, 4);
 }
 
 uint32_t x1e_ar_config_capture_stream(uint8_t *out, uint32_t cap, uint32_t port, uint32_t token,
@@ -364,8 +373,27 @@ uint32_t x1e_ar_config_capture_stream(uint8_t *out, uint32_t cap, uint32_t port,
     W w;
     begin(&w, out, cap, port, X1E_AR_APM_IID, token, X1E_AR_OP_SET_CFG);
     const uint32_t cmd = cmd_payload_start(&w);
+    mfc_output(&w, X1E_AR_IID_CAP_MFC, f);
     pcm_output(&w, X1E_AR_IID_CAP_CNV, f, INTERLEAVED);
     pcm_output(&w, X1E_AR_IID_CAP_ENC, f, INTERLEAVED);
+    cmd_payload_end(&w, cmd);
+    return finish(&w);
+}
+
+uint32_t x1e_ar_config_capture_shmem(uint8_t *out, uint32_t cap, uint32_t port, uint32_t token,
+                                     const X1EArFormat *f)
+{
+    W w;
+    begin(&w, out, cap, port, X1E_AR_IID_CAP_SHMEM, token, X1E_AR_OP_SET_CFG);
+    const uint32_t cmd = cmd_payload_start(&w);
+    const uint32_t at = param_begin(&w, X1E_AR_IID_CAP_SHMEM, PARAM_MEDIA_FORMAT);
+    const uint32_t body = align8(12u + 16u + f->channels);
+    put32(&w, 1); put32(&w, MEDIA_PCM); put32(&w, body + PARAM_HEADER - 12u);
+    put32(&w, f->rate);
+    put16(&w, f->bits); put16(&w, 1); put16(&w, f->bits); put16(&w, f->bits - 1u); put16(&w, 1);
+    put16(&w, f->channels);
+    channel_map(&w, f->channels);
+    param_end(&w, at);
     cmd_payload_end(&w, cmd);
     return finish(&w);
 }

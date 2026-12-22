@@ -66,6 +66,11 @@ int main(void)
     assert(x1e_gpr_decode(pkt, n, &dec) == X1EGprOk && dec.opcode == X1E_AR_OP_SET_CFG);
     printf("  config_capture_stream: %u bytes OK\n", n);
 
+    n = x1e_ar_config_capture_shmem(pkt, sizeof(pkt), 0x2001u, 10u, &f2);
+    assert(n > 24u && n <= 512u);
+    assert(x1e_gpr_decode(pkt, n, &dec) == X1EGprOk && dec.opcode == X1E_AR_OP_SET_CFG && dec.dst_port == X1E_AR_IID_CAP_SHMEM);
+    printf("  config_capture_shmem:  %u bytes OK\n", n);
+
     /* 3. Lifecycle, map, data, PRM */
     n = x1e_ar_graph_cmd(pkt, sizeof(pkt), 0x2001u, 10u, X1E_AR_OP_GRAPH_PREPARE, X1E_AR_SG_SPEAKER);
     assert(n > 24u && n <= 512u);

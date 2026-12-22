@@ -876,6 +876,8 @@ static void initLpiPins()
     cfgLpi(7u, 1u, 3u, 0u, false);
     cfgLpi(8u, 1u, 3u, 0u, true);
     cfgLpi(9u, 1u, 3u, 0u, false);
+    wr32(lpi, 6u * 0x1000u + 4u, 2u); // dmic1_clk output-high
+    wr32(lpi, 8u * 0x1000u + 4u, 2u); // dmic2_clk output-high
 
     // WCD938x TX SoundWire CSR interface (swr2 / TX macro): func 1 = swr_tx_*
     cfgLpi(0u, 1u, 0u, 0u, false);
@@ -937,6 +939,13 @@ static void initVaMacro()
     wr32(va, 0x004u, (rd32(va, 0x004u) & ~2u) | 1u);       // clear FS_COUNTER_CLR, keep EN
     wr32(va, 0x080u, rd32(va, 0x080u) | 2u);               // CDC_VA_TOP_CSR_TOP_CFG0: FS_BROADCAST_EN (feeds WSA0/WSA2!)
     wr32(va, 0x008u, rd32(va, 0x008u) | 1u);               // CDC_VA_CLK_RST_CTRL_SWR_CONTROL
+    // SM8550 VA-SWR master setup (Linux lpass-va-macro probe): DIV1 on the three
+    // SWR mic clock selects, then reset/clock enable the VA SWR block.
+    for (uint32_t r = 0xD0u; r <= 0xD8u; r += 4u)
+        wr32(va, r, (rd32(va, r) & ~0xEEu) | 0xCCu);
+    wr32(va, 0x008u, rd32(va, 0x008u) | 2u);
+    wr32(va, 0x008u, rd32(va, 0x008u) | 1u);
+    wr32(va, 0x008u, (rd32(va, 0x008u) | 1u) & ~2u);
     wr32(va, 0x094u, 0x00u);                               // CDC_VA_TOP_CSR_DMIC_CFG: clear RESET_ALL_DMICS (bit7)
     // DMIC0/DMIC1 clock control (0x0084/0x0088): VA_MACRO_CLK_DIV_2=0 (9.6MHz/2=4.8MHz) | DMIC_EN(bit0)=1 -> 0x01
     wr32(va, 0x084u, (rd32(va, 0x084u) & ~0x0Fu) | 0x01u);
@@ -949,8 +958,8 @@ static void initVaMacro()
         const uint32_t off = 0x400u + dec * 0x80u;
         // TX_PATH_CFG0 (+0x04): BIT(7)=ADC_DMIC_SEL_DMIC | HPF 150Hz (2<<5)
         wr32(va, off + 0x04u, (rd32(va, off + 0x04u) & ~(3u << 5)) | 0x80u | (2u << 5));
-        // TX_PATH_CTL (+0x00): CLK_EN (0x20) + 48kHz (0x04), PGA_MUTE (0x10) cleared
-        wr32(va, off + 0x00u, (rd32(va, off + 0x00u) & ~0x3Fu) | 0x24u);
+        // TX_PATH_CTL (+0x00): CLK_EN (0x20) + 48kHz (0x04) + PGA_MUTE (0x10) while enabling
+        wr32(va, off + 0x00u, (rd32(va, off + 0x00u) & ~0x3Fu) | 0x34u);
         // TX_PATH_SEC2 (+0x18): HPF zero gate -> cutoff freq change pulse -> ungate
         wr32(va, off + 0x18u, rd32(va, off + 0x18u) & ~1u);
         IOSleep(2);
@@ -958,6 +967,7 @@ static void initVaMacro()
         IOSleep(2);
         wr32(va, off + 0x18u, (rd32(va, off + 0x18u) & ~2u) | 1u); // ZERO_NO_GATE
         IOSleep(6);
+        wr32(va, off + 0x00u, (rd32(va, off + 0x00u) & ~0x10u) | 0x24u); // unmute PGA
         wr32(va, off + 0x0Cu, 0x10u); // TX_VOL_CTL: +16 dB (matches UCM2 100)
     }
     gEng.stage = 43;
@@ -1389,7 +1399,10 @@ static bool openAudioReachGraphs()
                 gs |= (1u << 8);
                 if (sendCmdWait(pkt, x1e_ar_config_capture_stream(pkt, sizeof(pkt), kGprPort, ++gEng.token, &fmtIn), X1E_AR_OP_SET_CFG)) {
                     gs |= (1u << 9);
-                    micOk = true;
+                    if (sendCmdWait(pkt, x1e_ar_config_capture_shmem(pkt, sizeof(pkt), kGprPort, ++gEng.token, &fmtIn), X1E_AR_OP_SET_CFG)) {
+                        gs |= (1u << 10);
+                        micOk = true;
+                    }
                 }
             }
         }

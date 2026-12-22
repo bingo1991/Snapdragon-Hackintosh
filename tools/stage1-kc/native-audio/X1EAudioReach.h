@@ -102,6 +102,8 @@ uint32_t x1e_ar_config_mic_device(uint8_t *out, uint32_t cap, uint32_t port, uin
 uint32_t x1e_ar_open_capture_stream(uint8_t *out, uint32_t cap, uint32_t port, uint32_t token);
 uint32_t x1e_ar_config_capture_stream(uint8_t *out, uint32_t cap, uint32_t port, uint32_t token,
                                       const X1EArFormat *f);
+uint32_t x1e_ar_config_capture_shmem(uint8_t *out, uint32_t cap, uint32_t port, uint32_t token,
+                                     const X1EArFormat *f);
 
 /* Graph lifecycle, shared memory map, data buffers, PRM */
 uint32_t x1e_ar_graph_cmd(uint8_t *out, uint32_t cap, uint32_t port, uint32_t token,
