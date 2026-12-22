@@ -58,7 +58,7 @@
 | Trustcache | SHA-256 `a6263990506e4f024d43c104a7c64021caf10e3e8aec098f4fe948402a5caa4f`（保留旧模块并新增 CDHash） |
 | `26B8125` 上的 WindowServer | 已加载新 bundle；`CA_FORCE_TRIPLE_BUFFERED_LATENCY set`、`nmv2-cache-init mode=dir`、`nmv2-air-cache ... cold=30`、`nmv2-pass-emit submits=1536`；`X1EGpuResets=0`、`X1EGpuRecoveryFailures=0`、`X1EGpuPoisoned=No`、`X1EPresentLatch timeouts=0`、`X1EDpuUnderrunCount=0` |
 
-本次测试启动停在登录窗口（0 个控制台用户），已登录会话中的 Photos/UI 验证与 ASUS Metal 跑分仍待完成。
+登录窗口阶段启动检查为 `X1EGpuResets=0`；控制台登录并启动 Photos/Safari/Codex 后，观察到 1 次已自愈的 GPU 抢占超时（`X1EGpuResets=1`、`X1EGpuRecoveryFailures=0`、`X1EGpuPoisoned=No`、`X1EGpuPreempt dead=1 tmo=1`、`X1EPresentLatch timeouts=0`、`X1EDpuUnderrunCount=0`），之后计数保持 1 且无崩溃。已登录会话中的 Photos 图库目视验证与 ASUS Metal 跑分仍待完成。
 
 ## 主线历史最高成绩（截至 2026-12-19，macOS 27.3 26C60）
 

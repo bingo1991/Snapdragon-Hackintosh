@@ -58,7 +58,7 @@ The previous zero-input state was `mic(ok=1, pk=0, mn=0, nz=0)`; capture now ret
 | Trustcache | SHA-256 `a6263990506e4f024d43c104a7c64021caf10e3e8aec098f4fe948402a5caa4f` (old modules preserved, new CDHash added) |
 | WindowServer on `26B8125` | Loaded new bundle; `CA_FORCE_TRIPLE_BUFFERED_LATENCY set`, `nmv2-cache-init mode=dir`, `nmv2-air-cache ... cold=30`, `nmv2-pass-emit submits=1536`; `X1EGpuResets=0`, `X1EGpuRecoveryFailures=0`, `X1EGpuPoisoned=No`, `X1EPresentLatch timeouts=0`, `X1EDpuUnderrunCount=0` |
 
-The test boot stopped at the login window (0 console users), so logged-in Photos/UI validation and ASUS Metal benchmark numbers remain pending.
+The login-window boot check had `X1EGpuResets=0`; after console login with Photos/Safari/Codex launching, one self-recovered GPU preemption timeout was observed (`X1EGpuResets=1`, `X1EGpuRecoveryFailures=0`, `X1EGpuPoisoned=No`, `X1EGpuPreempt dead=1 tmo=1`, `X1EPresentLatch timeouts=0`, `X1EDpuUnderrunCount=0`) and the count stayed at 1 with no crash. Logged-in Photos gallery visual validation and ASUS Metal benchmark numbers remain pending.
 
 ## Mainline best results (as of 2026-12-19, macOS 27.3 26C60)
 
