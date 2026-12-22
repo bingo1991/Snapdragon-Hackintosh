@@ -297,6 +297,11 @@ NOP、填充陣列或日誌長度調整。
 
 儲存庫中的程式、文件、提交史與脫敏日誌摘要構成可重現的權威狀態。每台機器都在自己的 Ubuntu 中產生 `config/machine.env`；不要提交或傳播密碼、私鑰、IP、`machine.env`、韌體或 IPSW。
 
+## 已知未修問題（2026-12-23）
+
+- **登入時短暫閃出已恢復的應用程式視窗**：保留 macOS 應用程式視窗自動恢復時，登入會恢復上次執行的 13 個應用程式（`~/Library/Group Containers/group.com.apple.loginwindow.persistent-apps/persistantApps`），某個已恢復視窗（例如網易雲音樂）可能被提前置前約 1.5 秒，之後才被 `WindowManager` 移回桌面後面。GPU 重置為 0，這是 macOS 登入/TAL 恢復順序行為，不是開機畫面修補造成。使用者選擇保留應用程式恢復，因此問題仍未修復；可選方案（隱藏啟動已恢復應用程式或停用登入自動恢復）均未採用。
+- **調度中心小工具閃爍與液態玻璃殘留**：三指上滑進入調度中心時，桌面左側三個小工具（行事曆、天氣、照片回憶）會一閃一閃；下滑退出後仍停留在半透明液態玻璃狀態，輕點桌面觸發重繪後才恢復正常。ASUS 2026-12-23 實測：GPU 重置 0、`X1EGpuPoisoned = No`、NotificationCenter/GPU 無報錯；懷疑是退出 Exposé 後 `WindowManager`/SkyLight 的 backdrop 或重繪狀態問題，仍待修復。
+
 ## 後續優先順序
 
 1. 完成 USB-C×2、USB-A×2、TF 與 DP 回歸，並移植 ASUS EC/風扇遙測。

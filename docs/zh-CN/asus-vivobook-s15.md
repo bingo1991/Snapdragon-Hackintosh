@@ -305,6 +305,11 @@ Linux 文件系统；这用于故障恢复，不是要求新旧构建地址逐�
 
 仓库中的代码、文档、提交历史和脱敏日志摘要构成可复现的权威状态。每台机器都在自己的 Ubuntu 中生成 `config/machine.env`，不要提交或传播密码、私钥、IP、`machine.env`、固件或 IPSW。
 
+## 已知未修问题（2026-12-23）
+
+- **登录时闪一下已恢复的应用窗口**：保留 macOS 应用窗口自动恢复时，登录会恢复上次运行的 13 个应用（`~/Library/Group Containers/group.com.apple.loginwindow.persistent-apps/persistantApps`），某个已恢复窗口（例如网易云音乐）可能被提前置前约 1.5 秒，随后才被 `WindowManager` 移回桌面后面。GPU 重置为 0，这是 macOS 登录/TAL 恢复顺序行为，不是启动画面补丁导致。用户选择保留应用恢复，因此问题保持未修；可选方案（隐藏启动已恢复应用或关闭登录自动恢复）均未采用。
+- **调度中心小组件闪烁与液态玻璃残留**：三指上滑进入调度中心时，桌面左侧三个小组件（日历、天气、照片回忆）会一闪一闪；下滑退出后仍停留在半透明液态玻璃状态，轻点桌面触发重绘后才恢复正常。ASUS 2026-12-23 实测：GPU 重置 0、`X1EGpuPoisoned = No`、NotificationCenter/GPU 无报错；怀疑是退出 Exposé 后 `WindowManager`/SkyLight 的 backdrop 或重绘状态问题，仍待修复。
+
 ## 下一步优先级
 
 1. 完成 USB-C×2、USB-A×2、TF 与 DP 回归，并移植 ASUS EC/风扇遥测。

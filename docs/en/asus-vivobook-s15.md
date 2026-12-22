@@ -308,6 +308,11 @@ Everything runs on the same ASUS by switching between its Ubuntu and macOS insta
 
 Repository source, documentation, commit history and redacted log summaries are the reproducible authority. Each machine generates its own `config/machine.env` locally; never publish passwords, private keys, IPs, `machine.env`, firmware or IPSW.
 
+## Known open issues (2026-12-23)
+
+- **Restored app window flashes during login**: with macOS app-window restoration kept enabled, login restores the previous session's apps (13 entries in `~/Library/Group Containers/group.com.apple.loginwindow.persistent-apps/persistantApps`) and a restored window (for example NeteaseMusic) can be ordered in front for about 1.5 s before `WindowManager` moves it behind the desktop. GPU resets were 0; the behavior is in macOS login/TAL restore ordering, not the boot display patches. The user chose to keep app-window restoration, so it remains open; possible alternatives are launching restored apps hidden or disabling login restore, both intentionally not applied.
+- **Mission Control widget flicker and Liquid Glass residue**: swiping up to Mission Control makes the three left desktop widgets (Calendar, Weather, Photos memories) flicker; after swiping down they remain in the translucent Liquid Glass state until clicking the desktop triggers a redraw and restores the normal style. Measured 2026-12-23 on ASUS: GPU resets 0, `X1EGpuPoisoned = No`, no NotificationCenter/GPU errors; likely a `WindowManager`/SkyLight backdrop or redraw-state bug after Exposé exit, still open.
+
 ## Next priorities
 
 1. Complete USB-C×2, USB-A×2, TF and DP regression, and port ASUS EC/fan telemetry.
