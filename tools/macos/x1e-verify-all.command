@@ -597,9 +597,16 @@ if echo "$BOOT_ARGS" | grep -q 'x1e-sleep=1'; then
 else
     result FAIL "x1e-sleep=1 is absent; suspend-to-idle is not enabled"
 fi
+if echo "$BOOT_ARGS" | grep -q 'idle-psci=0'; then
+    result PASS "idle-psci=0 keeps secondary CPUs IPI-wakeable"
+else
+    result FAIL "idle-psci=0 is absent; secondary CPUs may not park for s2idle"
+fi
+capture x1e-sleep /usr/sbin/sysctl machdep.x1e_sleep
+info "s2idle telemetry: $(/usr/sbin/sysctl -n machdep.x1e_sleep 2>/dev/null)"
 info "RTC/system time: $(/bin/date -u 2>/dev/null)"
 info "Boot time: $(/usr/sbin/sysctl -n kern.boottime 2>/dev/null)"
-result WARN "Cold-boot RTC persistence and real sleep/wake require a separate reboot/lid test"
+result WARN "Cross-boot RTC persistence requires a cold-boot check; run a lid close/open cycle for sleep/wake telemetry"
 
 section "ASUS fan and EC"
 if grep -Eqi 'X1EYogaEC|ASUS.*EC|X1EFan|fan(RPM|Speed)' "$LOGS/ioreg.txt" "$LOGS/sysctl-x1e.txt" 2>/dev/null; then

@@ -1,0 +1,208 @@
+--- i/osfmk/arm64/x1e_s2idle.c
++++ w/osfmk/arm64/x1e_s2idle.c
+@@ -60,6 +60,16 @@
+ 
+ #if defined(__arm64__) && defined(BCM2837)
+ 
++extern void (* volatile x1e_klog_flush_fn)(void);
++
++static void
++x1e_sleep_klog_flush(void)
++{
++	if (x1e_klog_flush_fn != NULL) {
++		x1e_klog_flush_fn();
++	}
++}
++
+ #define X1E_ICC_IAR1_EL1      "S3_0_C12_C12_0"
+ #define X1E_ICC_EOIR1_EL1     "S3_0_C12_C12_1"
+ #define X1E_ICC_HPPIR1_EL1    "S3_0_C12_C12_2"
+@@ -79,6 +89,8 @@
+ 
+ #define X1E_GWDT_REFRESH_PHYS 0x1C840000ULL
+ #define X1E_GWDT_CTRL_PHYS    0x1C850000ULL
++#define X1E_GICD_PHYS         0x17000000ULL
++#define X1E_SPI_IPI_BASE      1008u
+ 
+ static volatile int x1e_sleep_on = 0;
+ static uint32_t x1e_sleep_poll_ms = 50u;
+@@ -97,6 +109,10 @@
+ static int x1e_pon_apid = -1;
+ static volatile uint32_t *x1e_gwdt_refresh = NULL;
+ static volatile uint32_t *x1e_gwdt_ctrl = NULL;
++static volatile uint32_t *x1e_gicd = NULL;
++static uint32_t x1e_spi_saved_en[32];
++static uint32_t x1e_spi_saved_pend[32];
++static bool x1e_spi_masked = false;
+ 
+ static thread_t x1e_park_threads[MAX_CPUS];
+ static uint32_t x1e_park_want = 0u;
+@@ -259,6 +275,38 @@
+ 	return (sts & X1E_PON_KPDPWR_BIT) ? 1 : 0;
+ }
+ 
++/* Keep only the architectural timer/PPIs active while the boot CPU polls:
++ * all SPIs (including PCIe root-port and USB/Wi-Fi/MSI lines) are masked and
++ * their pending bits cleared across s2idle, then restored on wake. */
++static void
++x1e_mask_all_spis(void)
++{
++	if (x1e_gicd == NULL) {
++		return;
++	}
++	for (uint32_t i = 1u; i < 32u; i++) {
++		x1e_spi_saved_en[i] = x1e_gicd[(0x100u >> 2) + i];
++		x1e_spi_saved_pend[i] = x1e_gicd[(0x200u >> 2) + i];
++		x1e_gicd[(0x180u >> 2) + i] = 0xffffffffu;
++		x1e_gicd[(0x280u >> 2) + i] = x1e_spi_saved_pend[i];
++	}
++	__builtin_arm_dsb(DSB_SY);
++	x1e_spi_masked = true;
++}
++
++static void
++x1e_unmask_all_spis(void)
++{
++	if (x1e_gicd == NULL || !x1e_spi_masked) {
++		return;
++	}
++	for (uint32_t i = 1u; i < 32u; i++) {
++		x1e_gicd[(0x100u >> 2) + i] = x1e_spi_saved_en[i];
++	}
++	__builtin_arm_dsb(DSB_SY);
++	x1e_spi_masked = false;
++}
++
+ static void
+ x1e_s2idle_hw_setup(void)
+ {
+@@ -285,6 +333,7 @@
+ 
+ 	x1e_gwdt_refresh = (volatile uint32_t *)ml_io_map(X1E_GWDT_REFRESH_PHYS, 0x1000u);
+ 	x1e_gwdt_ctrl    = (volatile uint32_t *)ml_io_map(X1E_GWDT_CTRL_PHYS, 0x1000u);
++	x1e_gicd         = (volatile uint32_t *)ml_io_map(X1E_GICD_PHYS, 0x10000u);
+ 
+ 	printf("[x1e-sleep] hw ready: lid(gpio92)=%d kbd(gpio67)=%d tpad(gpio3)=%d pon_apid=%d gwdt=%d\n",
+ 	    x1e_read_tlmm_io(x1e_gpio92), x1e_read_tlmm_io(x1e_gpio67),
+@@ -446,21 +495,26 @@
+ 	int cpu = (int)(uintptr_t)arg;
+ 	uint32_t seen = 0u;
+ 	thread_bind(cpu_to_processor(cpu));
+-	thread_block(THREAD_CONTINUE_NULL);
+ 	for (;;) {
+-		assert_wait((event_t)&x1e_park_gen, THREAD_UNINT);
+-		if (os_atomic_load(&x1e_park_gen, acquire) != seen) {
+-			clear_wait(current_thread(), THREAD_AWAKENED);
+-		} else {
+-			thread_block(THREAD_CONTINUE_NULL);
+-		}
+ 		uint32_t gen = os_atomic_load(&x1e_park_gen, acquire);
+-		if (gen == seen) {
++		if (gen != seen) {
++			if (cpu_number() == cpu) {
++				seen = gen;
++				if ((x1e_park_want & (1u << cpu)) != 0u) {
++					x1e_park_here(cpu);
++				}
++				continue;
++			}
++			/* Wait until the scheduler migrates us to the bound CPU. */
++			assert_wait((event_t)&x1e_park_gen, THREAD_UNINT);
++			thread_block(THREAD_CONTINUE_NULL);
+ 			continue;
+ 		}
+-		seen = gen;
+-		if ((x1e_park_want & (1u << cpu)) != 0u && cpu_number() == cpu) {
+-			x1e_park_here(cpu);
++		assert_wait((event_t)&x1e_park_gen, THREAD_UNINT);
++		if (os_atomic_load(&x1e_park_gen, acquire) == seen) {
++			thread_block(THREAD_CONTINUE_NULL);
++		} else {
++			clear_wait(current_thread(), THREAD_AWAKENED);
+ 		}
+ 	}
+ }
+@@ -489,8 +543,14 @@
+ 	for (int cpu = 0; cpu < MAX_CPUS; cpu++) {
+ 		if (mask & (1u << cpu)) {
+ 			(void)cpu_signal(cpu_datap(cpu), SIGPnop, NULL, NULL);
++			if (x1e_gicd != NULL) {
++				const uint32_t id = X1E_SPI_IPI_BASE + (uint32_t)cpu;
++				x1e_gicd[(0x200u >> 2) + (id / 32u)] = 1u << (id % 32u);
++			}
+ 		}
+ 	}
++	__builtin_arm_sev();
++	__builtin_arm_dsb(DSB_SY);
+ }
+ 
+ /* ---- Boot CPU S2Idle loop & wake detection ---- */
+@@ -633,6 +693,7 @@
+ 
+ 	printf("[x1e-sleep] suspend %u enter (lid=%d kbd=%d tpad=%d max_s=%u poll=%u ms)\n",
+ 	    n, lid_base, kbd_base, tpad_base, os_atomic_load(&x1e_sleep_max_s, relaxed), x1e_sleep_poll_ms);
++	x1e_sleep_klog_flush();
+ 	x1e_gwdt_arm_for_sleep();
+ 
+ 	/* 1. Park secondary CPUs */
+@@ -651,17 +712,26 @@
+ 	os_atomic_store(&x1e_frozen_ack, 0u, relaxed);
+ 	os_atomic_inc(&x1e_park_gen, release);
+ 	thread_wakeup((event_t)&x1e_park_gen);
++	x1e_park_signal(want);
+ 
+ 	const char *abort_why = NULL;
+ 	uint32_t missing = 0u;
+ 	uint64_t deadline = 0ULL;
++	uint64_t nudge = 0ULL;
+ 	clock_interval_to_deadline(1000, NSEC_PER_MSEC, &deadline);
++	clock_interval_to_deadline(100, NSEC_PER_MSEC, &nudge);
+ 	while ((os_atomic_load(&x1e_parked, acquire) & want) != want) {
+-		if (mach_absolute_time() > deadline) {
++		uint64_t now = mach_absolute_time();
++		if (now > deadline) {
+ 			missing = want & ~os_atomic_load(&x1e_parked, acquire);
+ 			abort_why = "park timeout";
+ 			break;
+ 		}
++		if (now > nudge) {
++			thread_wakeup((event_t)&x1e_park_gen);
++			x1e_park_signal(want);
++			clock_interval_to_deadline(100, NSEC_PER_MSEC, &nudge);
++		}
+ 		delay(50);
+ 	}
+ 
+@@ -706,6 +776,7 @@
+ 	if (quiesce != NULL) {
+ 		quiesce();
+ 	}
++	x1e_mask_all_spis();
+ 
+ 	const uint64_t ctl = __builtin_arm_rsr64("CNTV_CTL_EL0");
+ 	const uint64_t abs0 = mach_absolute_time();
+@@ -715,13 +786,15 @@
+ 	bool ipi = false;
+ 	int reason = x1e_s2idle_loop(cnt0, lid_base, kbd_base, tpad_base, &ipi);
+ 	const uint64_t cnt1 = x1e_cntvct();
++	x1e_unmask_all_spis();
+ 
+ 	/* 4. Rewind mach_absolute_time() so sleep is not billed as active uptime */
+ 	__builtin_arm_wsr64("CNTV_CTL_EL0", ctl);
+ 	__builtin_arm_isb(ISB_SY);
+ 	x1e_slept_abs = mach_absolute_time() - abs0;
+ 	rtclock_base_abstime = abs0 - ml_get_hwclock();
+-	for (int cpu = 0; cpu < MAX_CPUS; cpu++) {
++	const int max_cpu = ml_get_max_cpu_number();
++	for (int cpu = 0; cpu <= max_cpu && cpu < MAX_CPUS; cpu++) {
+ 		cpu_data_t *c = cpu_datap(cpu);
+ 		if (c != NULL) {
+ 			c->cpu_base_timebase = rtclock_base_abstime;
+@@ -774,6 +847,7 @@
+ 		printf("[x1e-sleep] suspend %u woke after %llu.%03llu s (reason=%s, polls=%llu)\n",
+ 		    n, ms / 1000ULL, ms % 1000ULL, x1e_s2idle_reason_name(reason), x1e_sleep_last_polls);
+ 	}
++	x1e_sleep_klog_flush();
+ 
+ 	if (stuck != 0u) {
+ 		panic("[x1e-sleep] secondary CPUs %#x failed to unpark after suspend %u", stuck, n);

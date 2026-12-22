@@ -4,6 +4,15 @@
 
 本页保留上游 **Lenovo Yoga Slim 7x** 的性能记录和测试方法，供 ASUS Vivobook S 15 移植做回归参考。这里的历史成绩**不是 ASUS 的实测结果**；ASUS 默认 1440×810 精确 2× HiDPI@120 路径已可用（同时保留原生 2880×1620 1×），但尚未发布自己的 GPU 基准成绩，不能用 Yoga 的 90 Hz 成绩代替。提交 ASUS 改动时，应在 ASUS 上按相同原则重新测量并附前后对比（见 [CONTRIBUTING.md](../../CONTRIBUTING.md)）。
 
+## ASUS Vivobook S 15 s2idle（2026-12-22 实测）
+
+| 指标 | 结果 |
+| --- | --- |
+| 定时唤醒停留 | 30.010 s（`max_s=30`，`reason=timer`，`polls=600`） |
+| 开盖唤醒停留 | 6.302 s（`reason=lid`，`polls=126`） |
+| 单次启动累计遥测 | `count=35 aborts=0 total_ms=978373 last_reason=lid(3)` |
+| 唤醒后网络 | `en0` 保留 IPv4 地址，网关 ping 正常 |
+
 ## 主线历史最高成绩（截至 2026-12-19，macOS 27.3 26C60）
 
 上游参考测试机：联想 Yoga Slim 7x 83ED，X1E-78-100，32 GB LPDDR5X-8448，接交流电源，90 Hz。

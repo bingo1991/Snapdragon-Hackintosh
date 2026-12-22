@@ -1,0 +1,14 @@
+--- i/iokit/Kernel/IOServicePM.cpp
++++ w/iokit/Kernel/IOServicePM.cpp
+@@ -513,6 +513,11 @@
+ 		    this, &IOService::powerChangeDone)) {
+ 			fPCDFunctionOverride = true;
+ 		}
++		if (IS_ROOT_DOMAIN) {
++			// x1e: the virtual override probe can fold to equal under
++			// clang arm64e/ptrauth; the root domain always overrides it.
++			fPCDFunctionOverride = true;
++		}
+ 
+ #if PM_VARS_SUPPORT
+ 		IOPMprot * prot = new IOPMprot;

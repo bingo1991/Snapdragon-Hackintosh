@@ -4,6 +4,15 @@
 
 This page preserves upstream **Lenovo Yoga Slim 7x** measurements and the test method as a regression reference for the ASUS Vivobook S 15 port. The historical scores here are **not ASUS measurements**. The ASUS default 1440×810 exact 2× HiDPI@120 path works (native 2880×1620 1× also remains), but no ASUS GPU benchmark series has been published yet; Yoga's 90 Hz scores must not be substituted. New ASUS PRs must be measured on ASUS and include before/after results (see [CONTRIBUTING.en.md](../../CONTRIBUTING.en.md)).
 
+## ASUS Vivobook S 15 s2idle (measured 2026-12-22)
+
+| Metric | Result |
+| --- | --- |
+| Timer wake hold | 30.010 s (`max_s=30`, `reason=timer`, `polls=600`) |
+| Lid reopen wake hold | 6.302 s (`reason=lid`, `polls=126`) |
+| Cumulative telemetry on one boot | `count=35 aborts=0 total_ms=978373 last_reason=lid(3)` |
+| Network after wake | `en0` retained its IPv4 address and gateway ping passed |
+
 ## Mainline best results (as of 2026-12-19, macOS 27.3 26C60)
 
 Upstream reference machine: Lenovo Yoga Slim 7x 83ED, X1E-78-100, 32 GB LPDDR5X-8448, on AC power, 90 Hz.

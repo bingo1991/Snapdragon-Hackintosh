@@ -36,7 +36,8 @@
 | WorkBuddy、天氣等 App | 部分處理 | Photos 可啟動並保持執行；其餘第三方/系統 App 待逐項回歸 |
 | Apple Account / App Store 登入 | 暫緩 | 有意暫緩；目前建置不包含尚未合併的 `fix/apple-account-activation` 分支 |
 | 藍牙 | ASUS 實測 | 安裝 `x1e-bluetool` 取代 `com.apple.BlueTool` 並停用 stock `BlueTool` 後，控制器回報 `State: On` 與有效位址；`bluetoothd` 已開啟 `/dev/cu.BLTH`，BLE/Classic 掃描可發現鄰近裝置。核心韌體載入與 `/dev/cu.BLTH` 在用戶空間修正前已正常 |
-| 睡眠/喚醒、外接顯示 | 待驗 | 不在目前確認主路徑內 |
+| 睡眠/喚醒 | ASUS 實測 | 2026-12-22 已實測 s2idle：闔蓋進入 s2idle，開蓋或 30 秒計時器可喚醒回桌面；`machdep.x1e_sleep` 達到 `count=35 aborts=0 last_reason=lid(3)`（實測 `last_ms=6302`，計時喚醒 `30010 ms`）。預設參數啟用 `x1e-sleep=1` 與 `idle-psci=0`；周邊喚醒尚未涵蓋 |
+| 外接顯示 | 待驗 | USB-C DP 輸出回歸仍待完成 |
 
 > [!NOTE]
 > `radio request failed: -19` 是系統第一次要求開啟無線電時 `en0` 尚未註冊的競態；驅動之後仍會到 `radio on applied` 與 stage 4，不是 Wi-Fi 硬體失敗。
@@ -48,6 +49,8 @@
 2026-12-21 的熱重啟開機修正：Ubuntu 透過一次性 `BootNext` 熱重啟進入 macOS 時，DWC_usb3 控制器 `usb-host-tf` 偶發卡在 `AppleUSBXHCI::start`。`X1EUsbXhci` 現在在移交前執行 halt + HCRST（驗證 HCRST 與 USBSTS.CNR 清零），對 `GSNPSID` 為 `0x5533` 的 DWC_usb3 核心補做 `GCTL` core soft reset，並修正輪詢中斷在 AppleUSBXHCI 反註冊/重註冊視窗提前清除 `IMAN.IP` 的競態；若 `start` 逾時，看門狗會把控制器暫存器狀態寫入 p20 日誌環。此建置（KC SHA-256 `3a4ad67f83aab487486369938eb53ee6869be8b2ab6725dd4fe28be2f22cf20b`）已在 ASUS 實測：Ubuntu 熱重啟後可進入 macOS 桌面並以 SSH 登入。
 
 2026-12-21 的上游同步：將 `sqlsec/Snapdragon-Hackintosh` 的 `c0d3d98`（新增 35 個提交）合併到本機 `dev`；據此建置的 KC SHA-256 為 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`，已在 ASUS 實機開機驗證。本次同步帶來可選的 3 埠 USB4/Thunderbolt 4 驅動（`X1E_USB4=1`，開機參數 `x1e-usb4=7`）、圓角工具，以及上游 Metal AIR 編譯器 pool/pack cache/A740 blit 變更；USB4 與這些新 Metal 功能均未在 ASUS 實機驗證，新的上游使用者空間 Metal 前端功能也尚未在 ASUS Linux GPU bundle 中重建/驗證，目前 ASUS bundle 重建仍使用固定的 v59 前端加 Photos XR 修補。
+
+2026-12-22 s2idle 睡眠/喚醒：`0050-x1e-root-powerchangedone-override.patch` 對 `IOPMrootDomain` 強制設定 `fPCDFunctionOverride=true`，因為 `OSMemberFunctionCast` 虛擬函式 override 探測在 clang arm64e/ptrauth 下會摺疊成相等；此前它導致 `powerChangeDone()` 與 `sleepKernel()` 從未被呼叫。`0051-x1e-s2idle-wake-and-parking-fixes.patch` 修正 12 CPU 越界迴圈（`cpu_datap()` 斷言）、為停靠執行緒增加遷移重試與原始 SPI IPI/SEV、在輪詢迴圈期間遮罩並清除全部 GIC SPI 且喚醒後恢復，並在進入睡眠與喚醒時刷新 p20 日誌環。預設開機參數新增 `idle-psci=0`（讓 secondary CPU 以 WFI 閒置並可被 IPI 喚醒）與 `x1e-sleep=1`（999/1000 位元組；CPU 安全回退項維持不啟用睡眠）。ASUS 2026-12-22 實測：`machdep.x1e_sleep` 達到 `count=35 aborts=0 last_reason=lid(3) last_ms=6302 total_ms=978373 last_irq=1023`；`pmset` 與核心日誌顯示多次 30 秒計時器喚醒（`30010 ms`）與開蓋喚醒（`6302 ms`），喚醒後 `en0` 維持連線。最終清理建置（KC SHA-256 `702c94489434fbfed03faa8a07bf07847fac0691cee904475d2a741a3cfa8e6f`）預設啟用 `x1e-sleep=1` 開機，並完成一次 9.403 s 的 s2idle 循環（`count=1 aborts=0 last_reason=keyboard(4)`）。目前喚醒來源為輪詢的闔蓋開關、電源鍵、內建鍵盤/觸控板以及選用的計時器（`debug.x1e_sleep_max`）；s2idle 期間 SPI 被遮罩，因此外接 USB/DP 喚醒及外接顯示回歸仍待完成。開蓋後立即要求解鎖屬於本機 Lock Screen 設定；Wi-Fi 選單/`networksetup` 可能在 `en0` 位址正常時仍回報未關聯 SSID（Apple80211 關聯狀態上報限制）。
 
 ## 2. 與上游 Yoga 的硬體差異
 
@@ -287,7 +290,7 @@ NOP、填充陣列或日誌長度調整。
 
 ## 後續優先順序
 
-1. 完成睡眠/喚醒、USB-C×2、USB-A×2、TF 與 DP 回歸，並移植 ASUS EC/風扇遙測。
+1. 完成 USB-C×2、USB-A×2、TF 與 DP 回歸，並移植 ASUS EC/風扇遙測。
 2. 排查麥克風零輸入與關機卡住問題，並建立 `swap_wait` 與 ASUS 效能/流暢度基準。
 3. 實作 `IONVRAMController`，補齊跨開機 NVRAM 持久化（含電池健康）。
 4. 在 ASUS Linux GPU bundle 中移植並驗證上游使用者空間 Metal 前端功能（AIR 編譯器 pool/pack cache/A740 blit），完成 Photos 圖庫縮圖驗證並單獨驗證 FaceTime；繼續排查 WorkBuddy、天氣等剩餘 App 的啟動異常。
