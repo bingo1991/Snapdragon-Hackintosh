@@ -81,7 +81,7 @@ Legend: **measured** = verified on ASUS hardware; **built/simulated** = compiled
 | WorkBuddy, Weather and other apps | Needs regression | Photos and wallpaper now pass; remaining third-party/system apps need individual checks |
 | Bluetooth (WCN7850) | Measured | With `x1e-bluetool` installed instead of stock `BlueTool`, the controller reports `State: On` with a valid address, `bluetoothd` opens `/dev/cu.BLTH`, and BLE/Classic discovery finds nearby devices |
 | Sleep/wake, external displays | Pending | Outside the currently confirmed main path |
-| Apple Account / App Store sign-in | Measured | The signed local MobileActivation bridge (`x1e-absentd`) is in the default build; interactive Apple Account sign-in succeeded and Find My Mac was enabled locally on ASUS (2026-12-22). The bridge remains local-only, not a SEP bypass; SEP/OIC-backed attestation and App Store are not fully verified |
+| Apple Account / App Store sign-in | Measured | The signed local MobileActivation bridge (`x1e-absentd`) is in the default build; interactive Apple Account sign-in succeeded and Find My Mac was enabled locally on ASUS (2026-12-22). The bridge remains local-only, not a SEP bypass; App Store sign-in was also verified; SEP/OIC-backed attestation remains limited and possible App Store display/UI anomalies remain to investigate |
 | USB4 / Thunderbolt, new upstream Metal frontend | Not validated on ASUS | Upstream `c0d3d98` source is merged (optional `X1E_USB4=1`, default off); the ASUS GPU bundle remains on the pinned v59 frontend + Photos XR and has not rebuilt/validated the new AIR compiler pool/cache/A740 blit changes |
 
 > [!NOTE]
