@@ -285,7 +285,6 @@ uint32_t x1e_ar_config_playback_stream(uint8_t *out, uint32_t cap, uint32_t port
     const uint32_t cmd = cmd_payload_start(&w);
     pcm_output(&w, X1E_AR_IID_PLAY_DEC, f, INTERLEAVED);
     pcm_output(&w, X1E_AR_IID_PLAY_CNV, f, DEINTERLEAVED_UNPACKED);
-    mfc_output(&w, X1E_AR_IID_PLAY_MFC, f);
     cmd_payload_end(&w, cmd);
     return finish(&w);
 }
@@ -376,24 +375,6 @@ uint32_t x1e_ar_config_capture_stream(uint8_t *out, uint32_t cap, uint32_t port,
     mfc_output(&w, X1E_AR_IID_CAP_MFC, f);
     pcm_output(&w, X1E_AR_IID_CAP_CNV, f, INTERLEAVED);
     pcm_output(&w, X1E_AR_IID_CAP_ENC, f, INTERLEAVED);
-    cmd_payload_end(&w, cmd);
-    return finish(&w);
-}
-
-uint32_t x1e_ar_config_capture_shmem(uint8_t *out, uint32_t cap, uint32_t port, uint32_t token,
-                                     const X1EArFormat *f)
-{
-    W w;
-    begin(&w, out, cap, port, X1E_AR_IID_CAP_SHMEM, token, X1E_AR_OP_SET_CFG);
-    const uint32_t cmd = cmd_payload_start(&w);
-    const uint32_t at = param_begin(&w, X1E_AR_IID_CAP_SHMEM, PARAM_MEDIA_FORMAT);
-    const uint32_t body = align8(12u + 16u + f->channels);
-    put32(&w, 1); put32(&w, MEDIA_PCM); put32(&w, body + PARAM_HEADER - 12u);
-    put32(&w, f->rate);
-    put16(&w, f->bits); put16(&w, 1); put16(&w, f->bits); put16(&w, f->bits - 1u); put16(&w, 1);
-    put16(&w, f->channels);
-    channel_map(&w, f->channels);
-    param_end(&w, at);
     cmd_payload_end(&w, cmd);
     return finish(&w);
 }

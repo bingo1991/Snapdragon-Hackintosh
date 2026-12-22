@@ -1399,10 +1399,7 @@ static bool openAudioReachGraphs()
                 gs |= (1u << 8);
                 if (sendCmdWait(pkt, x1e_ar_config_capture_stream(pkt, sizeof(pkt), kGprPort, ++gEng.token, &fmtIn), X1E_AR_OP_SET_CFG)) {
                     gs |= (1u << 9);
-                    if (sendCmdWait(pkt, x1e_ar_config_capture_shmem(pkt, sizeof(pkt), kGprPort, ++gEng.token, &fmtIn), X1E_AR_OP_SET_CFG)) {
-                        gs |= (1u << 10);
-                        micOk = true;
-                    }
+                    micOk = true;
                 }
             }
         }
