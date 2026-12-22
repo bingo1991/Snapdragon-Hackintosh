@@ -12029,3 +12029,5 @@ diff --color -ruN nm-base/objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm nm-src
 +                            p0Bpp, allocSize, (unsigned long long)planeRelToSurf,
 +                            (unsigned long long)planeBytes);
              if (p0NeedsShadow || p1NeedsShadow) {
+                 st->_diagShadowImportAttempts.fetch_add(1ULL, std::memory_order_relaxed);
+                 st->_diagShadowImportFails.fetch_add(1ULL, std::memory_order_relaxed);
