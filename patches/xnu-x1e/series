@@ -47,3 +47,6 @@
 0049-x1e-vc-no-paint.patch
 0050-x1e-root-powerchangedone-override.patch
 0051-x1e-s2idle-wake-and-parking-fixes.patch
+0052-x1e-boot-hardware-watchdog.patch
+0053-x1e-cs-native4k-threads-and-skip.patch
+0054-x1e-cs-native4k-skip-published-only.patch

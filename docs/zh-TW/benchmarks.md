@@ -13,6 +13,19 @@
 | 單次開機累計遙測 | `count=35 aborts=0 total_ms=978373 last_reason=lid(3)` |
 | 喚醒後網路 | `en0` 保留 IPv4 位址，閘道 ping 正常 |
 
+## ASUS Vivobook S 15 開機速度與失敗復原（2026-12-22 實測）
+
+| 指標 | 結果 |
+| --- | --- |
+| p20 `map_and_slide_2_np pid=1` enter（`files=83 mappings=104`） | **27.72 s → 3.28 s**（`cs-native4k-skip=1`） |
+| kernel `boottime` 到 `launchd` boot-mode | 約 2.4 s（05:04:13.438 對比 21:04:11） |
+| kernel `boottime` 到 SSH 可達 | 約 20 s |
+| 跳過的預雜湊報告 | `452 files, 7131 MiB not hashed (110194 4 KiB pages accepted without a hash so far)` |
+| 開機失敗 hold 測試（`x1e-boot-wdog=60 x1e-boot-wdog-hold=1`） | `TIMEOUT (60 s)` → PSCI reset → Ubuntu（`BootCurrent: 0002`、`BootOrder: 0002,0001`、無 `BootNext`） |
+| 正常開機 watchdog 解除 | `GWDT armed (offset=45 s ...)` → `GWDT disarmed` / `disarmed cleanly (was 300 s)` |
+
+跳過簽章的預雜湊會縮短核心開機時間，但會放棄對 16 KiB 頁簽章檔案的 4 KiB 頁內容雜湊驗證；code directory、cdhash 與 trust cache 仍會檢查。最終乾淨 KC SHA-256：`7e943c7a3c46c1bd18403ea5812cbea25039d8c0c26a6b46ab619c316aee753b`。
+
 ## 主線歷史最高成績（截至 2026-12-19，macOS 27.3 26C60）
 
 上游參考測試機：Lenovo Yoga Slim 7x 83ED，X1E-78-100，32 GB LPDDR5X-8448，接交流電源，90 Hz。

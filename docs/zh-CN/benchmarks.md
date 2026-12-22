@@ -13,6 +13,19 @@
 | 单次启动累计遥测 | `count=35 aborts=0 total_ms=978373 last_reason=lid(3)` |
 | 唤醒后网络 | `en0` 保留 IPv4 地址，网关 ping 正常 |
 
+## ASUS Vivobook S 15 启动速度与失败恢复（2026-12-22 实测）
+
+| 指标 | 结果 |
+| --- | --- |
+| p20 `map_and_slide_2_np pid=1` enter（`files=83 mappings=104`） | **27.72 s → 3.28 s**（`cs-native4k-skip=1`） |
+| kernel `boottime` 到 `launchd` boot-mode | 约 2.4 s（05:04:13.438 对比 21:04:11） |
+| kernel `boottime` 到 SSH 可达 | 约 20 s |
+| 跳过的预哈希报告 | `452 files, 7131 MiB not hashed (110194 4 KiB pages accepted without a hash so far)` |
+| 启动失败 hold 测试（`x1e-boot-wdog=60 x1e-boot-wdog-hold=1`） | `TIMEOUT (60 s)` → PSCI reset → Ubuntu（`BootCurrent: 0002`、`BootOrder: 0002,0001`、无 `BootNext`） |
+| 正常启动 watchdog 解除 | `GWDT armed (offset=45 s ...)` → `GWDT disarmed` / `disarmed cleanly (was 300 s)` |
+
+跳过签名的预哈希会缩短内核启动时间，但会放弃对 16 KiB 页签名文件的 4 KiB 页内容哈希校验；code directory、cdhash 与 trust cache 仍会检查。最终干净 KC SHA-256：`7e943c7a3c46c1bd18403ea5812cbea25039d8c0c26a6b46ab619c316aee753b`。
+
 ## 主线历史最高成绩（截至 2026-12-19，macOS 27.3 26C60）
 
 上游参考测试机：联想 Yoga Slim 7x 83ED，X1E-78-100，32 GB LPDDR5X-8448，接交流电源，90 Hz。

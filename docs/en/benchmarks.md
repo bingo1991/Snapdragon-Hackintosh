@@ -13,6 +13,19 @@ This page preserves upstream **Lenovo Yoga Slim 7x** measurements and the test m
 | Cumulative telemetry on one boot | `count=35 aborts=0 total_ms=978373 last_reason=lid(3)` |
 | Network after wake | `en0` retained its IPv4 address and gateway ping passed |
 
+## ASUS Vivobook S 15 boot speed and failure recovery (measured 2026-12-22)
+
+| Metric | Result |
+| --- | --- |
+| p20 `map_and_slide_2_np pid=1` enter (`files=83 mappings=104`) | **27.72 s → 3.28 s** (`cs-native4k-skip=1`) |
+| `launchd` boot-mode after kernel `boottime` | ~2.4 s (05:04:13.438 vs 21:04:11) |
+| SSH reachable after kernel `boottime` | ~20 s |
+| Skipped pre-hash report | `452 files, 7131 MiB not hashed (110194 4 KiB pages accepted without a hash so far)` |
+| Boot-failure hold test (`x1e-boot-wdog=60 x1e-boot-wdog-hold=1`) | `TIMEOUT (60 s)` → PSCI reset → Ubuntu (`BootCurrent: 0002`, `BootOrder: 0002,0001`, no `BootNext`) |
+| Normal boot watchdog disarm | `GWDT armed (offset=45 s ...)` → `GWDT disarmed` / `disarmed cleanly (was 300 s)` |
+
+The skipped signature pre-hash reduces kernel time but trades off 4 KiB page-content hash validation for 16 KiB-page-signed files; code directory, cdhash and trust cache are still checked. Final clean KC SHA-256: `7e943c7a3c46c1bd18403ea5812cbea25039d8c0c26a6b46ab619c316aee753b`.
+
 ## Mainline best results (as of 2026-12-19, macOS 27.3 26C60)
 
 Upstream reference machine: Lenovo Yoga Slim 7x 83ED, X1E-78-100, 32 GB LPDDR5X-8448, on AC power, 90 Hz.

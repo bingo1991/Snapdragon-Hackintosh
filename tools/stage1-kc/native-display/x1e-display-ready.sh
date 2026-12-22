@@ -1,9 +1,24 @@
 #!/bin/sh
 set -eu
 PATH=/usr/bin:/bin:/usr/sbin:/sbin
-case " $(sysctl -n kern.bootargs) " in
-    *" x1e-ext=2 "*) ;;
-    *) exit 0 ;;
+# LaunchDaemons can start before the display kext has registered this sysctl.
+# Wait briefly for it to appear; 0 means another boot or kernel does not need us.
+armed=-1
+attempt=0
+while [ "$attempt" -lt 30 ]; do
+    armed=$(sysctl -n debug.x1e_boot_wdog 2>/dev/null || echo -1)
+    [ "$armed" = 0 ] && exit 0
+    [ "$armed" = 1 ] && break
+    attempt=$((attempt + 1))
+    sleep 1
+done
+[ "$armed" = 1 ] || exit 0
+echo "x1e-display-ready: boot watchdog armed (waited ${attempt}s), waiting for WindowServer"
+case " $(sysctl -n kern.bootargs 2>/dev/null || true) " in
+    *" x1e-boot-wdog-hold=1 "*)
+        echo "x1e-boot-wdog-hold=1: leaving boot watchdog armed"
+        exit 0
+        ;;
 esac
 previous=
 passed=0
@@ -39,6 +54,7 @@ while [ "$attempt" -lt 40 ]; do
     if [ "$passed" -ge 5 ]; then
         sysctl -w debug.x1e_boot_wdog=0
         test "$(sysctl -n debug.x1e_boot_wdog)" = 0
+        echo "x1e-display-ready: WindowServer stable; boot watchdog disarmed"
         exit 0
     fi
 done
