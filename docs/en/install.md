@@ -218,7 +218,7 @@ python3 tools/add-gpu-bundle-trustcache.py \
 sudo tools/apfs-repair-cloneinfo.py /dev/nvme0n1p19 --repair
 ```
 
-`build-bundle-linux.py` compiles the verified v59 frontend snapshot. With `--photos-xr`, it applies the upstream Photos Color XR patch adapted for the ASUS `&BGA/&RhA` surface path. The patch is pinned to the known-good frontend hash and fails closed on an unexpected input. This mode is enabled only for system Photos and WindowServer on macOS 27.2 build `26B8125` and macOS 27.3 build `26C60`; other systems keep the original path.
+`build-bundle-linux.py` regenerates the AIR/PM4/frontend sources from the merged NativeMetal tree and compiles them with Linux clang. With `--photos-xr`, it applies the regenerated Photos Color XR patch adapted for the ASUS `&BGA/&RhA` surface path; the patch is pinned to the generated frontend SHA-256 `25ded6d7ea6b28296e1bf45d3e6fafa74a7fcee170bf9cd3af60f0c3de6da921` and fails closed on an unexpected input. This mode is enabled only for system Photos and WindowServer on macOS 27.2 build `26B8125` and macOS 27.3 build `26C60`; other systems keep the original path. Refresh NativeMetal (`f884d7e` + current v59/compat patches) and Mesa (`85fda3b` + current ir3 patch) and rebuild the Mesa archives before rebuilding the bundle. The 2026-12-23 ASUS build produced Photos XR cdhash `e3906cb03e5187afaada0b14c2aa5675c5b150f3` (binary SHA-256 `6a7a2d9f47e16aa906d95866025e76ec8bdb2518bcd75f5b662eeb94f0ebc954`) and trustcache SHA-256 `a6263990506e4f024d43c104a7c64021caf10e3e8aec098f4fe948402a5caa4f`; WindowServer loaded it at boot with zero GPU resets.
 
 Before installation, back up the old p19 plugin and `build/efi/kc-x1e.macho.trustcache`. Verify that `.trustcache.new` retains every old module and adds only the new plugin CDHash, then promote it to `build/efi/kc-x1e.macho.trustcache` and deploy the ESP. Do not leave old plugin backups on the ESP. `NativeAdrenoMetalV2.bundle` goes into `/Library/GPUBundles/` on the Data volume; keep `XnuCpuMetal.bundle` as the CPU fallback and GPU-boot dependency.
 
@@ -314,7 +314,7 @@ sysctl -n debug.x1e_audio_status
 system_profiler SPAudioDataType
 ```
 
-The code targets ASUS's single WSA bus, two WSA884x speakers, shared GPIO12 reset and two-channel output. Hardware testing confirms CoreAudio default input/output devices (2 channels, 48 kHz), audible speaker output and a passing DMIC self-test.
+The code targets ASUS's single WSA bus, two WSA884x speakers, shared GPIO12 reset and two-channel output. Hardware testing confirms CoreAudio default input/output devices (2 channels, 48 kHz), audible speaker output and, after the 2026-12-23 WCD9385 MIC BIAS3 fix, non-zero internal DMIC capture (boot self-test `pk=577, nz=58367`; live probe `pk=345, nz=56372`).
 
 ### Camera
 
@@ -365,7 +365,7 @@ sudo /usr/local/libexec/x1e-enable-remote.sh
 
 - **Apple Account / App Store sign-in**: the signed local MobileActivation bridge (`x1e-absentd`, installed through `k27-deny-exec`) is in the default build and keeps `mobileactivationd` running; interactive Apple Account sign-in and local Find My Mac enabling were verified on ASUS on 2026-12-22 (see the ASUS status notes). The bridge returns clean local errors for BAA/DCRT/UCRT/attestation and is not a SEP bypass; App Store sign-in was also verified (possible display/UI anomalies remain under investigation) and advanced SEP/OIC-backed Activation Lock/lost-mode attestation remains limited.
 - **USB4 / Thunderbolt 4**: the merged upstream driver is opt-in (`X1E_USB4=1` build, `x1e-usb4=7` boot arg) and has not been hardware-validated on ASUS.
-- **New upstream Metal frontend features**: the AIR compiler pool, disk pack cache and A740 blit changes are merged in source but not yet rebuilt/validated in the ASUS Linux GPU bundle, which remains pinned to the v59 frontend + Photos XR patch.
+- **Upstream Metal frontend features**: the AIR compiler pool, disk pack cache, dynamic threadgroup specialization and A740 blit/UCHE changes were rebuilt into the ASUS Linux GPU bundle from merged NativeMetal/Mesa sources (Photos XR cdhash `e3906cb03e5187afaada0b14c2aa5675c5b150f3`) and loaded by WindowServer on `26B8125`; logged-in Photos gallery/UI validation and ASUS performance benchmarks are still pending.
 
 ## 11. Recovery and troubleshooting
 

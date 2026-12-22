@@ -37,6 +37,29 @@
 
 僅畫面清理，不宣稱顯著加速。
 
+## ASUS Vivobook S 15 內建 DMIC 擷取修正（2026-12-23 實測）
+
+| 指標 | 結果 |
+| --- | --- |
+| 開機自測 | `mic(ok=1, rd=65/61, pk=577, mn=71, nz=58367)` |
+| 即時 `debug.x1e_audio_ctrl=2` 探測 | `mic(ok=1, rd=128/120, pk=345, mn=51, nz=56372)` |
+| WCD938x / 圖狀態 | `wcd(dev=1,id=0x1170223,err=0,bias=1,swr=0x4)`、`gs=0x3ff`、`rail=0xf`、`periodErr=0`、`rdTimeouts=0/0` |
+| KC / ADT SHA-256 | `b38aaee9b7ecc67fd1478f1015074dc1eb3b37123cecf481461aa628e4bc171f` / `552e18f857844fba8c8fd5ee26ae347bfb6b0c748978757ad277ee6730652463` |
+
+修正前為 `mic(ok=1, pk=0, mn=0, nz=0)`；透過 `bobb1` 為 WCD9385 MIC BIAS3 供電、拉起 TX macro/SWR2 並執行 WCD938x 偏壓/時鐘序列後，擷取回傳非零 DMIC 取樣。
+
+## ASUS Vivobook S 15 上游 Metal 前端 bundle（2026-12-23 實測）
+
+| 指標 | 結果 |
+| --- | --- |
+| 原始碼 | NativeMetal `f884d7e` + 目前 v59/compat 修補；Mesa `85fda3b` + 目前 ir3 修補；重新產生前端 SHA-256 `25ded6d7ea6b28296e1bf45d3e6fafa74a7fcee170bf9cd3af60f0c3de6da921` |
+| Photos XR bundle（已安裝到 p19） | cdhash `e3906cb03e5187afaada0b14c2aa5675c5b150f3`；二進位 SHA-256 `6a7a2d9f47e16aa906d95866025e76ec8bdb2518bcd75f5b662eeb94f0ebc954` |
+| 非 XR 建置 | cdhash `0f80311dafd44e07ffb8bdfaaf24b3ecde73fd9c` |
+| Trustcache | SHA-256 `a6263990506e4f024d43c104a7c64021caf10e3e8aec098f4fe948402a5caa4f`（保留舊模組並新增 CDHash） |
+| `26B8125` 上的 WindowServer | 已載入新 bundle；`CA_FORCE_TRIPLE_BUFFERED_LATENCY set`、`nmv2-cache-init mode=dir`、`nmv2-air-cache ... cold=30`、`nmv2-pass-emit submits=1536`；`X1EGpuResets=0`、`X1EGpuRecoveryFailures=0`、`X1EGpuPoisoned=No`、`X1EPresentLatch timeouts=0`、`X1EDpuUnderrunCount=0` |
+
+本次測試開機停在登入視窗（0 個主控台使用者），已登入工作階段中的 Photos/UI 驗證與 ASUS Metal 跑分仍待完成。
+
 ## 主線歷史最高成績（截至 2026-12-19，macOS 27.3 26C60）
 
 上游參考測試機：Lenovo Yoga Slim 7x 83ED，X1E-78-100，32 GB LPDDR5X-8448，接交流電源，90 Hz。

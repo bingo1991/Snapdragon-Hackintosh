@@ -27,9 +27,9 @@
 | TimeSync / clocksyncd | ASUS 實測 | WindowServer/TimeSync 正常初始化；連網後日期、時區與狀態列時間正確。冷開機透過 PMK8350 `RTC_RW` 計數 + UEFI `RTCInfo` 偏移唯讀取得時間（缺失/非法時回退 2026-12-02 UTC 固定基準） |
 | 電池健康 | ASUS 實測 | `system_profiler SPPowerDataType` 顯示 `Condition: Normal`、`Maximum Capacity: 84%`、循環 54；`powerd` 可無寫入錯誤地把 `02:battery-health` 寫入易失 CHRP NVRAM 代理。跨開機持久化仍需 `IONVRAMController` |
 | Wi-Fi | ASUS 實測 | 可掃描並關聯 5 GHz 網路；首次開機偶有 `en0`/radio 競態，重新啟動後恢復。LQM 發布路徑現回報 `LinkQuality : 100` |
-| 音訊 | ASUS 實測 | 單 WSA 匯流排、2× WSA884x、GPIO12 重設與 2 聲道已生效；CoreAudio 預設輸入/輸出可見（2 聲道、48 kHz），揚聲器實機有聲，DMIC 自測通過 |
+| 音訊 | ASUS 實測 | 單 WSA 匯流排、2× WSA884x、GPIO12 重設與 2 聲道已生效；CoreAudio 預設輸入/輸出可見（2 聲道、48 kHz），揚聲器實機有聲；WCD9385 MIC BIAS3 已驅動內建 DMIC 對，開機自測回傳非零取樣（`pk=577`，`nz=58367`） |
 | 相機 | ASUS 實測 | OV02C10 → CSIPHY4 → CSID0 → IFE0 實機取流正常；感測器 HFLIP/VFLIP 將畫面校正 180°，本機預覽正向；X1E Camera CMIO 擴充功能已核准（`[activated enabled]`），`system_profiler SPCameraDataType` 列出 `X1E FaceTime HD Camera`（OV02C10），Photo Booth / AVFoundation 預覽已於 2026-12-21 手動驗證正常，直接以 `x1e-camsnap` 擷取約 4 秒 ~60 幀（~15 fps，AE 正常）；FaceTime 本身尚未單獨測試 |
-| Photos / 桌布設定 | ASUS 實測 | Photos Color XR GPU bundle 已從合併後的原始碼樹帶 Photos XR 修補重建（cdhash `86dcefdc66b3632cf8ff2edbb999cabf96f7aba2`），並安裝到 p19 `/Library/GPUBundles/NativeAdrenoMetalV2.bundle`；trustcache 已更新，保留舊模組並僅加入新 CDHash；Photos 可啟動並保持執行，圖庫縮圖視覺驗證仍待完成 |
+| Photos / 桌布設定 | ASUS 實測 | Photos Color XR GPU bundle 已從合併後的 NativeMetal/Mesa 原始碼帶重新產生的 Photos XR 修補重建（cdhash `e3906cb03e5187afaada0b14c2aa5675c5b150f3`），並安裝到 p19 `/Library/GPUBundles/NativeAdrenoMetalV2.bundle`；trustcache 已更新，保留舊模組並僅加入新 CDHash；WindowServer 已在 `26B8125` 載入新 bundle 且 GPU 重設為 0，已登入工作階段中的圖庫縮圖視覺驗證仍待完成 |
 | USB-C×2 / USB-A×2 / TF | 已建置 | ASUS DWC3 拓撲已實作；完整周邊回歸未完成；同步引入的可選 3 埠 USB4/Thunderbolt 4 驅動（`X1E_USB4=1`、`x1e-usb4=7`）尚未在 ASUS 實機驗證 |
 | ASUS 風扇/EC | 未移植 | 已停用 Yoga EC，未讀取 ASUS 風扇 |
 | 隱私管理、定位、螢幕錄製權限 | ASUS 實測 | 移除對 `/usr/libexec/dasd` 的錯誤禁用後，隱私與安全性頁面可直接開啟，定位/螢幕錄製等權限可管理 |
@@ -49,7 +49,7 @@
 
 2026-12-21 的熱重啟開機修正：Ubuntu 透過一次性 `BootNext` 熱重啟進入 macOS 時，DWC_usb3 控制器 `usb-host-tf` 偶發卡在 `AppleUSBXHCI::start`。`X1EUsbXhci` 現在在移交前執行 halt + HCRST（驗證 HCRST 與 USBSTS.CNR 清零），對 `GSNPSID` 為 `0x5533` 的 DWC_usb3 核心補做 `GCTL` core soft reset，並修正輪詢中斷在 AppleUSBXHCI 反註冊/重註冊視窗提前清除 `IMAN.IP` 的競態；若 `start` 逾時，看門狗會把控制器暫存器狀態寫入 p20 日誌環。此建置（KC SHA-256 `3a4ad67f83aab487486369938eb53ee6869be8b2ab6725dd4fe28be2f22cf20b`）已在 ASUS 實測：Ubuntu 熱重啟後可進入 macOS 桌面並以 SSH 登入。
 
-2026-12-21 的上游同步：將 `sqlsec/Snapdragon-Hackintosh` 的 `c0d3d98`（新增 35 個提交）合併到本機 `dev`；據此建置的 KC SHA-256 為 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`，已在 ASUS 實機開機驗證。本次同步帶來可選的 3 埠 USB4/Thunderbolt 4 驅動（`X1E_USB4=1`，開機參數 `x1e-usb4=7`）、圓角工具，以及上游 Metal AIR 編譯器 pool/pack cache/A740 blit 變更；USB4 與這些新 Metal 功能均未在 ASUS 實機驗證，新的上游使用者空間 Metal 前端功能也尚未在 ASUS Linux GPU bundle 中重建/驗證，目前 ASUS bundle 重建仍使用固定的 v59 前端加 Photos XR 修補。
+2026-12-21 的上游同步：將 `sqlsec/Snapdragon-Hackintosh` 的 `c0d3d98`（新增 35 個提交）合併到本機 `dev`；據此建置的 KC SHA-256 為 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`，已在 ASUS 實機開機驗證。本次同步帶來可選的 3 埠 USB4/Thunderbolt 4 驅動（`X1E_USB4=1`，開機參數 `x1e-usb4=7`）、圓角工具，以及上游 Metal AIR 編譯器 pool/pack cache/A740 blit 變更；USB4 尚未在 ASUS 實機驗證。新的上游使用者空間 Metal 前端功能隨後已從合併後的 NativeMetal/Mesa 原始碼重建到 ASUS Linux GPU bundle，並在 ASUS 上由 WindowServer 載入（見下方 2026-12-23 Metal bundle 紀錄）。
 
 2026-12-22 s2idle 睡眠/喚醒：`0050-x1e-root-powerchangedone-override.patch` 對 `IOPMrootDomain` 強制設定 `fPCDFunctionOverride=true`，因為 `OSMemberFunctionCast` 虛擬函式 override 探測在 clang arm64e/ptrauth 下會摺疊成相等；此前它導致 `powerChangeDone()` 與 `sleepKernel()` 從未被呼叫。`0051-x1e-s2idle-wake-and-parking-fixes.patch` 修正 12 CPU 越界迴圈（`cpu_datap()` 斷言）、為停靠執行緒增加遷移重試與原始 SPI IPI/SEV、在輪詢迴圈期間遮罩並清除全部 GIC SPI 且喚醒後恢復，並在進入睡眠與喚醒時刷新 p20 日誌環。預設開機參數新增 `idle-psci=0`（讓 secondary CPU 以 WFI 閒置並可被 IPI 喚醒）與 `x1e-sleep=1`（999/1000 位元組；CPU 安全回退項維持不啟用睡眠）。ASUS 2026-12-22 實測：`machdep.x1e_sleep` 達到 `count=35 aborts=0 last_reason=lid(3) last_ms=6302 total_ms=978373 last_irq=1023`；`pmset` 與核心日誌顯示多次 30 秒計時器喚醒（`30010 ms`）與開蓋喚醒（`6302 ms`），喚醒後 `en0` 維持連線。最終清理建置（KC SHA-256 `702c94489434fbfed03faa8a07bf07847fac0691cee904475d2a741a3cfa8e6f`）預設啟用 `x1e-sleep=1` 開機，並完成一次 9.403 s 的 s2idle 循環（`count=1 aborts=0 last_reason=keyboard(4)`）。目前喚醒來源為輪詢的闔蓋開關、電源鍵、內建鍵盤/觸控板以及選用的計時器（`debug.x1e_sleep_max`）；s2idle 期間 SPI 被遮罩，因此外接 USB/DP 喚醒及外接顯示回歸仍待完成。開蓋後立即要求解鎖屬於本機 Lock Screen 設定；Wi-Fi 選單/`networksetup` 可能在 `en0` 位址正常時仍回報未關聯 SSID（Apple80211 關聯狀態上報限制）。
 
@@ -60,6 +60,10 @@
 2026-12-22 Apple Account 與尋找我的 Mac：ASUS macOS 27.2 上互動式 Apple Account 登入成功（實測 `LinkQuality : 100`、`apsd` 收到 APNs 推送、`akd`/`accountsd` 儲存帳號）。`k27-deny-exec=/usr/libexec/mobileactivationd,...` 將 `mobileactivationd` 對應到已簽章的本機橋接 `/usr/local/libexec/x1e-absentd`（`launchctl print system/com.apple.mobileactivationd` 顯示 `state = running`、`runs = 1`、`last exit code = (never exited)`）；橋接對 `issueClientCertificateWithReferenceKey:options:completion:`、`issueDCRT`/`issueUCRT` 與證明請求回傳乾淨的本機 `com.apple.MobileActivation.ErrorDomain` `-1` 錯誤，避免 NSXPC 丟棄回覆。這只是本機 MobileActivation 狀態橋接，不是 SEP/啟用繞過；由於缺少 SEP/BAA，進階啟用鎖/遺失模式抹除證明仍可能不完整，尋找我的 Mac 不應作為唯一防盜手段。尋找我的 Mac 於 22:52:16 啟用：`findmydeviced` 記錄 `Enabling Find My Mac`，儲存 FMM 帳號與 token，並回報 `FMMCanBeEnabled returning TRUE` / `CP_IsActivationLockAllowed = 1`；之後沒有停用或移除帳號記錄。先前本機 `ODRecordVerifyPassword` 失敗屬於本機 Mac 帳號認證檢查，未阻止啟用尋找我的 Mac，也不是 Apple 伺服器認證造成。App Store 登入也已驗證；是否有顯示/UI 類 bug 仍待排查。`tools/macos/x1e-apple-account-check.command` 用於收集使用者側驗證所需狀態與日誌。
 
 2026-12-23 開機畫面清理：`patches/efi/darwinboot-quiet-handoff.patch` 避免 DarwinBoot 正常路徑的 `Print`/`DEBUG` 文字出現在 UEFI 主控台（開機參數 `x1e-dboot-log=1` 可恢復），並從 `Entry.S` 移除交接綠色條；XNU `0055-x1e-quiet-early-boot-screen.patch` 預設關閉早期 framebuffer 進度條（`x1e-early-fb-progress=1` 可開啟 C 側進度條）並保留早期崩潰畫面；`X1EGopDisplay` 將開機 framebuffer 清除畫面從深藍色改為黑色。ASUS 實測（DarwinBoot SHA-256 `d731b329b0180032454b8a1efe0197671f101c28872000e3ba9354e526f06658`，KC SHA-256 `ee1e66261a7263596fdd951e1898f374a9b833ff23b1b47e231611a95dc92f0d`）：開機順序為 UniXNU 選單 → 黑畫面 → Apple 開機畫面，不再出現交接文字、彩色色帶、藍畫面或綠色條。這是畫面清理，不是開機加速（從重開到 SSH 實測約 22–26 秒，含 UniXNU 8 秒選單逾時）。保留 macOS 登入時自動恢復應用程式視窗時，登入過程中仍可能短暫閃出一個被恢復的應用程式視窗；關閉登入自動恢復可消除該閃現，本次依要求未修改。
+
+2026-12-23 ASUS 內建 DMIC 擷取修正：先前 VA macro 只擷取到純零，因為 WCD9385 MIC BIAS3 供電與 SoundWire CSR 介面從未啟用。`X1EAudioEngine.h` 現在會投票 `bobb1`（`vreg_bob1`）3.6 V HPM 電源，設定 LPI TX/RX SoundWire 腳位（gpio0-5），透過 `lpasscc` TX CGCR 重設（`0x06EA0000 + 0xC010`）拉起 TX macro `0x06AE0000` 與 `swr2` `0x06D30000`，在 TLMM GPIO191 上給 WCD938x 重設脈衝，執行 WCD938x `io_init` 與 1.8 V MIC BIAS3 啟用序列，並補上缺少的擷取 MFC（`0x6031`）模組/設定以及 VA-SWR 除頻/重設與 DMIC 時鐘/PGA 順序。ASUS 2026-12-23 實測（KC SHA-256 `b38aaee9b7ecc67fd1478f1015074dc1eb3b37123cecf481461aa628e4bc171f`，ADT `552e18f857844fba8c8fd5ee26ae347bfb6b0c748978757ad277ee6730652463`）：`wcd(dev=1,id=0x1170223,err=0,bias=1,swr=0x4)`、`gs=0x3ff`、`rail=0xf`，開機自測 `mic(ok=1,rd=65/61,pk=577,mn=71,nz=58367)`，即時 `debug.x1e_audio_ctrl=2` 探測 `mic(ok=1,rd=128/120,pk=345,mn=51,nz=56372)`，`periodErr=0`，GPR 讀取逾時為 0。
+
+2026-12-23 上游 Metal 前端 bundle：已刷新並重建 NativeMetal `f884d7e` + 目前 `NativeMetal-x1e-v59.patch`（補齊末尾缺少的 hunk 上下文）+ `NativeMetal-x1e-compat.patch`，以及 Mesa `85fda3b` + 目前 `mesa-85fda3b-x1e-ir3.patch`。`build-bundle-linux.py` 現在於 Linux 重新產生 AIR/PM4/frontend 原始碼，編譯 AIR 編譯池、pack cache、動態 threadgroup 特化與 A740 blit 改動並連結 bundle；Photos XR 修補已針對新產生的前端重新產生（SHA-256 `25ded6d7ea6b28296e1bf45d3e6fafa74a7fcee170bf9cd3af60f0c3de6da921`）。已安裝 Photos XR bundle cdhash `e3906cb03e5187afaada0b14c2aa5675c5b150f3`（二進位 SHA-256 `6a7a2d9f47e16aa906d95866025e76ec8bdb2518bcd75f5b662eeb94f0ebc954`），trustcache SHA-256 `a6263990506e4f024d43c104a7c64021caf10e3e8aec098f4fe948402a5caa4f`（保留舊模組並新增 CDHash）；非 XR 建置 cdhash `0f80311dafd44e07ffb8bdfaaf24b3ecde73fd9c`。ASUS `26B8125` 開機驗證：WindowServer 已載入新 bundle，日誌出現 `CA_FORCE_TRIPLE_BUFFERED_LATENCY set`、`nmv2-cache-init mode=dir`、`nmv2-air-cache ... cold=30`、`nmv2-pass-emit submits=1536`，且 `X1EGpuResets=0`、`X1EGpuRecoveryFailures=0`、`X1EGpuPoisoned=No`、`X1EPresentLatch timeouts=0`、`X1EDpuUnderrunCount=0`；本次測試開機停在登入視窗（0 個主控台使用者），已登入工作階段中的 Photos 圖庫/UI 驗證及 ASUS Metal 跑分仍待完成。
 
 ## 2. 與上游 Yoga 的硬體差異
 
@@ -219,22 +223,22 @@ ASUS 的 aarch64 Ubuntu 主機使用 DVM 原生 `toolchains/linux-aarch64`；EDK
 ### GPU 外掛
 
 - `tools/build-xnucpu-metal-linux.py`：以 LLVM 21 與 cctools 建 `XnuCpuMetal.bundle` arm64/arm64e slice，並為 arm64e Objective-C metadata 建連結樁。
-- `tools/stage4-native-metal/build-bundle-linux.py`：從已驗證的 v59 前端快照重建 `NativeAdrenoMetalV2`；加上 `--photos-xr` 時會把上游 Photos Color XR 修補依 ASUS `&BGA/&RhA` 路徑調整後重新編譯，並對 `26B8125`/`26C60` 啟用系統照片與 WindowServer 的 XR 表面路徑。
+- `tools/stage4-native-metal/build-bundle-linux.py`：從合併後的 NativeMetal 原始碼樹重新產生 AIR/PM4/frontend 原始碼，用 Linux clang 編譯，重用固定 Rust 靜態庫並透過 `link-bundle-linux.py` 連結 `NativeAdrenoMetalV2`；加上 `--photos-xr` 時套用依 ASUS `&BGA/&RhA` 路徑調整的重新產生 Photos Color XR 修補（固定新前端 SHA-256 `25ded6d7ea6b28296e1bf45d3e6fafa74a7fcee170bf9cd3af60f0c3de6da921`），並對 `26B8125`/`26C60` 啟用系統照片與 WindowServer 的 XR 表面路徑。
 - `tools/stage4-native-metal/link-bundle-linux.py`：以 cctools、Mesa 靜態庫與精確符號樁連結 `NativeAdrenoMetalV2.bundle`，再更新 ad-hoc CodeDirectory。
 - `tools/add-gpu-bundle-trustcache.py`：把所有 Mach-O slice CDHash 加入 KC trustcache 本機模組。
 
 ### 音訊、Wi-Fi 與相機
 
-- **上游同步基準**：`sqlsec/Snapdragon-Hackintosh` 的 `c0d3d98`（35 個新提交已合併到本機 `dev`；ASUS 開機驗證 KC SHA-256 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`）。本 fork 沿用其 HID 鎖序修復、Metal 前端提交/回呼修復、Adreno CP 修復、電池/SMC 腳本、可選的 3 埠 USB4/Thunderbolt 4 驅動（`X1E_USB4=1`、開機參數 `x1e-usb4=7`）、圓角工具以及 Metal AIR 編譯器 pool/pack cache/A740 blit 變更；USB4 與新的上游使用者空間 Metal 前端功能尚未在 ASUS 實機驗證，ASUS GPU bundle 重建仍使用固定的 v59 前端加 Photos XR 修補。音訊、顯示與相機保留上游實作，並把 ASUS 硬體差異隔離在機型巨集中，不另外維護一套分叉協定堆疊。
+- **上游同步基準**：`sqlsec/Snapdragon-Hackintosh` 的 `c0d3d98`（35 個新提交已合併到本機 `dev`；ASUS 開機驗證 KC SHA-256 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`）。本 fork 沿用其 HID 鎖序修復、Metal 前端提交/回呼修復、Adreno CP 修復、電池/SMC 腳本、可選的 3 埠 USB4/Thunderbolt 4 驅動（`X1E_USB4=1`、開機參數 `x1e-usb4=7`）、圓角工具以及 Metal AIR 編譯器 pool/pack cache/A740 blit 變更；USB4 尚未在 ASUS 實機驗證；新的上游 Metal 前端功能已於 2026-12-23 重建進 ASUS GPU bundle 並由 WindowServer 載入（見下方 Metal bundle 項目）。音訊、顯示與相機保留上游實作，並把 ASUS 硬體差異隔離在機型巨集中，不另外維護一套分叉協定堆疊。
 - **已按 ASUS 適配並納入 KC 的模組**：`X1ECamera` 使用 OV02C10、CSIPHY4、完整 CSID0→IFE0 路徑與單一 2.8 V 供電軌，並移除 Yoga 的機械快門/LED 假設；ASUS 模組相對 Yoga 旋轉 180°，驅動在感測器內同時啟用 HFLIP/VFLIP（`XWin=2/YWin=2/0x3820=0xB0`），因此預覽、CMIO 與 AVFoundation 共用正確方向且 Bayer 相位不變。宿主測試在 Yoga 與 ASUS 設定下均為 `30/30 passed`。相機是最後一個 native fileset；位址由確定性槽位配置，不再要求與歷史建置逐位址一致。預設 GPU 開機項啟用 `x1e-camera=3`，CPU 回退項不啟用相機，保留安全復原入口。
-- **已移植的 Photos/桌布相容層**：上游 Photos Color XR 修補已依固定 v59 的 ASUS 前端調整，並在 Linux 從合併後的原始碼樹重建為獨立 GPU bundle（cdhash `86dcefdc66b3632cf8ff2edbb999cabf96f7aba2`），安裝到 p19 `/Library/GPUBundles/NativeAdrenoMetalV2.bundle`；trustcache 已更新，保留舊模組並僅加入新 CDHash。目前 `26B8125` 與上游 `26C60` 會啟用受限 XR 路徑，其他系統版本自動維持原路徑。Photos 可啟動並保持執行，圖庫縮圖視覺驗證仍待完成。
+- **已移植的 Photos/桌布相容層**：上游 Photos Color XR 修補已針對合併後原始碼產生的 ASUS 前端重新產生，並在 Linux 重建為獨立 GPU bundle（Photos XR cdhash `e3906cb03e5187afaada0b14c2aa5675c5b150f3`），安裝到 p19 `/Library/GPUBundles/NativeAdrenoMetalV2.bundle`；trustcache 已更新，保留舊模組並僅加入新 CDHash。目前 `26B8125` 與上游 `26C60` 會啟用受限 XR 路徑，其他系統版本自動維持原路徑。WindowServer 已在開機時載入該 bundle 且 GPU 重設為 0；已登入工作階段中的 Photos 圖庫縮圖視覺驗證仍待完成。
 - **暫緩引入的上游項目**：Hexagon NPU/CDSP 僅在上游 `26C60`/27.3 建置中啟用，目前 `26B8125` 不適用；26C60 實驗核心設定與只適用於 Yoga 面板的 Dynamic Island/90 Hz 程式碼也暫緩。上游 `0047-dev-no-assertions` 在 ASUS 上兩次停在 launchd 階段，補丁保留在倉庫中但預設不啟用，需單獨回歸後再決定。
 - `tools/stage5-wifi/build-supplicant-macos.sh`：Linux 交叉編譯 macOS arm64 `wpa_supplicant`，隨 addon 離線安裝。
 - `tools/stage1-kc/native-audio/hal/build-hal-linux.sh`：在 Linux 建置 universal `arm64 + arm64e` 的 `X1EAudio.driver`，並產生含 `Info.plist`/`CodeResources` 專用槽的 ad-hoc CodeDirectory。
 - `tools/stage5-camera/build-macos.sh` 與 `cmio/build.sh`：在 Linux 交叉編譯相機工具、檢視器與 CMIO。
 - 目標 macOS 內建 `codesign` 只用於本機 ad-hoc 簽署與延伸功能啟用，不需要第二台 Mac。
 
-音訊 HAL 的 Linux 交叉建置已補上 `arm64e` slice，並修正尾頁雜湊規則：XNU 與 Apple `codesign` 對最後一個不足一頁的頁面只校驗 `codeLimit` 內的實際位元組，不會先補零。真機已確認揚聲器、相機本機取流與 180° 方向校正；Photos XR bundle 在 `26B8125` 上可啟動並保持執行，圖庫縮圖視覺驗證仍待完成。
+音訊 HAL 的 Linux 交叉建置已補上 `arm64e` slice，並修正尾頁雜湊規則：XNU 與 Apple `codesign` 對最後一個不足一頁的頁面只校驗 `codeLimit` 內的實際位元組，不會先補零。真機已確認揚聲器、內建麥克風非零擷取、相機本機取流與 180° 方向校正；重建後的 Photos XR bundle 已在 `26B8125` 由 WindowServer 載入，已登入工作階段中的圖庫縮圖驗證仍待完成。
 
 ## KC 佈局與結構校驗
 
@@ -306,7 +310,7 @@ NOP、填充陣列或日誌長度調整。
 ## 後續優先順序
 
 1. 完成 USB-C×2、USB-A×2、TF 與 DP 回歸，並移植 ASUS EC/風扇遙測。
-2. 排查麥克風零輸入與關機卡住問題，並建立 `swap_wait` 與 ASUS 效能/流暢度基準。
+2. 排查關機卡住問題，並建立 `swap_wait` 與 ASUS 效能/流暢度基準。
 3. 實作 `IONVRAMController`，補齊跨開機 NVRAM 持久化（含電池健康）。
-4. 在 ASUS Linux GPU bundle 中移植並驗證上游使用者空間 Metal 前端功能（AIR 編譯器 pool/pack cache/A740 blit），完成 Photos 圖庫縮圖驗證並單獨驗證 FaceTime；繼續排查 WorkBuddy、天氣等剩餘 App 的啟動異常。
+4. 在已登入桌面工作階段中驗證重建後的上游 Metal bundle，補跑 ASUS Metal 基準，完成 Photos 圖庫縮圖驗證並單獨驗證 FaceTime；繼續排查 WorkBuddy、天氣等剩餘 App 的啟動異常。
 5. 保留本機 MobileActivation 橋接（`x1e-absentd`）；Apple Account 登入與尋找我的 Mac 已驗證，而依賴 SEP/OIC 的 BAA/證明、進階啟用鎖仍不完整，App Store 可能存在的顯示類問題也待排查。

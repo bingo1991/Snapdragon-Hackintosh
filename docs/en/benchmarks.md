@@ -37,6 +37,29 @@ The skipped signature pre-hash reduces kernel time but trades off 4 KiB page-con
 
 Visual cleanup only; no significant boot-speed change is claimed.
 
+## ASUS Vivobook S 15 internal DMIC capture fix (measured 2026-12-23)
+
+| Metric | Result |
+| --- | --- |
+| Boot self-test | `mic(ok=1, rd=65/61, pk=577, mn=71, nz=58367)` |
+| Live `debug.x1e_audio_ctrl=2` probe | `mic(ok=1, rd=128/120, pk=345, mn=51, nz=56372)` |
+| WCD938x / graph status | `wcd(dev=1,id=0x1170223,err=0,bias=1,swr=0x4)`, `gs=0x3ff`, `rail=0xf`, `periodErr=0`, `rdTimeouts=0/0` |
+| KC / ADT SHA-256 | `b38aaee9b7ecc67fd1478f1015074dc1eb3b37123cecf481461aa628e4bc171f` / `552e18f857844fba8c8fd5ee26ae347bfb6b0c748978757ad277ee6730652463` |
+
+The previous zero-input state was `mic(ok=1, pk=0, mn=0, nz=0)`; capture now returns non-zero DMIC samples after driving WCD9385 MIC BIAS3 from `bobb1`, the TX macro/SWR2 path and the WCD938x bias/clock sequence.
+
+## ASUS Vivobook S 15 upstream Metal frontend bundle (measured 2026-12-23)
+
+| Metric | Result |
+| --- | --- |
+| Sources | NativeMetal `f884d7e` + current v59/compat patches; Mesa `85fda3b` + current ir3 patch; regenerated frontend SHA-256 `25ded6d7ea6b28296e1bf45d3e6fafa74a7fcee170bf9cd3af60f0c3de6da921` |
+| Photos XR bundle (installed p19) | cdhash `e3906cb03e5187afaada0b14c2aa5675c5b150f3`; binary SHA-256 `6a7a2d9f47e16aa906d95866025e76ec8bdb2518bcd75f5b662eeb94f0ebc954` |
+| Non-XR build | cdhash `0f80311dafd44e07ffb8bdfaaf24b3ecde73fd9c` |
+| Trustcache | SHA-256 `a6263990506e4f024d43c104a7c64021caf10e3e8aec098f4fe948402a5caa4f` (old modules preserved, new CDHash added) |
+| WindowServer on `26B8125` | Loaded new bundle; `CA_FORCE_TRIPLE_BUFFERED_LATENCY set`, `nmv2-cache-init mode=dir`, `nmv2-air-cache ... cold=30`, `nmv2-pass-emit submits=1536`; `X1EGpuResets=0`, `X1EGpuRecoveryFailures=0`, `X1EGpuPoisoned=No`, `X1EPresentLatch timeouts=0`, `X1EDpuUnderrunCount=0` |
+
+The test boot stopped at the login window (0 console users), so logged-in Photos/UI validation and ASUS Metal benchmark numbers remain pending.
+
 ## Mainline best results (as of 2026-12-19, macOS 27.3 26C60)
 
 Upstream reference machine: Lenovo Yoga Slim 7x 83ED, X1E-78-100, 32 GB LPDDR5X-8448, on AC power, 90 Hz.

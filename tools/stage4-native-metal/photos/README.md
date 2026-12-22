@@ -12,7 +12,7 @@
 python3 tools/stage4-native-metal/build-bundle-linux.py --photos-xr
 ```
 
-输出位于 `deps/native-metal/build-bundle-photos-xr/NativeAdrenoMetalV2.bundle`。`X1E_PHOTOS_XR_TRACE` 默认 `0`，仅在构建时生效；诊断时在命令前加 `X1E_PHOTOS_XR_TRACE=1`，恢复正式版时重新构建。脚本检查固定的 ASUS v59 前端哈希，只在该快照上应用 `frontend.patch`；哈希不匹配时立即停止。安装前另存当前插件并记录摘要，安装后同步更新 trustcache 并重启，使照片和 WindowServer 使用同一版插件。回退时恢复先前保存的插件、trustcache，或不带 `--photos-xr` 重建并重新安装，然后重启。
+输出位于 `deps/native-metal/build-bundle-photos-xr/NativeAdrenoMetalV2.bundle`。`X1E_PHOTOS_XR_TRACE` 默认 `0`，仅在构建时生效；诊断时在命令前加 `X1E_PHOTOS_XR_TRACE=1`，恢复正式版时重新构建。脚本检查从合并后的 NativeMetal 源码树生成的固定前端哈希（`25ded6d7ea6b28296e1bf45d3e6fafa74a7fcee170bf9cd3af60f0c3de6da921`），只在该快照上应用 `frontend.patch`；哈希不匹配时立即停止。安装前另存当前插件并记录摘要，安装后同步更新 trustcache 并重启，使照片和 WindowServer 使用同一版插件。回退时恢复先前保存的插件、trustcache，或不带 `--photos-xr` 重建并重新安装，然后重启。
 
 ## 适用范围
 

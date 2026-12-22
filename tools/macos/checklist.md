@@ -134,7 +134,7 @@ killall Dock Finder iconservicesagent
 - [ ] 扬声器有声音
 - [ ] 麦克风能够输入
 
-当前音频引擎自检中，麦克风图能启动，但采样仍为 `peak=0 mean=0 nz=0`。如果验证报告把麦克风标为 FAIL，请保留 `audio-log.txt` 和 `audio-sysctl.txt` 用于下一轮修复。
+2026-12-23 修复 WCD9385 MIC BIAS3 后，自检应返回非零采样（ASUS 实测启动自检 `pk=577 mn=71 nz=58367`，实时探测 `pk=345 mn=51 nz=56372`）。若仍为 `peak=0 mean=0 nz=0`，请保留 `audio-log.txt` 和 `audio-sysctl.txt` 继续排查。
 
 ## 8. 本轮顺带回归
 
