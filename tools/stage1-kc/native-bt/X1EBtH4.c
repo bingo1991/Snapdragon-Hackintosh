@@ -28,6 +28,8 @@
 #define HCI_OP_LE_SET_EVENT_MASK         0x2001u
 #define HCI_OP_LE_SET_RANDOM_ADDR        0x2005u
 #define HCI_OP_LE_SET_ADV_PARAMS         0x2006u
+#define HCI_OP_LE_SET_ADV_DATA           0x2008u
+#define HCI_OP_LE_SET_ADV_ENABLE         0x200Au
 #define HCI_OP_LE_SET_SCAN_PARAMS        0x200Bu
 #define HCI_OP_LE_SET_SCAN_ENABLE        0x200Cu
 #define HCI_OP_LE_CREATE_CONN            0x200Du
@@ -35,6 +37,9 @@
 #define HCI_OP_LE_SET_EXT_SCAN_ENABLE    0x2042u
 #define QCA_OP_EDL_PATCH                 0xFC00u
 #define BCM_OP_CREATE_MULTI_ADV_INST     0xFD48u
+#define BCM_OP_SET_MULTI_ADV_PARAMS      0xFD4Au
+#define BCM_OP_SET_MULTI_ADV_DATA        0xFD4Bu
+#define BCM_OP_SET_MULTI_ADV_ENABLE      0xFD4Du
 
 // Bluetooth Core Spec v5.4 Vol 4 Part E §7.8.10/§7.8.64:
 // 1 tick = 0.625 ms. Under 2.4 GHz Wi-Fi/AWDL coexistence, clamp LE scan window
@@ -213,6 +218,12 @@ static void load_default_vsc_rules_locked(struct x1e_bt_h4 *h4)
     // target_id=0x00, build_base=0x0001 (LE), build_num=0x0001 (LE).
     static const uint8_t kFc79Payload[6] = {0x49u, 0x00u, 0x01u, 0x00u, 0x01u, 0x00u};
     (void)set_vsc_rule_locked(h4, 0xFC79u, X1E_BT_VSC_ACT_SYNTH, 0x00u, kFc79Payload, sizeof(kFc79Payload));
+    // Synthetic command complete for the Broadcom Multi-Adv Instance. The
+    // Apple stack expects a 1-byte instance handle; instance 0 is sufficient
+    // for the single active proximity/preferences advertiser used here.
+    static const uint8_t kCreateMultiAdvHandle[1] = {0x00u};
+    (void)set_vsc_rule_locked(h4, BCM_OP_CREATE_MULTI_ADV_INST, X1E_BT_VSC_ACT_SYNTH,
+                              0x00u, kCreateMultiAdvHandle, sizeof(kCreateMultiAdvHandle));
     // WCN7850 does not advertise Write Default Erroneous Data Reporting (0x0C5B) in 0x1002[18]:3;
     // return synthetic Command Complete (status=0x00) to avoid bluetoothd aborting HCI init (reason=108).
     (void)set_vsc_rule_locked(h4, HCI_OP_WRITE_DEF_ERR_DATA_REPORT, X1E_BT_VSC_ACT_SYNTH, 0x00u, NULL, 0u);
@@ -229,6 +240,74 @@ static void send_frame_to_uart(struct x1e_bt_h4 *h4, const uint8_t *frame, size_
         h4->peer_asleep = false;
     }
     (void)h4->ops.emit_to_uart(h4->ops.ctx, frame, len);
+}
+
+// Translate the Broadcom multi-advertising VSCs emitted by Apple's Broadcom
+// backend into the standard LE advertising HCI commands understood by the
+// WCN7850 controller. The command is translated 1:1 so controller flow control
+// stays intact; the controller's Command Complete is rewritten back to the
+// original Broadcom opcode in handle_rx_frame().
+static bool translate_multi_adv_cmd(struct x1e_bt_h4 *h4, uint16_t vendor_op,
+                                    const uint8_t *p, uint8_t plen)
+{
+    uint8_t out[64];
+    memset(out, 0, sizeof(out));
+    uint16_t hci_op = 0u;
+    size_t out_len = 0u;
+
+    if (vendor_op == BCM_OP_SET_MULTI_ADV_PARAMS && plen == 8u) {
+        // BCM params: [instance][interval_min:2][interval_max:2][adv_type][channel_map][filter_policy]
+        // HCI 0x2006: [interval_min:2][interval_max:2][adv_type][own_addr_type]
+        //             [peer_addr_type][peer_addr:6][channel_map][filter_policy]
+        hci_op = HCI_OP_LE_SET_ADV_PARAMS;
+        out[0] = H4_PKT_CMD;
+        put_le16(out + 1u, hci_op);
+        out[3] = 15u;
+        put_le16(out + 4u, get_le16(p + 1u));
+        put_le16(out + 6u, get_le16(p + 3u));
+        out[8] = p[5];
+        out[9] = (h4->multi_adv_addr_type <= 1u) ? h4->multi_adv_addr_type : 1u;
+        out[10] = 0u; // peer address type: public
+        memset(out + 11u, 0, 6u);
+        out[17] = p[6];
+        out[18] = p[7];
+        out_len = 19u;
+    } else if (vendor_op == BCM_OP_SET_MULTI_ADV_DATA && plen == 33u) {
+        // BCM data: [instance][data_len][31-byte advertising data]
+        // HCI 0x2008: [data_len][31-byte advertising data]
+        uint8_t dlen = p[1] <= 31u ? p[1] : 31u;
+        hci_op = HCI_OP_LE_SET_ADV_DATA;
+        out[0] = H4_PKT_CMD;
+        put_le16(out + 1u, hci_op);
+        out[3] = 32u;
+        out[4] = dlen;
+        memcpy(out + 5u, p + 2u, 31u);
+        if (dlen < 31u)
+            memset(out + 5u + dlen, 0, 31u - dlen);
+        out_len = 36u;
+    } else if (vendor_op == BCM_OP_SET_MULTI_ADV_ENABLE && plen == 7u) {
+        // BCM enable: [instance][enable][duration:4][flag]
+        // HCI 0x200A: [advertising_enable]
+        hci_op = HCI_OP_LE_SET_ADV_ENABLE;
+        out[0] = H4_PKT_CMD;
+        put_le16(out + 1u, hci_op);
+        out[3] = 1u;
+        out[4] = p[1] ? 1u : 0u;
+        out_len = 5u;
+    } else {
+        return false;
+    }
+
+    h4->translate_pending = true;
+    h4->translate_vendor_opcode = vendor_op;
+    h4->translate_hci_opcode = hci_op;
+    h4->host_cmd_inflight = true;
+    h4->host_inflight_opcode = hci_op;
+    h4->stats.multi_adv_translated++;
+    h4_trace(h4, "TX VSC op=0x%04x TRANSLATED -> HCI op=0x%04x plen=%u\n",
+             vendor_op, hci_op, (unsigned)(out_len - 4u));
+    send_frame_to_uart(h4, out, out_len);
+    return true;
 }
 
 static bool cmd_requires_random_addr(uint16_t opcode, uint8_t plen, const uint8_t *frame)
@@ -428,6 +507,7 @@ static void handle_tx_frame(struct x1e_bt_h4 *h4, uint8_t *frame, size_t len)
         } else if (opcode == HCI_OP_LE_SET_RANDOM_ADDR) {
             h4->random_addr_set = true;
         } else if (opcode == BCM_OP_CREATE_MULTI_ADV_INST && plen >= 7u) {
+            h4->multi_adv_addr_type = (frame[4] <= 1u) ? frame[4] : 1u;
             memcpy(h4->fallback_rand_addr, frame + 5u, 6u);
             h4->fallback_rand_addr[5] = (uint8_t)((h4->fallback_rand_addr[5] & 0x3Fu) | 0xC0u);
         } else if (opcode == HCI_OP_LE_SET_SCAN_PARAMS && plen == 7u && len == 11u) {
@@ -483,6 +563,14 @@ static void handle_tx_frame(struct x1e_bt_h4 *h4, uint8_t *frame, size_t len)
                 h4_trace(h4, "TX CMD op=0x2001 LE_MASK_PATCHED [%s] -> [%s]\n", before, after);
             }
         }
+
+        // Some Apple Broadcom multi-advertising setup commands need real
+        // controller work (standard LE advertising HCI) instead of a synthetic
+        // success, otherwise bluetoothd thinks it is advertising but the radio
+        // is never programmed.
+        if (h4->vsc_shim && !h4->translate_pending &&
+            translate_multi_adv_cmd(h4, opcode, frame + 4u, plen))
+            return;
 
         // Programmable command/VSC shim: explicit rule matches any opcode; default rule applies to OGF 0x3F.
         if (h4->vsc_shim) {
@@ -669,6 +757,19 @@ static void handle_rx_frame(struct x1e_bt_h4 *h4, uint8_t *frame, size_t len)
             h4->host_cmd_inflight = false;
             h4->host_inflight_opcode = 0u;
         }
+        if (h4->translate_pending) {
+            if (evt == 0x0Eu && plen >= 4u && get_le16(frame + 4u) == h4->translate_hci_opcode) {
+                put_le16(frame + 4u, h4->translate_vendor_opcode);
+                h4->translate_pending = false;
+                h4->translate_hci_opcode = 0u;
+                h4->translate_vendor_opcode = 0u;
+            } else if (evt == 0x0Fu && plen >= 4u && get_le16(frame + 5u) == h4->translate_hci_opcode) {
+                put_le16(frame + 5u, h4->translate_vendor_opcode);
+                h4->translate_pending = false;
+                h4->translate_hci_opcode = 0u;
+                h4->translate_vendor_opcode = 0u;
+            }
+        }
         if (h4->vsc_shim && evt == 0x0Eu && plen == 0x44u &&
             get_le16(frame + 4) == HCI_OP_READ_LOCAL_SUPP_CMDS && frame[6] == 0x00u) {
             if ((frame[7u + 18u] & 0x08u) == 0u) {
@@ -720,6 +821,7 @@ void x1e_bt_h4_init(struct x1e_bt_h4 *h4, const struct x1e_bt_h4_ops *ops,
     h4->trace_enabled = trace_enabled;
     h4->trace_data = false;
     h4->coex_enabled = true;
+    h4->multi_adv_addr_type = 1u;
     // Default Static Random Address (LSB-first; MSB top two bits = 11)
     static const uint8_t kDefaultRand[6] = {0x03u, 0x00u, 0x45u, 0x31u, 0x58u, 0xC2u};
     memcpy(h4->fallback_rand_addr, kDefaultRand, sizeof(kDefaultRand));
@@ -768,6 +870,10 @@ void x1e_bt_h4_reset(struct x1e_bt_h4 *h4)
     // Preserve peer_asleep and coex_enabled/coex_2g_active across TTY reopen.
     h4->random_addr_set = false;
     h4->suppress_next_2005_cc = false;
+    h4->translate_pending = false;
+    h4->translate_vendor_opcode = 0u;
+    h4->translate_hci_opcode = 0u;
+    h4->multi_adv_addr_type = 1u;
     h4->deferred_tx_len = 0u;
     h4->scan_active = false;
     h4->have_legacy_scan_cmd = false;
