@@ -40,7 +40,12 @@ case "$MODE" in
     for label in $LABELS; do
       launchctl enable "system/$label"
     done
-    echo "PowerLog enabled in launchd (SMCMonitorCadence=0); reboot once so it starts in the normal boot order."
+    if launchctl print system/com.apple.PerfPowerServices >/dev/null 2>&1; then
+      launchctl kickstart -k system/com.apple.PerfPowerServices
+      echo "PowerLog enabled and running PerfPowerServices restarted with SMCMonitorCadence=0."
+    else
+      echo "PowerLog enabled in launchd (SMCMonitorCadence=0); reboot once so it starts in the normal boot order."
+    fi
     ;;
   disable)
     need_root

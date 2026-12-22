@@ -50,7 +50,19 @@ if [ ! -r "$adsp_fw" ] || [ ! -r "$adsp_dtb" ]; then
     exit 1
 fi
 
-stage=$(/usr/sbin/sysctl -n debug.x1e_adsp_pas 2>/dev/null || echo 0)
+# LaunchDaemons can start before X1EGopDisplay registers its debug sysctls.
+# Wait up to 30 s for the ADSP PAS interface instead of treating it as stage 0.
+i=0
+while [ "$i" -lt 60 ]; do
+    stage=$(/usr/sbin/sysctl -n debug.x1e_adsp_pas 2>/dev/null) && break
+    stage=
+    i=$((i + 1))
+    sleep 0.5
+done
+if [ -z "$stage" ]; then
+    log "debug.x1e_adsp_pas sysctl is not available; ADSP auto bring-up skipped"
+    exit 1
+fi
 if [ "$stage" != "12" ]; then
     log "triggering full ADSP PAS (current stage=$stage)"
     /usr/sbin/sysctl -w debug.x1e_adsp_pas=2 >/dev/null 2>&1 || true

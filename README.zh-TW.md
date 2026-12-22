@@ -81,7 +81,7 @@ macOS 位於內建 NVMe 上獨立的 APFS/iSC 分割區。既有 Ubuntu、Window
 | WorkBuddy、天氣等 App | 待回歸 | Photos 與桌布鏈路已通過；其餘第三方/系統 App 需逐項複核 |
 | 藍牙（WCN7850） | 實測 | 安裝 `x1e-bluetool` 取代 stock `BlueTool` 後，控制器 `State: On` 且位址有效，`bluetoothd` 開啟 `/dev/cu.BLTH`，BLE/Classic 掃描可發現鄰近裝置 |
 | 睡眠/喚醒、外接顯示 | 待驗 | 不在目前確認的主路徑中 |
-| Apple Account / App Store 登入 | 暫緩 | 目前版本未包含未合併的 `fix/apple-account-activation`；SEP/OIC 限制仍在，暫不列為支援項目 |
+| Apple Account / App Store 登入 | 本機橋接實測；登入待驗 | 已簽章的本機 MobileActivation 橋接 `x1e-absentd` 已進入預設建置（`mobileactivationd` 保持執行）；僅為本機狀態橋接，不是 SEP/啟用繞過，實際互動式登入尚未重新驗證，SEP/OIC 限制仍在 |
 | USB4 / Thunderbolt、上游新 Metal 前端 | 未在 ASUS 驗證 | 已同步上游 `c0d3d98` 原始碼（`X1E_USB4=1` 可選、預設關閉）；ASUS GPU bundle 仍基於固定 v59 前端 + Photos XR，新 AIR 編譯池/快取/A740 blit 尚未重建驗證 |
 
 > [!NOTE]
