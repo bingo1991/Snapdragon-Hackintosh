@@ -50,3 +50,4 @@
 0052-x1e-boot-hardware-watchdog.patch
 0053-x1e-cs-native4k-threads-and-skip.patch
 0054-x1e-cs-native4k-skip-published-only.patch
+0055-x1e-quiet-early-boot-screen.patch

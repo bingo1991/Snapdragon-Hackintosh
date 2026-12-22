@@ -5055,16 +5055,18 @@ bool XnuDisplay::start(IOService *provider)
     IOLog("XnuDisplay: scanout %#lx %lux%lu row %lu -> render %ux%u (scale %ux, WC + %s + sw-cursor)\n",
           fVideo.v_baseAddr, fVideo.v_width, fVideo.v_height, fVideo.v_rowBytes,
           fRenderWidth, fRenderHeight, fRenderScale, fShadow ? "RAM shadow dirty-span" : "direct");
-    // Clear to a solid colour until the first frame: the boot console's text goes away and the screen shows that this mapping reaches it.
+    // Clear to black until the first frame: the DarwinBoot hand-off text and any early
+    // bring-up bars go away, and the screen stays black (matching the macOS boot logo
+    // background) until WindowServer's first boot frame instead of flashing blue.
     for (unsigned long y = 0; y < fVideo.v_height; y++) {
         auto *row = reinterpret_cast<volatile uint32_t *>(fScanout + y * fVideo.v_rowBytes);
         for (unsigned long x = 0; x < fVideo.v_width; x++)
-            row[x] = 0xff203050;
+            row[x] = 0xff000000u;
     }
     if (fShadow) {
         auto *spx = reinterpret_cast<uint32_t *>(fShadow);
         for (size_t i = 0, n = static_cast<size_t>(fRenderWidth) * fRenderHeight; i < n; i++)
-            spx[i] = 0xff203050;
+            spx[i] = 0xff000000u;
     }
     __builtin_arm_dsb(0xf);
     unsigned useGpu = 0;   // bare-metal GOP scanout: no virtio-gpu
