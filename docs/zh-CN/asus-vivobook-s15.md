@@ -2,7 +2,7 @@
 
 **简体中文** · [繁體中文](../zh-TW/asus-vivobook-s15.md) · [English](../en/asus-vivobook-s15.md)
 
-状态日期：2026-12-21。目标机：**ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / 无触摸屏 / 主动散热**。
+状态日期：2026-12-22。目标机：**ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / 无触摸屏 / 主动散热**。
 
 本分支的核心优化点是：**从系统盘构造到用户态构建都不依赖额外的 Apple Silicon Mac**。本页只把在 ASUS 或 Linux 宿主上验证过的结果标为“实测”，把“已构建/宿主模拟通过”和“未移植”明确区分开。
 
@@ -37,6 +37,7 @@
 | Apple Account / App Store 登录 | 暂缓 | 有意暂缓；当前构建不包含尚未合并的 `fix/apple-account-activation` 分支 |
 | 蓝牙 | ASUS 实测 | 安装 `x1e-bluetool` 替代 `com.apple.BlueTool` 并禁用 stock `BlueTool` 后，控制器报告 `State: On` 和有效地址；`bluetoothd` 已打开 `/dev/cu.BLTH`，BLE/Classic 扫描可发现附近设备。内核固件加载和 `/dev/cu.BLTH` 在用户态修复前已正常 |
 | 睡眠/唤醒 | ASUS 实测 | 2026-12-22 已实测 s2idle：合盖进入 s2idle，开盖或 30 秒定时器可唤醒回桌面；`machdep.x1e_sleep` 达到 `count=35 aborts=0 last_reason=lid(3)`（实测 `last_ms=6302`，定时唤醒 `30010 ms`）。默认参数启用 `x1e-sleep=1` 与 `idle-psci=0`；外设唤醒尚未覆盖 |
+| 启动速度 / 失败恢复 | ASUS 实测 | 2026-12-22：`cs-native4k-skip=1` 将 p20 中 `map_and_slide_2_np pid=1` 从 27.72 s 提前到 3.28 s，launchd boot-mode 距内核 `boottime` 约 2.4 s，SSH 约在 `boottime` 后 20 s 可达；`x1e-boot-wdog=300` 武装软件 watchdog 与 SBSA GWDT，`x1e-display-ready` 在 WindowServer 稳定后解除；hold 测试（`x1e-boot-wdog=60 x1e-boot-wdog-hold=1`）经 PSCI reset 自动回到 Ubuntu。默认 `macos` 参数 997/1000 字节 |
 | 外接显示 | 待验证 | USB-C DP 输出回归仍待完成 |
 
 > [!NOTE]
@@ -51,6 +52,8 @@
 2026-12-21 的上游同步：将 `sqlsec/Snapdragon-Hackintosh` 的 `c0d3d98`（新增 35 个提交）合并到本地 `dev`；据此构建的 KC SHA-256 为 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`，已在 ASUS 实机启动验证。本次同步带来可选的 3 端口 USB4/Thunderbolt 4 驱动（`X1E_USB4=1`，启动参数 `x1e-usb4=7`）、圆角工具，以及上游 Metal AIR 编译器 pool/pack cache/A740 blit 改动；USB4 与这些新 Metal 功能均未在 ASUS 实机验证，新的上游用户态 Metal 前端功能也尚未在 ASUS Linux GPU bundle 中重建/验证，当前 ASUS bundle 重建仍使用固定的 v59 前端加 Photos XR 补丁。
 
 2026-12-22 s2idle 睡眠/唤醒：`0050-x1e-root-powerchangedone-override.patch` 对 `IOPMrootDomain` 强制设置 `fPCDFunctionOverride=true`，因为 `OSMemberFunctionCast` 虚函数 override 探测在 clang arm64e/ptrauth 下会折叠成相等；此前它导致 `powerChangeDone()` 与 `sleepKernel()` 从未被调用。`0051-x1e-s2idle-wake-and-parking-fixes.patch` 修复 12 CPU 越界循环（`cpu_datap()` 断言）、为停靠线程增加迁移重试与原始 SPI IPI/SEV、在轮询循环期间屏蔽并清除全部 GIC SPI 且唤醒后恢复，并在进入睡眠和唤醒时刷新 p20 日志环。默认启动参数新增 `idle-psci=0`（让 secondary CPU 以 WFI 空闲并可被 IPI 唤醒）和 `x1e-sleep=1`（999/1000 字节；CPU 安全回退项保持不启用睡眠）。ASUS 2026-12-22 实测：`machdep.x1e_sleep` 达到 `count=35 aborts=0 last_reason=lid(3) last_ms=6302 total_ms=978373 last_irq=1023`；`pmset` 与内核日志显示多次 30 秒定时器唤醒（`30010 ms`）和开盖唤醒（`6302 ms`），唤醒后 `en0` 保持在线。最终清理构建（KC SHA-256 `702c94489434fbfed03faa8a07bf07847fac0691cee904475d2a741a3cfa8e6f`）默认启用 `x1e-sleep=1` 启动，并完成一次 9.403 s 的 s2idle 循环（`count=1 aborts=0 last_reason=keyboard(4)`）。当前唤醒源为轮询的合盖开关、电源键、内置键盘/触控板以及可选的定时器（`debug.x1e_sleep_max`）；s2idle 期间 SPI 被屏蔽，因此外接 USB/DP 唤醒及外接显示回归仍待完成。开盖后立即要求解锁属于本机 Lock Screen 设置；Wi-Fi 菜单/`networksetup` 可能在 `en0` 地址正常时仍报告未关联 SSID（Apple80211 关联状态上报限制）。
+
+2026-12-22 启动速度与失败恢复修复：`0053-x1e-cs-native4k-threads-and-skip.patch`、`0054-x1e-cs-native4k-skip-published-only.patch`（来自 UniXNU-piano k27 0067/0070）新增 `cs-native4k-skip=1`，并且只标记由该跳过路径发布的签名。p20 实测：`map_and_slide_2_np pid=1 files=83 mappings=104 enter` 从 `t=27.72 s` 提前到 `t=3.28 s`；launchd boot-mode 为 05:04:13.438，内核 `boottime` 为 21:04:11（约 2.4 s），SSH 约在 `boottime` 后 20 s 可达；p20 报告 `code-signature pre-hash skipped (cs-native4k-skip=1): 452 files, 7131 MiB not hashed (110194 4 KiB pages accepted without a hash so far)`。代价：这些文件的 4 KiB 页内容不再与 16 KiB 页签名哈希比对；code directory、cdhash 与 trust-cache 校验仍执行，移除 `cs-native4k-skip=1` 或改用 `cs-native4k-threads=6` 可恢复完整校验。为压进 997/1000 字节默认 `macos` 参数，移除了默认值已为 1 的 `x1e-wifi`、`x1e-wifi-irq`、`x1e-bt-irq`。`0052-x1e-boot-hardware-watchdog.patch` 让 `x1e-boot-wdog=<secs>` 在 `EARLY_BOOT` 同时武装原有 PSCI 定时器与 ARM SBSA GWDT（refresh `0x1C840000` / control `0x1C850000`，45 s offset），并每 5 秒由内核心跳续期；macOS 侧安装 `tools/stage1-kc/native-display/x1e-display-ready.sh` 与 `org.x1e.display-ready.plist` 到 `/usr/local/libexec` 和 `/Library/LaunchDaemons`，daemon 最多等待 30 秒让 `debug.x1e_boot_wdog` 就绪，要求 WindowServer/DPU flip 连续 5 次、每次间隔 5 秒稳定，再写 `debug.x1e_boot_wdog=0` 同时解除软件与硬件 watchdog。正常启动实测日志：`GWDT armed (offset=45 s, ...)`，随后 `GWDT disarmed` 与 `disarmed cleanly (was 300 s)`；失败测试使用 `x1e-boot-wdog=60 x1e-boot-wdog-hold=1`，日志记录 `[x1e-boot-wdog] TIMEOUT (60 s) without disarm -> flushing klog & PSCI SYSTEM_RESET`，随后自动回到 Ubuntu（`BootCurrent: 0002`、`BootOrder: 0002,0001`、无 `BootNext`）。最终干净 KC SHA-256：`7e943c7a3c46c1bd18403ea5812cbea25039d8c0c26a6b46ab619c316aee753b`。该机制覆盖 XNU `EARLY_BOOT` 之后的卡死（包括 dyld、launchd、WindowServer）；`EARLY_BOOT` 之前或固件/DarwinBoot 阶段的卡死仍依赖固件/硬件看门狗复位或回退启动项。
 
 ## 2. ASUS 与上游 Yoga 的硬件差异
 

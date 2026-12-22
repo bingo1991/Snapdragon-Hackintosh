@@ -1,0 +1,136 @@
+# 0052: x1e-boot-wdog=<secs> also arms the ARM SBSA GWDT early (0x1C840000/0x1C850000)
+# and renews it from a 5 s kernel heartbeat until x1e_boot_wdog_disarm() runs.
+# Measured on ASUS: armed in EARLY_BOOT, software timeout reset at 60 s.
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -1139,9 +1139,92 @@
+ }
+ 
+ static thread_call_t x1e_boot_wd_call;
++static thread_call_t x1e_boot_hb_call;
+ static uint32_t x1e_boot_wd_secs = 0;
+ static volatile int x1e_boot_wd_armed = 0;
+ 
++#define X1E_BOOT_GWDT_REFRESH_PHYS 0x1C840000ULL
++#define X1E_BOOT_GWDT_CTRL_PHYS    0x1C850000ULL
++#define X1E_BOOT_GWDT_SECS         45u
++#define X1E_BOOT_GWDT_OFFSET       (19200000u * X1E_BOOT_GWDT_SECS)
++#define X1E_BOOT_HB_SECS           5u
++
++static volatile uint32_t *x1e_boot_gwdt_refresh = NULL;
++static volatile uint32_t *x1e_boot_gwdt_ctrl = NULL;
++static uint32_t x1e_boot_gwdt_saved_wcs = 0;
++static uint32_t x1e_boot_gwdt_saved_wor = 0;
++static volatile int x1e_boot_gwdt_armed = 0;
++
++static inline void
++x1e_boot_dsb(void)
++{
++	__asm__ volatile("dsb sy" ::: "memory");
++}
++
++static void
++x1e_boot_gwdt_ping(void)
++{
++	if (x1e_boot_gwdt_refresh != NULL) {
++		x1e_boot_gwdt_refresh[0] = 1u;
++		x1e_boot_dsb();
++	}
++}
++
++static void
++x1e_boot_gwdt_arm(void)
++{
++	x1e_boot_gwdt_refresh = (volatile uint32_t *)ml_io_map(X1E_BOOT_GWDT_REFRESH_PHYS, 0x1000u);
++	x1e_boot_gwdt_ctrl    = (volatile uint32_t *)ml_io_map(X1E_BOOT_GWDT_CTRL_PHYS, 0x1000u);
++	if (x1e_boot_gwdt_refresh == NULL || x1e_boot_gwdt_ctrl == NULL) {
++		printf("[x1e-boot-wdog] GWDT map failed\n");
++		return;
++	}
++	x1e_boot_gwdt_saved_wcs = x1e_boot_gwdt_ctrl[0];
++	x1e_boot_gwdt_saved_wor = x1e_boot_gwdt_ctrl[2];
++	x1e_boot_gwdt_ctrl[0] = 0u;
++	x1e_boot_dsb();
++	x1e_boot_gwdt_ctrl[2] = X1E_BOOT_GWDT_OFFSET;
++	if (((x1e_boot_gwdt_ctrl[0xfccu / 4u] >> 16) & 0xfu) == 1u) {
++		x1e_boot_gwdt_ctrl[3] = 0u;
++	}
++	x1e_boot_dsb();
++	x1e_boot_gwdt_ctrl[0] = 1u;
++	x1e_boot_dsb();
++	x1e_boot_gwdt_ping();
++	__atomic_store_n(&x1e_boot_gwdt_armed, 1, __ATOMIC_RELEASE);
++	printf("[x1e-boot-wdog] GWDT armed (offset=%u s, was WCS=0x%x WOR=0x%x)\n",
++	    X1E_BOOT_GWDT_SECS, x1e_boot_gwdt_saved_wcs, x1e_boot_gwdt_saved_wor);
++}
++
++static void
++x1e_boot_gwdt_disarm(void)
++{
++	if (__atomic_exchange_n(&x1e_boot_gwdt_armed, 0, __ATOMIC_ACQ_REL) != 0 &&
++	    x1e_boot_gwdt_ctrl != NULL) {
++		x1e_boot_gwdt_ctrl[0] = 0u;
++		x1e_boot_dsb();
++		x1e_boot_gwdt_ctrl[2] = x1e_boot_gwdt_saved_wor;
++		x1e_boot_dsb();
++		x1e_boot_gwdt_ctrl[0] = x1e_boot_gwdt_saved_wcs & ~1u;
++		x1e_boot_dsb();
++		printf("[x1e-boot-wdog] GWDT disarmed (restored WCS=0x%x WOR=0x%x)\n",
++		    x1e_boot_gwdt_saved_wcs & ~1u, x1e_boot_gwdt_saved_wor);
++	}
++}
++
++static void
++x1e_boot_hb_cb(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
++{
++	if (__atomic_load_n(&x1e_boot_wd_armed, __ATOMIC_ACQUIRE) == 0 ||
++	    __atomic_load_n(&x1e_boot_gwdt_armed, __ATOMIC_ACQUIRE) == 0) {
++		return;
++	}
++	x1e_boot_gwdt_ping();
++	uint64_t deadline = 0;
++	clock_interval_to_deadline(X1E_BOOT_HB_SECS, NSEC_PER_SEC, &deadline);
++	thread_call_enter_delayed(x1e_boot_hb_call, deadline);
++}
++
+ int x1e_boot_wdog_get(void);
+ void x1e_boot_wdog_disarm(void);
+ 
+@@ -1158,6 +1241,10 @@
+ 		if (x1e_boot_wd_call != NULL) {
+ 			thread_call_cancel(x1e_boot_wd_call);
+ 		}
++		if (x1e_boot_hb_call != NULL) {
++			thread_call_cancel(x1e_boot_hb_call);
++		}
++		x1e_boot_gwdt_disarm();
+ 		printf("[x1e-boot-wdog] disarmed cleanly (was %u s)\n", x1e_boot_wd_secs);
+ 	}
+ }
+@@ -1192,6 +1279,7 @@
+ {
+ 	x1e_shutdown_wd_call = thread_call_allocate(x1e_shutdown_wd_cb, NULL);
+ 	x1e_boot_wd_call = thread_call_allocate(x1e_boot_wd_cb, NULL);
++	x1e_boot_hb_call = thread_call_allocate(x1e_boot_hb_cb, NULL);
+ 	uint32_t bwd_secs = 0;
+ 	if (x1e_boot_wd_call != NULL &&
+ 	    PE_parse_boot_argn("x1e-boot-wdog", &bwd_secs, sizeof(bwd_secs)) && bwd_secs > 0) {
+@@ -1205,8 +1293,16 @@
+ 		uint64_t bwd_deadline = 0;
+ 		clock_interval_to_deadline(bwd_secs, NSEC_PER_SEC, &bwd_deadline);
+ 		thread_call_enter_delayed(x1e_boot_wd_call, bwd_deadline);
+-		printf("[x1e-boot-wdog] armed boot-hang watchdog (%u s); disarm via sysctl debug.x1e_boot_wdog=0\n",
+-		    bwd_secs);
++		if (x1e_boot_hb_call != NULL) {
++			x1e_boot_gwdt_arm();
++			if (__atomic_load_n(&x1e_boot_gwdt_armed, __ATOMIC_ACQUIRE) != 0) {
++				uint64_t hb_deadline = 0;
++				clock_interval_to_deadline(X1E_BOOT_HB_SECS, NSEC_PER_SEC, &hb_deadline);
++				thread_call_enter_delayed(x1e_boot_hb_call, hb_deadline);
++			}
++		}
++		printf("[x1e-boot-wdog] armed boot-hang watchdog (%u s), hardware GWDT=%s; disarm via sysctl debug.x1e_boot_wdog=0\n",
++		    bwd_secs, __atomic_load_n(&x1e_boot_gwdt_armed, __ATOMIC_ACQUIRE) ? "armed" : "unavailable");
+ 	}
+ 	uint32_t secs = 0;
+ 	if (!PE_parse_boot_argn("x1e-reset-after", &secs, sizeof(secs)) || secs == 0) {

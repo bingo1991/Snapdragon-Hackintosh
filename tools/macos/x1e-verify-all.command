@@ -602,6 +602,7 @@ if echo "$BOOT_ARGS" | grep -q 'idle-psci=0'; then
 else
     result FAIL "idle-psci=0 is absent; secondary CPUs may not park for s2idle"
 fi
+capture boot-wdog /usr/sbin/sysctl debug.x1e_boot_wdog debug.x1e_hw_wdog debug.x1e_hb_wdog
 capture x1e-sleep /usr/sbin/sysctl machdep.x1e_sleep
 info "s2idle telemetry: $(/usr/sbin/sysctl -n machdep.x1e_sleep 2>/dev/null)"
 info "RTC/system time: $(/bin/date -u 2>/dev/null)"
