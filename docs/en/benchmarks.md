@@ -26,6 +26,17 @@ This page preserves upstream **Lenovo Yoga Slim 7x** measurements and the test m
 
 The skipped signature pre-hash reduces kernel time but trades off 4 KiB page-content hash validation for 16 KiB-page-signed files; code directory, cdhash and trust cache are still checked. Final clean KC SHA-256: `7e943c7a3c46c1bd18403ea5812cbea25039d8c0c26a6b46ab619c316aee753b`.
 
+## ASUS Vivobook S 15 boot display cleanup (measured 2026-12-23)
+
+| Metric | Result |
+| --- | --- |
+| Boot visual sequence | UniXNU menu → black → Apple boot screen; no hand-off text, color bars, blue screen or green bar |
+| DarwinBoot SHA-256 | `d731b329b0180032454b8a1efe0197671f101c28872000e3ba9354e526f06658` |
+| KC SHA-256 | `ee1e66261a7263596fdd951e1898f374a9b833ff23b1b47e231611a95dc92f0d` |
+| Reboot-to-SSH ready | ~22 s (first cleanup boot) and ~26 s (green-bar removal boot), including the 8 s UniXNU menu timeout |
+
+Visual cleanup only; no significant boot-speed change is claimed.
+
 ## Mainline best results (as of 2026-12-19, macOS 27.3 26C60)
 
 Upstream reference machine: Lenovo Yoga Slim 7x 83ED, X1E-78-100, 32 GB LPDDR5X-8448, on AC power, 90 Hz.

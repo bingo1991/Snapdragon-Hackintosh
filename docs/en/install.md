@@ -363,7 +363,7 @@ sudo /usr/local/libexec/x1e-enable-remote.sh
 
 ### Known limitations / not yet validated
 
-- **Apple Account / App Store sign-in**: the signed local MobileActivation bridge (`x1e-absentd`, installed through `k27-deny-exec`) is now in the default build and keeps `mobileactivationd` running; it only serves local MobileActivation status and is not a SEP/activation bypass. Actual Apple Account / App Store sign-in still uses the normal Apple server path, interactive sign-in has not yet been re-verified on ASUS, and the SEP/OIC limitation remains.
+- **Apple Account / App Store sign-in**: the signed local MobileActivation bridge (`x1e-absentd`, installed through `k27-deny-exec`) is in the default build and keeps `mobileactivationd` running; interactive Apple Account sign-in and local Find My Mac enabling were verified on ASUS on 2026-12-22 (see the ASUS status notes). The bridge returns clean local errors for BAA/DCRT/UCRT/attestation and is not a SEP bypass; App Store was not separately re-verified and advanced SEP/OIC-backed Activation Lock/lost-mode attestation remains limited.
 - **USB4 / Thunderbolt 4**: the merged upstream driver is opt-in (`X1E_USB4=1` build, `x1e-usb4=7` boot arg) and has not been hardware-validated on ASUS.
 - **New upstream Metal frontend features**: the AIR compiler pool, disk pack cache and A740 blit changes are merged in source but not yet rebuilt/validated in the ASUS Linux GPU bundle, which remains pinned to the v59 frontend + Photos XR patch.
 

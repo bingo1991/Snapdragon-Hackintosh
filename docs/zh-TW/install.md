@@ -363,7 +363,7 @@ sudo /usr/local/libexec/x1e-enable-remote.sh
 
 ### 已知限制 / 尚未在預設建置驗證
 
-- **Apple Account / App Store 登入**：已簽章的本機 MobileActivation 橋接（`x1e-absentd`，透過 `k27-deny-exec` 安裝）已進入預設建置，可使 `mobileactivationd` 保持執行；它只提供本機 MobileActivation 狀態，不是 SEP/啟用繞過。實際 Apple Account / App Store 登入仍走 Apple 正常伺服器路徑，尚未在 ASUS 上重新完成互動式登入驗證，SEP/OIC 限制仍在。
+- **Apple Account / App Store 登入**：已簽章的本機 MobileActivation 橋接（`x1e-absentd`，透過 `k27-deny-exec` 安裝）已進入預設建置，可使 `mobileactivationd` 保持執行；ASUS 已於 2026-12-22 實測互動式 Apple Account 登入成功並在本機啟用尋找我的 Mac（見 ASUS 狀態說明）。橋接對 BAA/DCRT/UCRT/證明請求回傳乾淨的本機錯誤，不是 SEP 繞過；App Store 未單獨複驗，依賴 SEP/OIC 的進階啟用鎖/遺失模式證明仍不完整。
 - **USB4 / Thunderbolt 4**：已合併的上游驅動為可選功能（`X1E_USB4=1` 建置、`x1e-usb4=7` 開機參數），尚未在 ASUS 硬體驗證。
 - **上游新 Metal 前端功能**：AIR 編譯池、磁碟 pack 快取與 A740 blit 改動已合入原始碼，但尚未在 ASUS Linux GPU bundle 中重建/驗證；目前仍固定使用 v59 前端 + Photos XR 修補。
 

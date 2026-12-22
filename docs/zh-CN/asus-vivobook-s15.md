@@ -2,7 +2,7 @@
 
 **简体中文** · [繁體中文](../zh-TW/asus-vivobook-s15.md) · [English](../en/asus-vivobook-s15.md)
 
-状态日期：2026-12-22。目标机：**ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / 无触摸屏 / 主动散热**。
+状态日期：2026-12-23。目标机：**ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / 无触摸屏 / 主动散热**。
 
 本分支的核心优化点是：**从系统盘构造到用户态构建都不依赖额外的 Apple Silicon Mac**。本页只把在 ASUS 或 Linux 宿主上验证过的结果标为“实测”，把“已构建/宿主模拟通过”和“未移植”明确区分开。
 
@@ -26,7 +26,7 @@
 | 键盘与指针 | ASUS 实测 | GENI I²C 流修复后基础键盘与指针可用；触控板手势已手动验证正常；Fn 亮度/音量键与键盘背光已手动验证正常 |
 | TimeSync / clocksyncd | ASUS 实测 | WindowServer/TimeSync 正常初始化；联网后系统时间、时区与状态栏时间正确。冷启动通过 PMK8350 `RTC_RW` 计数 + UEFI `RTCInfo` 偏移只读获取时间（缺失/非法时回退 2026-12-02 UTC 固定基准） |
 | 电池健康 | ASUS 实测 | `system_profiler SPPowerDataType` 显示 `Condition: Normal`、`Maximum Capacity: 84%`、循环 54；`powerd` 可无写入错误地把 `02:battery-health` 写入易失 CHRP NVRAM 代理。跨启动持久化仍需 `IONVRAMController` |
-| Wi-Fi | ASUS 实测 | 可扫描并关联 5 GHz 网络；首次启动偶有 `en0`/radio 竞态，重启后恢复 |
+| Wi-Fi | ASUS 实测 | 可扫描并关联 5 GHz 网络；首次启动偶有 `en0`/radio 竞态，重启后恢复。LQM 发布路径现报告 `LinkQuality : 100` |
 | 音频 | ASUS 实测 | 单 WSA 总线、2× WSA884x、GPIO12 复位与 2 声道已生效；CoreAudio 默认输入/输出可见（2 通道、48 kHz），扬声器实机有声，DMIC 自检通过 |
 | 摄像头 | ASUS 实测 | OV02C10 → CSIPHY4 → CSID0 → IFE0 实机取流正常；传感器 HFLIP/VFLIP 将画面校正 180°，本地预览正向；X1E Camera CMIO 扩展已批准（`[activated enabled]`），`system_profiler SPCameraDataType` 列出 `X1E FaceTime HD Camera`（OV02C10），Photo Booth / AVFoundation 预览已于 2026-12-21 手动验证正常，`x1e-camsnap` 直采约 4 秒 ~60 帧（~15 fps，AE 正常）；FaceTime 本身尚未单独测试 |
 | Photos / 壁纸设置 | ASUS 实测 | Photos Color XR GPU bundle 已从合并后的源码树带 Photos XR 补丁重建（cdhash `86dcefdc66b3632cf8ff2edbb999cabf96f7aba2`），并安装到 p19 `/Library/GPUBundles/NativeAdrenoMetalV2.bundle`；trustcache 已更新，保留旧模块并仅加入新 CDHash；Photos 可启动并保持运行，图库缩略图视觉验证仍待完成 |
@@ -34,8 +34,8 @@
 | ASUS 风扇/EC | 未移植 | 已禁用 Yoga EC 访问，未读取 ASUS 风扇 |
 | 隐私管理、定位、录屏权限 | ASUS 实测 | 移除对 `/usr/libexec/dasd` 的错误禁用后，隐私与安全性页面可直接打开，定位/录屏等权限项可管理 |
 | WorkBuddy、天气等 App | 部分处理 | Photos 可启动并保持运行；其余第三方/系统 App 待逐项回归 |
-| Apple Account / App Store 登录 | 本地桥接实测；登录待验证 | `k27-deny-exec` 将 `mobileactivationd` 重定向到已签名的本地桥接 `/usr/local/libexec/x1e-absentd`（`state = running`，日志显示有连接接入并本地返回 `getUCRTDEPEnrollmentState`）；这只是本地状态桥接，不是 SEP/激活绕过，实际 Apple Account/App Store 登录仍走苹果正常服务器路径且尚未重新完成交互式登录验证；SEP/OIC 限制仍在 |
-| 蓝牙 | ASUS 实测 | 安装 `x1e-bluetool` 替代 `com.apple.BlueTool` 并禁用 stock `BlueTool` 后，控制器报告 `State: On` 和有效地址；`bluetoothd` 已打开 `/dev/cu.BLTH`，BLE/Classic 扫描可发现附近设备。内核固件加载和 `/dev/cu.BLTH` 在用户态修复前已正常 |
+| Apple Account / App Store 登录 | ASUS 实测 | 2026-12-22 交互式 Apple Account 登录成功（`LinkQuality : 100`，`apsd` 收到 APNs 推送，`akd`/`accountsd` 保存账户），并在本机启用了查找我的 Mac（`findmydeviced` 保存 FMM 账户与 token，`CP_IsActivationLockAllowed = 1`）。`k27-deny-exec` 保留已签名的本地桥接 `/usr/local/libexec/x1e-absentd` 提供 MobileActivation 状态并返回干净的本地 `com.apple.MobileActivation.ErrorDomain` 错误；这不是 SEP 绕过，App Store 未单独复验，依赖 SEP/OIC 的 BAA/激活锁证明仍不完整 |
+| 蓝牙 | ASUS 实测 | 安装 `x1e-bluetool` 替代 `com.apple.BlueTool` 并禁用 stock `BlueTool` 后，控制器报告 `State: On` 和有效地址；`bluetoothd` 已打开 `/dev/cu.BLTH`，BLE/Classic 扫描可发现附近设备。内核固件加载和 `/dev/cu.BLTH` 在用户态修复前已正常；Broadcom 多广播 VSC `0xFD4A`/`0xFD4B`/`0xFD4D` 已转换为标准 LE 广播 HCI，`bluetoothd` 广播启动成功 |
 | 睡眠/唤醒 | ASUS 实测 | 2026-12-22 已实测 s2idle：合盖进入 s2idle，开盖或 30 秒定时器可唤醒回桌面；`machdep.x1e_sleep` 达到 `count=35 aborts=0 last_reason=lid(3)`（实测 `last_ms=6302`，定时唤醒 `30010 ms`）。默认参数启用 `x1e-sleep=1` 与 `idle-psci=0`；外设唤醒尚未覆盖 |
 | 启动速度 / 失败恢复 | ASUS 实测 | 2026-12-22：`cs-native4k-skip=1` 将 p20 中 `map_and_slide_2_np pid=1` 从 27.72 s 提前到 3.28 s，launchd boot-mode 距内核 `boottime` 约 2.4 s，SSH 约在 `boottime` 后 20 s 可达；`x1e-boot-wdog=300` 武装软件 watchdog 与 SBSA GWDT，`x1e-display-ready` 在 WindowServer 稳定后解除；hold 测试（`x1e-boot-wdog=60 x1e-boot-wdog-hold=1`）经 PSCI reset 自动回到 Ubuntu。默认 `macos` 参数 997/1000 字节 |
 | 外接显示 | 待验证 | USB-C DP 输出回归仍待完成 |
@@ -57,7 +57,9 @@
 
 2026-12-22 PerfPowerServices 与快速启动音频自动拉起修复：ASUS 的 Data 卷缺少 `/Library/Preferences/com.apple.powerlogd.plist` 中的 `SMCMonitorCadence=0`，导致 `PerfPowerServices` 卡在 `PLSMCMetricsAgent getAllKeys -> SMCGetKeyFromIndex` 自旋（实测 99.6% CPU，30 秒观测时累计 CPU 时间约 12:43）。写入 `SMCMonitorCadence=0` 并重启该 job 后，30 秒平均 CPU 降至 0.067%；`tools/macos/x1e-powerlog.sh enable` 现在会对运行中的 job 执行 kickstart，`x1e-powerlog.sh guard 8 4` 实测平均 CPU 为 0.00%。快速启动时 LaunchDaemon 可能在 `X1EGopDisplay` 注册 `debug.x1e_adsp_pas` 之前运行，导致 `x1e-audio-auto.sh` 报 `unknown oid`；现在最多等待 30 秒，下一次启动已自动把音频拉到 `st=70 hal=1`（exit 0）。实测备注：尚无控制台用户登录时，`audiomxd` 可能以高 CPU 重试 `BTAudioRoutingRequest`（`No user logged in`）；自动登录/控制台会话注册后，它与 `audioaccessoryd` 同步，并在 10 秒观测窗口内降到 0% CPU，`configd` 与 `PerfPowerServices` 同期也为 0%。
 
-2026-12-22 Apple Account 本地激活桥接：`k27-deny-exec=/usr/libexec/mobileactivationd,...` 将 `mobileactivationd` 映射到已签名的本地桥接 `/usr/local/libexec/x1e-absentd`；在 ASUS macOS 27.2 上实测 `launchctl print system/com.apple.mobileactivationd` 显示 `state = running`、`runs = 1`、`last exit code = (never exited)`，桥接日志显示有连接接入并返回 `getUCRTDEPEnrollmentState ... -> local Unenrolled`。这只是本地 MobileActivation 状态桥接，不是 SEP/激活绕过；实际 Apple Account / App Store 登录仍走苹果正常网络路径，且尚未由用户重新完成交互式登录验证；SEP/OIC 限制仍在。`tools/macos/x1e-apple-account-check.command` 用于收集用户侧验证所需状态和日志。
+2026-12-22 Apple Account 与查找我的 Mac：ASUS macOS 27.2 上交互式 Apple Account 登录成功（实测 `LinkQuality : 100`、`apsd` 收到 APNs 推送、`akd`/`accountsd` 保存账户）。`k27-deny-exec=/usr/libexec/mobileactivationd,...` 将 `mobileactivationd` 映射到已签名的本地桥接 `/usr/local/libexec/x1e-absentd`（`launchctl print system/com.apple.mobileactivationd` 显示 `state = running`、`runs = 1`、`last exit code = (never exited)`）；桥接对 `issueClientCertificateWithReferenceKey:options:completion:`、`issueDCRT`/`issueUCRT` 与证明请求返回干净的本地 `com.apple.MobileActivation.ErrorDomain` `-1` 错误，避免 NSXPC 丢弃回复。这只是本地 MobileActivation 状态桥接，不是 SEP/激活绕过；由于缺少 SEP/BAA，高级激活锁/丢失模式抹除证明仍可能不完整，查找我的 Mac 不应作为唯一防盗手段。查找我的 Mac 于 22:52:16 启用：`findmydeviced` 记录 `Enabling Find My Mac`，保存 FMM 账户与 token，并报告 `FMMCanBeEnabled returning TRUE` / `CP_IsActivationLockAllowed = 1`；之后没有禁用或移除账户记录。此前本地 `ODRecordVerifyPassword` 失败属于本机 Mac 账户认证检查，未阻止启用查找我的 Mac，也不是 Apple 服务器认证导致。App Store 未单独复验。`tools/macos/x1e-apple-account-check.command` 用于收集用户侧验证所需状态和日志。
+
+2026-12-23 启动画面清理：`patches/efi/darwinboot-quiet-handoff.patch` 避免 DarwinBoot 正常路径的 `Print`/`DEBUG` 文本出现在 UEFI 控制台（启动参数 `x1e-dboot-log=1` 可恢复），并从 `Entry.S` 移除交接绿色条；XNU `0055-x1e-quiet-early-boot-screen.patch` 默认关闭早期 framebuffer 进度条（`x1e-early-fb-progress=1` 可开启 C 侧进度条）并保留早期崩溃画面；`X1EGopDisplay` 将启动 framebuffer 清屏从深蓝色改为黑色。ASUS 实测（DarwinBoot SHA-256 `d731b329b0180032454b8a1efe0197671f101c28872000e3ba9354e526f06658`，KC SHA-256 `ee1e66261a7263596fdd951e1898f374a9b833ff23b1b47e231611a95dc92f0d`）：启动顺序为 UniXNU 菜单 → 黑屏 → Apple 启动页，不再出现交接文字、彩色色带、蓝屏或绿色条。这是画面清理，不是启动提速（从重启到 SSH 实测约 22–26 秒，含 UniXNU 8 秒菜单超时）。保留 macOS 登录时自动恢复应用窗口时，登录过程中仍可能短暂闪出一个被恢复的应用窗口；关闭登录自动恢复可消除该闪现，本次按要求未修改。
 
 ## 2. ASUS 与上游 Yoga 的硬件差异
 
@@ -309,4 +311,4 @@ Linux 文件系统；这用于故障恢复，不是要求新旧构建地址逐�
 2. 排查麦克风零输入与关机卡住问题，并建立 `swap_wait` 与 ASUS 性能/流畅度基线。
 3. 实现 `IONVRAMController`，补齐跨启动 NVRAM 持久化（含电池健康）。
 4. 在 ASUS Linux GPU bundle 中移植并验证上游用户态 Metal 前端功能（AIR 编译器 pool/pack cache/A740 blit），完成 Photos 图库缩略图验证并单独验证 FaceTime；继续排查 WorkBuddy、天气等剩余应用的启动异常。
-5. 在启用本地 MobileActivation 桥接（`x1e-absentd`）的基础上，于 ASUS 上完成 Apple Account / App Store 交互式登录验证；该桥接仅限本地，不是 SEP/激活绕过，SEP/OIC 限制仍在。
+5. 保留本地 MobileActivation 桥接（`x1e-absentd`）；Apple Account 登录与查找我的 Mac 已验证，而依赖 SEP/OIC 的 BAA/证明、App Store 与高级激活锁仍不完整。

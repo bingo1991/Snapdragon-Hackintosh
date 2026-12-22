@@ -2,7 +2,7 @@
 
 [简体中文](../zh-CN/asus-vivobook-s15.md) · **繁體中文** · [English](../en/asus-vivobook-s15.md)
 
-狀態日期：2026-12-22。目標機：**ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / 無觸控螢幕 / 主動散熱**。
+狀態日期：2026-12-23。目標機：**ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / 無觸控螢幕 / 主動散熱**。
 
 本分支的核心最佳化是：**從系統碟建構到使用者空間編譯都不需要另一台 Apple Silicon Mac**。以下只有已在 ASUS 或其 Linux 宿主確認的結果才標為「實測」，並區分「已建置/宿主模擬」與「未移植」。
 
@@ -26,7 +26,7 @@
 | 鍵盤與指標 | ASUS 實測 | 修正 GENI I²C 串流後，基本鍵盤與指標可用；觸控板手勢已手動驗證正常；Fn 亮度/音量鍵與鍵盤背光已手動驗證正常 |
 | TimeSync / clocksyncd | ASUS 實測 | WindowServer/TimeSync 正常初始化；連網後日期、時區與狀態列時間正確。冷開機透過 PMK8350 `RTC_RW` 計數 + UEFI `RTCInfo` 偏移唯讀取得時間（缺失/非法時回退 2026-12-02 UTC 固定基準） |
 | 電池健康 | ASUS 實測 | `system_profiler SPPowerDataType` 顯示 `Condition: Normal`、`Maximum Capacity: 84%`、循環 54；`powerd` 可無寫入錯誤地把 `02:battery-health` 寫入易失 CHRP NVRAM 代理。跨開機持久化仍需 `IONVRAMController` |
-| Wi-Fi | ASUS 實測 | 可掃描並關聯 5 GHz 網路；首次開機偶有 `en0`/radio 競態，重新啟動後恢復 |
+| Wi-Fi | ASUS 實測 | 可掃描並關聯 5 GHz 網路；首次開機偶有 `en0`/radio 競態，重新啟動後恢復。LQM 發布路徑現回報 `LinkQuality : 100` |
 | 音訊 | ASUS 實測 | 單 WSA 匯流排、2× WSA884x、GPIO12 重設與 2 聲道已生效；CoreAudio 預設輸入/輸出可見（2 聲道、48 kHz），揚聲器實機有聲，DMIC 自測通過 |
 | 相機 | ASUS 實測 | OV02C10 → CSIPHY4 → CSID0 → IFE0 實機取流正常；感測器 HFLIP/VFLIP 將畫面校正 180°，本機預覽正向；X1E Camera CMIO 擴充功能已核准（`[activated enabled]`），`system_profiler SPCameraDataType` 列出 `X1E FaceTime HD Camera`（OV02C10），Photo Booth / AVFoundation 預覽已於 2026-12-21 手動驗證正常，直接以 `x1e-camsnap` 擷取約 4 秒 ~60 幀（~15 fps，AE 正常）；FaceTime 本身尚未單獨測試 |
 | Photos / 桌布設定 | ASUS 實測 | Photos Color XR GPU bundle 已從合併後的原始碼樹帶 Photos XR 修補重建（cdhash `86dcefdc66b3632cf8ff2edbb999cabf96f7aba2`），並安裝到 p19 `/Library/GPUBundles/NativeAdrenoMetalV2.bundle`；trustcache 已更新，保留舊模組並僅加入新 CDHash；Photos 可啟動並保持執行，圖庫縮圖視覺驗證仍待完成 |
@@ -34,8 +34,8 @@
 | ASUS 風扇/EC | 未移植 | 已停用 Yoga EC，未讀取 ASUS 風扇 |
 | 隱私管理、定位、螢幕錄製權限 | ASUS 實測 | 移除對 `/usr/libexec/dasd` 的錯誤禁用後，隱私與安全性頁面可直接開啟，定位/螢幕錄製等權限可管理 |
 | WorkBuddy、天氣等 App | 部分處理 | Photos 可啟動並保持執行；其餘第三方/系統 App 待逐項回歸 |
-| Apple Account / App Store 登入 | 本機橋接實測；登入待驗 | `k27-deny-exec` 將 `mobileactivationd` 重導向到已簽章的本機橋接 `/usr/local/libexec/x1e-absentd`（`state = running`，日誌顯示有連線接入並本機回傳 `getUCRTDEPEnrollmentState`）；這只是本機狀態橋接，不是 SEP/啟用繞過，實際 Apple Account/App Store 登入仍走 Apple 正常伺服器路徑且尚未重新完成互動式登入驗證；SEP/OIC 限制仍在 |
-| 藍牙 | ASUS 實測 | 安裝 `x1e-bluetool` 取代 `com.apple.BlueTool` 並停用 stock `BlueTool` 後，控制器回報 `State: On` 與有效位址；`bluetoothd` 已開啟 `/dev/cu.BLTH`，BLE/Classic 掃描可發現鄰近裝置。核心韌體載入與 `/dev/cu.BLTH` 在用戶空間修正前已正常 |
+| Apple Account / App Store 登入 | ASUS 實測 | 2026-12-22 互動式 Apple Account 登入成功（`LinkQuality : 100`，`apsd` 收到 APNs 推送，`akd`/`accountsd` 儲存帳號），並在本機啟用了尋找我的 Mac（`findmydeviced` 儲存 FMM 帳號與 token，`CP_IsActivationLockAllowed = 1`）。`k27-deny-exec` 保留已簽章的本機橋接 `/usr/local/libexec/x1e-absentd` 提供 MobileActivation 狀態並回傳乾淨的本機 `com.apple.MobileActivation.ErrorDomain` 錯誤；這不是 SEP 繞過，App Store 未單獨複驗，依賴 SEP/OIC 的 BAA/啟用鎖證明仍不完整 |
+| 藍牙 | ASUS 實測 | 安裝 `x1e-bluetool` 取代 `com.apple.BlueTool` 並停用 stock `BlueTool` 後，控制器回報 `State: On` 與有效位址；`bluetoothd` 已開啟 `/dev/cu.BLTH`，BLE/Classic 掃描可發現鄰近裝置。核心韌體載入與 `/dev/cu.BLTH` 在用戶空間修正前已正常；Broadcom 多廣播 VSC `0xFD4A`/`0xFD4B`/`0xFD4D` 已轉換為標準 LE 廣播 HCI，`bluetoothd` 廣播啟動成功 |
 | 睡眠/喚醒 | ASUS 實測 | 2026-12-22 已實測 s2idle：闔蓋進入 s2idle，開蓋或 30 秒計時器可喚醒回桌面；`machdep.x1e_sleep` 達到 `count=35 aborts=0 last_reason=lid(3)`（實測 `last_ms=6302`，計時喚醒 `30010 ms`）。預設參數啟用 `x1e-sleep=1` 與 `idle-psci=0`；周邊喚醒尚未涵蓋 |
 | 開機速度 / 失敗復原 | ASUS 實測 | 2026-12-22：`cs-native4k-skip=1` 將 p20 中 `map_and_slide_2_np pid=1` 從 27.72 s 提前到 3.28 s，launchd boot-mode 距核心 `boottime` 約 2.4 s，SSH 約在 `boottime` 後 20 s 可達；`x1e-boot-wdog=300` 武裝軟體 watchdog 與 SBSA GWDT，`x1e-display-ready` 在 WindowServer 穩定後解除；hold 測試（`x1e-boot-wdog=60 x1e-boot-wdog-hold=1`）經 PSCI reset 自動回到 Ubuntu。預設 `macos` 參數 997/1000 位元組 |
 | 外接顯示 | 待驗 | USB-C DP 輸出回歸仍待完成 |
@@ -57,7 +57,9 @@
 
 2026-12-22 PerfPowerServices 與快速開機音訊自動拉起修正：ASUS 的 Data 卷缺少 `/Library/Preferences/com.apple.powerlogd.plist` 中的 `SMCMonitorCadence=0`，導致 `PerfPowerServices` 卡在 `PLSMCMetricsAgent getAllKeys -> SMCGetKeyFromIndex` 自旋（實測 99.6% CPU，30 秒觀測時累計 CPU 時間約 12:43）。寫入 `SMCMonitorCadence=0` 並重新啟動該 job 後，30 秒平均 CPU 降至 0.067%；`tools/macos/x1e-powerlog.sh enable` 現在會對執行中的 job 執行 kickstart，`x1e-powerlog.sh guard 8 4` 實測平均 CPU 為 0.00%。快速開機時 LaunchDaemon 可能在 `X1EGopDisplay` 註冊 `debug.x1e_adsp_pas` 之前執行，導致 `x1e-audio-auto.sh` 回報 `unknown oid`；現在最多等待 30 秒，下一次開機已自動把音訊拉到 `st=70 hal=1`（exit 0）。實測備註：尚無主控台使用者登入時，`audiomxd` 可能以高 CPU 重試 `BTAudioRoutingRequest`（`No user logged in`）；自動登入/主控台工作階段註冊後，它與 `audioaccessoryd` 同步，並在 10 秒觀測視窗內降到 0% CPU，`configd` 與 `PerfPowerServices` 同期也為 0%。
 
-2026-12-22 Apple Account 本機啟用橋接：`k27-deny-exec=/usr/libexec/mobileactivationd,...` 將 `mobileactivationd` 對應到已簽章的本機橋接 `/usr/local/libexec/x1e-absentd`；在 ASUS macOS 27.2 上實測 `launchctl print system/com.apple.mobileactivationd` 顯示 `state = running`、`runs = 1`、`last exit code = (never exited)`，橋接日誌顯示有連線接入並回傳 `getUCRTDEPEnrollmentState ... -> local Unenrolled`。這只是本機 MobileActivation 狀態橋接，不是 SEP/啟用繞過；實際 Apple Account / App Store 登入仍走 Apple 正常網路路徑，且尚未由使用者重新完成互動式登入驗證；SEP/OIC 限制仍在。`tools/macos/x1e-apple-account-check.command` 用於收集使用者側驗證所需狀態與日誌。
+2026-12-22 Apple Account 與尋找我的 Mac：ASUS macOS 27.2 上互動式 Apple Account 登入成功（實測 `LinkQuality : 100`、`apsd` 收到 APNs 推送、`akd`/`accountsd` 儲存帳號）。`k27-deny-exec=/usr/libexec/mobileactivationd,...` 將 `mobileactivationd` 對應到已簽章的本機橋接 `/usr/local/libexec/x1e-absentd`（`launchctl print system/com.apple.mobileactivationd` 顯示 `state = running`、`runs = 1`、`last exit code = (never exited)`）；橋接對 `issueClientCertificateWithReferenceKey:options:completion:`、`issueDCRT`/`issueUCRT` 與證明請求回傳乾淨的本機 `com.apple.MobileActivation.ErrorDomain` `-1` 錯誤，避免 NSXPC 丟棄回覆。這只是本機 MobileActivation 狀態橋接，不是 SEP/啟用繞過；由於缺少 SEP/BAA，進階啟用鎖/遺失模式抹除證明仍可能不完整，尋找我的 Mac 不應作為唯一防盜手段。尋找我的 Mac 於 22:52:16 啟用：`findmydeviced` 記錄 `Enabling Find My Mac`，儲存 FMM 帳號與 token，並回報 `FMMCanBeEnabled returning TRUE` / `CP_IsActivationLockAllowed = 1`；之後沒有停用或移除帳號記錄。先前本機 `ODRecordVerifyPassword` 失敗屬於本機 Mac 帳號認證檢查，未阻止啟用尋找我的 Mac，也不是 Apple 伺服器認證造成。App Store 未單獨複驗。`tools/macos/x1e-apple-account-check.command` 用於收集使用者側驗證所需狀態與日誌。
+
+2026-12-23 開機畫面清理：`patches/efi/darwinboot-quiet-handoff.patch` 避免 DarwinBoot 正常路徑的 `Print`/`DEBUG` 文字出現在 UEFI 主控台（開機參數 `x1e-dboot-log=1` 可恢復），並從 `Entry.S` 移除交接綠色條；XNU `0055-x1e-quiet-early-boot-screen.patch` 預設關閉早期 framebuffer 進度條（`x1e-early-fb-progress=1` 可開啟 C 側進度條）並保留早期崩潰畫面；`X1EGopDisplay` 將開機 framebuffer 清除畫面從深藍色改為黑色。ASUS 實測（DarwinBoot SHA-256 `d731b329b0180032454b8a1efe0197671f101c28872000e3ba9354e526f06658`，KC SHA-256 `ee1e66261a7263596fdd951e1898f374a9b833ff23b1b47e231611a95dc92f0d`）：開機順序為 UniXNU 選單 → 黑畫面 → Apple 開機畫面，不再出現交接文字、彩色色帶、藍畫面或綠色條。這是畫面清理，不是開機加速（從重開到 SSH 實測約 22–26 秒，含 UniXNU 8 秒選單逾時）。保留 macOS 登入時自動恢復應用程式視窗時，登入過程中仍可能短暫閃出一個被恢復的應用程式視窗；關閉登入自動恢復可消除該閃現，本次依要求未修改。
 
 ## 2. 與上游 Yoga 的硬體差異
 
@@ -301,4 +303,4 @@ NOP、填充陣列或日誌長度調整。
 2. 排查麥克風零輸入與關機卡住問題，並建立 `swap_wait` 與 ASUS 效能/流暢度基準。
 3. 實作 `IONVRAMController`，補齊跨開機 NVRAM 持久化（含電池健康）。
 4. 在 ASUS Linux GPU bundle 中移植並驗證上游使用者空間 Metal 前端功能（AIR 編譯器 pool/pack cache/A740 blit），完成 Photos 圖庫縮圖驗證並單獨驗證 FaceTime；繼續排查 WorkBuddy、天氣等剩餘 App 的啟動異常。
-5. 在啟用本機 MobileActivation 橋接（`x1e-absentd`）的基礎上，於 ASUS 上完成 Apple Account / App Store 互動式登入驗證；該橋接僅限本機，不是 SEP/啟用繞過，SEP/OIC 限制仍在。
+5. 保留本機 MobileActivation 橋接（`x1e-absentd`）；Apple Account 登入與尋找我的 Mac 已驗證，而依賴 SEP/OIC 的 BAA/證明、App Store 與進階啟用鎖仍不完整。
