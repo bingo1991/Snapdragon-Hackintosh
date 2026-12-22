@@ -3,9 +3,11 @@
 
 Regenerates the upstream AIR, PM4 and Objective-C++ frontend sources from the
 merged NativeMetal tree (including the AIR compiler pool, pack shader cache,
-dynamic threadgroup specialization and A740 blit/UCHE source patches), compiles
-them with the Linux arm64e-capable clang and links the final arm64e bundle with
-the pinned Mesa static archives via link-bundle-linux.py.
+dynamic threadgroup specialization and A740 blit/UCHE source patches), rebuilds
+the arm64e native-metal-v2-ffi Rust archive from the patched sources via the
+Linux Rust toolchain, compiles the C/C++/ObjC++ units with the Linux
+arm64e-capable clang and links the final arm64e bundle with the pinned Mesa
+static archives via link-bundle-linux.py.
 
 With ``--photos-xr`` the upstream Photos Color XR patch is applied to the
 newly generated frontend; it is pinned to the known-good generated frontend
@@ -34,7 +36,7 @@ CLANGXX = LLVM_BIN / "clang++"
 # upstream AIR compiler pool / pack cache / threadgroup / A740 changes.
 # Pinning it keeps the Photos patch fail-closed.
 FRONTEND_BASE_SHA256 = (
-    "25ded6d7ea6b28296e1bf45d3e6fafa74a7fcee170bf9cd3af60f0c3de6da921"
+    "77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d"
 )
 
 HEADERS = (
@@ -91,6 +93,58 @@ def common_flags(sdk: Path) -> list[str]:
     ]
 
 
+def build_rust_archive(native: Path, native_src: Path, out_archive: Path) -> None:
+    """Build the arm64e NativeMetal Rust archive from the patched sources."""
+    tooling = native / "tooling"
+    cargo_bin = tooling / "cargo/bin/cargo"
+    rustup_home = tooling / "rustup"
+    cargo_home = tooling / "cargo"
+    if not cargo_bin.is_file():
+        raise SystemExit(
+            f"missing cargo wrapper: {cargo_bin}\n"
+            "expected the Linux tooling cache under deps/native-metal/tooling"
+        )
+    objcopy = LLVM_BIN / "llvm-objcopy"
+    if not objcopy.is_file():
+        raise SystemExit(f"missing llvm-objcopy: {objcopy}")
+    channel = os.environ.get("X1E_RUST_CHANNEL", "nightly-2026-09-05")
+    env = os.environ.copy()
+    env.setdefault("RUSTUP_HOME", str(rustup_home))
+    env.setdefault("CARGO_HOME", str(cargo_home))
+    env["PATH"] = str(cargo_bin.parent) + os.pathsep + env.get("PATH", "")
+    env.setdefault("RUSTFLAGS", "-C opt-level=3")
+    print(f"==> building Rust archive (native-metal-v2-ffi, arm64e-apple-darwin, {channel})")
+    run(
+        [
+            str(cargo_bin),
+            f"+{channel}",
+            "build",
+            "-p",
+            "native-metal-v2-ffi",
+            "--release",
+            "--target",
+            "arm64e-apple-darwin",
+            "-Z",
+            "build-std=std,panic_unwind",
+        ],
+        cwd=native_src,
+        env=env,
+    )
+    rust_lib = native_src / "target/arm64e-apple-darwin/release/libnative_metal_v2_ffi.a"
+    if not rust_lib.is_file():
+        raise SystemExit(f"cargo did not produce {rust_lib}")
+    redefine = [
+        "--redefine-sym=_pthread_create=_nmb_pac_pthread_create",
+        "--redefine-sym=__tlv_atexit=_nmb_pac_tlv_atexit",
+        "--redefine-sym=_atexit=_nmb_pac_atexit",
+        "--redefine-sym=___cxa_atexit=_nmb_pac_cxa_atexit",
+        "--redefine-sym=__dyld_register_func_for_add_image=_nmb_pac_dyld_register_func_for_add_image",
+        "--redefine-sym=__Unwind_Backtrace=_nmb_pac_Unwind_Backtrace",
+        "--redefine-sym=_dlsym=_nmb_pac_dlsym",
+    ]
+    run([str(objcopy), *redefine, str(rust_lib), str(out_archive)])
+
+
 def main() -> None:
     trace_raw = os.environ.get("X1E_PHOTOS_XR_TRACE", "0")
     if trace_raw not in ("0", "1"):
@@ -99,12 +153,6 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--native-root", type=Path, default=DEFAULT_NATIVE)
     parser.add_argument("--sdk", type=Path, default=DEFAULT_SDK)
-    parser.add_argument(
-        "--base-build-dir",
-        type=Path,
-        default=None,
-        help="existing build-bundle directory with the pinned Rust archive",
-    )
     parser.add_argument("--work-dir", type=Path, default=None)
     parser.add_argument("--out-root", type=Path, default=None)
     parser.add_argument(
@@ -115,17 +163,9 @@ def main() -> None:
     args = parser.parse_args()
 
     native = args.native_root.resolve()
-    base_build = (args.base_build_dir or native / "build-bundle").resolve()
     native_src = native / "NativeMetal"
     mesa_src = native / "mesa"
     mesa_bld = native / "build-mesa-arm64e"
-    base_obj = base_build / "obj"
-    rust_archive = base_obj / "libnative_metal_v2_ffi_pac.a"
-    if not rust_archive.is_file():
-        raise SystemExit(
-            f"missing pinned Rust archive: {rust_archive}\n"
-            "restore deps/native-metal/build-bundle/obj/libnative_metal_v2_ffi_pac.a first"
-        )
     if not native_src.is_dir():
         raise SystemExit(f"missing NativeMetal source tree: {native_src}")
     if not mesa_src.is_dir() or not mesa_bld.is_dir():
@@ -335,7 +375,7 @@ def main() -> None:
         if not output.is_file():
             raise SystemExit(f"compiler did not create {output}")
 
-    shutil.copy2(rust_archive, obj / "libnative_metal_v2_ffi_pac.a")
+    build_rust_archive(native, native_src, obj / "libnative_metal_v2_ffi_pac.a")
 
     out_root = (
         args.out_root

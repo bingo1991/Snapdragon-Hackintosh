@@ -52,11 +52,12 @@ The previous zero-input state was `mic(ok=1, pk=0, mn=0, nz=0)`; capture now ret
 
 | Metric | Result |
 | --- | --- |
-| Sources | NativeMetal `f884d7e` + current v59/compat patches; Mesa `85fda3b` + current ir3 patch; regenerated frontend SHA-256 `25ded6d7ea6b28296e1bf45d3e6fafa74a7fcee170bf9cd3af60f0c3de6da921` |
-| Photos XR bundle (installed p19) | cdhash `e3906cb03e5187afaada0b14c2aa5675c5b150f3`; binary SHA-256 `6a7a2d9f47e16aa906d95866025e76ec8bdb2518bcd75f5b662eeb94f0ebc954` |
+| Sources | NativeMetal `f884d7e` + current v59/compat patches; Mesa `85fda3b` + current ir3 patch; regenerated frontend SHA-256 `77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d` |
+| Photos XR bundle (installed p19) | cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`; binary SHA-256 `cecf488d1f0ffa00981ffd1b61a5d85f2c45c3e13476baf824d53e96582cc294` |
 | Non-XR build | cdhash `0f80311dafd44e07ffb8bdfaaf24b3ecde73fd9c` |
-| Trustcache | SHA-256 `a6263990506e4f024d43c104a7c64021caf10e3e8aec098f4fe948402a5caa4f` (old modules preserved, new CDHash added) |
-| WindowServer on `26B8125` | Loaded new bundle; `CA_FORCE_TRIPLE_BUFFERED_LATENCY set`, `nmv2-cache-init mode=dir`, `nmv2-air-cache ... cold=30`, `nmv2-pass-emit submits=1536`; `X1EGpuResets=0`, `X1EGpuRecoveryFailures=0`, `X1EGpuPoisoned=No`, `X1EPresentLatch timeouts=0`, `X1EDpuUnderrunCount=0` |
+| Trustcache | SHA-256 `e670211cdafbc593be9abc9e0311c65620868ace4e8a432916eb85e6455135ac` (old modules preserved, new CDHash added) |
+| Weather depth-mip probe | First build cdhash `c7b3bca9050c42db7a17a31298d85eb41f9b6fec`: 16x16 Private D32S8 mip texture created, D32F/X32_Stencil8 plane views created, combined depth+stencil mip0 render pass submitted (`rc=0`); mip1 view blocked by the Rust validator and fixed in build `06095ac6...` (probe rerun pending host reachability) |
+| WindowServer on `26B8125` (previous login-window build) | Loaded new bundle; `CA_FORCE_TRIPLE_BUFFERED_LATENCY set`, `nmv2-cache-init mode=dir`, `nmv2-air-cache ... cold=30`, `nmv2-pass-emit submits=1536`; `X1EGpuResets=0`, `X1EGpuRecoveryFailures=0`, `X1EGpuPoisoned=No`, `X1EPresentLatch timeouts=0`, `X1EDpuUnderrunCount=0` |
 
 The login-window boot check had `X1EGpuResets=0`; after console login with Photos/Safari/Codex launching, one self-recovered GPU preemption timeout was observed (`X1EGpuResets=1`, `X1EGpuRecoveryFailures=0`, `X1EGpuPoisoned=No`, `X1EGpuPreempt dead=1 tmo=1`, `X1EPresentLatch timeouts=0`, `X1EDpuUnderrunCount=0`) and the count stayed at 1 with no crash. Logged-in Photos gallery visual validation and ASUS Metal benchmark numbers remain pending.
 

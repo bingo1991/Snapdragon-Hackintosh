@@ -52,11 +52,12 @@
 
 | 指标 | 结果 |
 | --- | --- |
-| 源码 | NativeMetal `f884d7e` + 当前 v59/compat 补丁；Mesa `85fda3b` + 当前 ir3 补丁；重新生成前端 SHA-256 `25ded6d7ea6b28296e1bf45d3e6fafa74a7fcee170bf9cd3af60f0c3de6da921` |
-| Photos XR bundle（已安装到 p19） | cdhash `e3906cb03e5187afaada0b14c2aa5675c5b150f3`；二进制 SHA-256 `6a7a2d9f47e16aa906d95866025e76ec8bdb2518bcd75f5b662eeb94f0ebc954` |
+| 源码 | NativeMetal `f884d7e` + 当前 v59/compat 补丁；Mesa `85fda3b` + 当前 ir3 补丁；重新生成前端 SHA-256 `77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d` |
+| Photos XR bundle（已安装到 p19） | cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`；二进制 SHA-256 `cecf488d1f0ffa00981ffd1b61a5d85f2c45c3e13476baf824d53e96582cc294` |
 | 非 XR 构建 | cdhash `0f80311dafd44e07ffb8bdfaaf24b3ecde73fd9c` |
-| Trustcache | SHA-256 `a6263990506e4f024d43c104a7c64021caf10e3e8aec098f4fe948402a5caa4f`（保留旧模块并新增 CDHash） |
-| `26B8125` 上的 WindowServer | 已加载新 bundle；`CA_FORCE_TRIPLE_BUFFERED_LATENCY set`、`nmv2-cache-init mode=dir`、`nmv2-air-cache ... cold=30`、`nmv2-pass-emit submits=1536`；`X1EGpuResets=0`、`X1EGpuRecoveryFailures=0`、`X1EGpuPoisoned=No`、`X1EPresentLatch timeouts=0`、`X1EDpuUnderrunCount=0` |
+| Trustcache | SHA-256 `e670211cdafbc593be9abc9e0311c65620868ace4e8a432916eb85e6455135ac`（保留旧模块并新增 CDHash） |
+| 天气深度 mip 探针 | 首个构建 cdhash `c7b3bca9050c42db7a17a31298d85eb41f9b6fec`：16x16 Private D32S8 mip 纹理创建成功，D32F/X32_Stencil8 分平面视图创建成功，合并深度+模板 mip0 渲染通道提交成功（`rc=0`）；mip1 视图被 Rust 校验拦截，已在构建 `06095ac6...` 中修复（主机失联，探针复测待完成） |
+| `26B8125` 上的 WindowServer（上一版登录窗口构建） | 已加载新 bundle；`CA_FORCE_TRIPLE_BUFFERED_LATENCY set`、`nmv2-cache-init mode=dir`、`nmv2-air-cache ... cold=30`、`nmv2-pass-emit submits=1536`；`X1EGpuResets=0`、`X1EGpuRecoveryFailures=0`、`X1EGpuPoisoned=No`、`X1EPresentLatch timeouts=0`、`X1EDpuUnderrunCount=0` |
 
 登录窗口阶段启动检查为 `X1EGpuResets=0`；控制台登录并启动 Photos/Safari/Codex 后，观察到 1 次已自愈的 GPU 抢占超时（`X1EGpuResets=1`、`X1EGpuRecoveryFailures=0`、`X1EGpuPoisoned=No`、`X1EGpuPreempt dead=1 tmo=1`、`X1EPresentLatch timeouts=0`、`X1EDpuUnderrunCount=0`），之后计数保持 1 且无崩溃。已登录会话中的 Photos 图库目视验证与 ASUS Metal 跑分仍待完成。
 

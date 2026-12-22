@@ -82,7 +82,7 @@
 | 蓝牙（WCN7850） | 实测 | 安装 `x1e-bluetool` 替代 stock `BlueTool` 后，控制器 `State: On` 且地址有效，`bluetoothd` 打开 `/dev/cu.BLTH`，BLE/Classic 扫描可发现附近设备 |
 | 睡眠/唤醒、外接显示器 | 待验证 | 不在当前已确认的主路径中 |
 | Apple Account / App Store 登录 | 实测 | 已签名的 `x1e-absentd` 本地 MobileActivation 桥接已进入默认构建；ASUS 上交互式 Apple Account 登录成功并在本机启用查找我的 Mac（2026-12-22）；桥接仍仅限本地、不是 SEP 绕过，App Store 登录也已验证；SEP/OIC 证明仍受限，App Store 可能存在的显示类问题待排查 |
-| USB4 / Thunderbolt、上游新 Metal 前端 | USB4 未验证；Metal 已重建并在 ASUS WindowServer 验证 | 已同步上游 `c0d3d98` 源码（`X1E_USB4=1` 可选、默认关闭）；ASUS GPU bundle 已从合并后的 NativeMetal/Mesa 源码重建，包含 AIR 编译池、pack 缓存、动态 threadgroup 与 A740 blit/UCHE 改动（Photos XR cdhash `e3906cb03e5187afaada0b14c2aa5675c5b150f3`），并在 `26B8125` 由 WindowServer 加载；已登录会话中的 Photos/UI 与跑分验证仍待完成 |
+| USB4 / Thunderbolt、上游新 Metal 前端 | USB4 未验证；Metal 已重建并在 ASUS WindowServer 验证 | 已同步上游 `c0d3d98` 源码（`X1E_USB4=1` 可选、默认关闭）；ASUS GPU bundle 已从合并后的 NativeMetal/Mesa 源码重建，包含 AIR 编译池、pack 缓存、动态 threadgroup 与 A740 blit/UCHE 改动（Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`），并在 `26B8125` 由 WindowServer 加载；已登录会话中的 Photos/UI 与跑分验证仍待完成 |
 
 > [!NOTE]
 > `radio request failed: -19` 出现在系统过早请求打开 Wi‑Fi、`en0` 尚未注册时。驱动随后会进入 stage 4，实际 Wi‑Fi 扫描和关联已验证可用；该日志表示首次启动竞态，不是硬件失败。
@@ -127,7 +127,7 @@ Yoga Slim 7x 的历史成绩与优化记录保留在 [benchmarks](docs/zh-CN/ben
 
 ## 联想上游同步
 
-本分支已合入上游 `c0d3d98` 的更新，包括 SnapI2CHID 锁顺序修复、Photos XR/EDR 与 Metal 提交顺序修复、Hexagon NPU/CDSP 实验代码和[三语 NPU 文档](docs/zh-CN/npu.md)，以及按需 Dynamic Island 工具；同时带来可选的 3 口 USB4/雷电 4 驱动（`X1E_USB4=1`，启动参数 `x1e-usb4=7`）、圆角窗口工具以及 Metal AIR 编译池/磁盘 pack 缓存/A740 blit 改动。ASUS 内核 KC 已在真机启动验证（SHA-256 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`；当前含内置 DMIC 修复的 ASUS 构建为 `b38aaee9b7ecc67fd1478f1015074dc1eb3b37123cecf481461aa628e4bc171f`）。USB4 尚未在 ASUS 验证；上游新 Metal 前端功能已从合并后的 NativeMetal/Mesa 源码重建进 ASUS GPU bundle（Photos XR cdhash `e3906cb03e5187afaada0b14c2aa5675c5b150f3`），并在 `26B8125` 由 WindowServer 加载；已登录会话中的 Photos/UI 验证与 ASUS 跑分仍待完成。动态岛和 NPU 的 Yoga 实测结论不能直接视为 ASUS 结果，仍需在本机单独验证。由于 ASUS 已使用 `0043`–`0046` 补丁编号，上游 `dev-no-assertions` 补丁按顺序重编号为 `0047-x1e-dev-no-assertions.patch`。
+本分支已合入上游 `c0d3d98` 的更新，包括 SnapI2CHID 锁顺序修复、Photos XR/EDR 与 Metal 提交顺序修复、Hexagon NPU/CDSP 实验代码和[三语 NPU 文档](docs/zh-CN/npu.md)，以及按需 Dynamic Island 工具；同时带来可选的 3 口 USB4/雷电 4 驱动（`X1E_USB4=1`，启动参数 `x1e-usb4=7`）、圆角窗口工具以及 Metal AIR 编译池/磁盘 pack 缓存/A740 blit 改动。ASUS 内核 KC 已在真机启动验证（SHA-256 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`；当前含内置 DMIC 修复的 ASUS 构建为 `b38aaee9b7ecc67fd1478f1015074dc1eb3b37123cecf481461aa628e4bc171f`）。USB4 尚未在 ASUS 验证；上游新 Metal 前端功能已从合并后的 NativeMetal/Mesa 源码重建进 ASUS GPU bundle（Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`），并在 `26B8125` 由 WindowServer 加载；已登录会话中的 Photos/UI 验证与 ASUS 跑分仍待完成。动态岛和 NPU 的 Yoga 实测结论不能直接视为 ASUS 结果，仍需在本机单独验证。由于 ASUS 已使用 `0043`–`0046` 补丁编号，上游 `dev-no-assertions` 补丁按顺序重编号为 `0047-x1e-dev-no-assertions.patch`。
 
 ## 原仓库与致谢
 

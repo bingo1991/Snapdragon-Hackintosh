@@ -218,7 +218,7 @@ python3 tools/add-gpu-bundle-trustcache.py \
 sudo tools/apfs-repair-cloneinfo.py /dev/nvme0n1p19 --repair
 ```
 
-`build-bundle-linux.py` 从合并后的 NativeMetal 源码树重新生成 AIR/PM4/frontend 源码并用 Linux clang 编译；`--photos-xr` 会应用按 ASUS `&BGA/&RhA` 表面路径适配的重新生成的 Photos Color XR 补丁。补丁固定生成前端的 SHA-256 `25ded6d7ea6b28296e1bf45d3e6fafa74a7fcee170bf9cd3af60f0c3de6da921`，输入不一致时直接失败。该模式仅对 macOS 27.2 `26B8125` 和 macOS 27.3 `26C60` 的系统照片/WindowServer 生效，其他构建自动走原路径。重建 bundle 前需刷新 NativeMetal（`f884d7e` + 当前 v59/compat 补丁）与 Mesa（`85fda3b` + 当前 ir3 补丁），并重编 Mesa 静态库。2026-12-23 ASUS 构建得到 Photos XR cdhash `e3906cb03e5187afaada0b14c2aa5675c5b150f3`（二进制 SHA-256 `6a7a2d9f47e16aa906d95866025e76ec8bdb2518bcd75f5b662eeb94f0ebc954`）与 trustcache SHA-256 `a6263990506e4f024d43c104a7c64021caf10e3e8aec098f4fe948402a5caa4f`；WindowServer 已在启动时加载且 GPU 重置为 0。
+`build-bundle-linux.py` 从合并后的 NativeMetal 源码树重新生成 AIR/PM4/frontend 源码，通过 `deps/native-metal/tooling` 的 cargo + `llvm-objcopy` PAC 重命名重建 arm64e `native-metal-v2-ffi` Rust 静态库，并用 Linux clang 编译 C/C++/ObjC++ 单元；`--photos-xr` 会应用按 ASUS `&BGA/&RhA` 表面路径适配的重新生成的 Photos Color XR 补丁。补丁固定生成前端的 SHA-256 `77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d`，输入不一致时直接失败。该模式仅对 macOS 27.2 `26B8125` 和 macOS 27.3 `26C60` 的系统照片/WindowServer 生效，其他构建自动走原路径。重建 bundle 前需刷新 NativeMetal（`f884d7e` + 当前 v59/compat 补丁）与 Mesa（`85fda3b` + 当前 ir3 补丁），并重编 Mesa 静态库。2026-12-23 ASUS 天气深度 mip 构建得到 Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`（二进制 SHA-256 `cecf488d1f0ffa00981ffd1b61a5d85f2c45c3e13476baf824d53e96582cc294`）与 trustcache SHA-256 `e670211cdafbc593be9abc9e0311c65620868ace4e8a432916eb85e6455135ac`；上一版前端构建已由 WindowServer 在启动时加载且 GPU 重置为 0，而天气构建的探针/启动验证在主机失联后仍待完成。
 
 安装前先备份 p19 的旧插件和 `build/efi/kc-x1e.macho.trustcache`。确认 `.trustcache.new` 保留全部旧模块并只新增新插件的 CDHash 后，再用它替换 `build/efi/kc-x1e.macho.trustcache` 并部署 ESP；不要把旧插件备份留在 ESP。`NativeAdrenoMetalV2.bundle` 安装到 Data 卷的 `/Library/GPUBundles/`，`XnuCpuMetal.bundle` 也要作为 CPU 回退与 GPU 引导依赖保持在位。
 
@@ -367,7 +367,7 @@ sudo /usr/local/libexec/x1e-enable-remote.sh
 
 - **Apple Account / App Store 登录**：已签名的本地 MobileActivation 桥接（`x1e-absentd`，通过 `k27-deny-exec` 安装）已进入默认构建，可使 `mobileactivationd` 保持运行；ASUS 已于 2026-12-22 实测交互式 Apple Account 登录成功并在本机启用查找我的 Mac（见 ASUS 状态说明）。桥接对 BAA/DCRT/UCRT/证明请求返回干净的本地错误，不是 SEP 绕过；App Store 登录也已验证（可能存在界面显示类 bug，待排查），依赖 SEP/OIC 的高级激活锁/丢失模式证明仍不完整。
 - **USB4 / 雷电 4**：已合并的上游驱动为可选功能（`X1E_USB4=1` 构建、`x1e-usb4=7` 启动参数），尚未在 ASUS 硬件验证。
-- **上游新 Metal 前端功能**：AIR 编译池、磁盘 pack 缓存、动态 threadgroup 特化与 A740 blit/UCHE 改动已从合并后的 NativeMetal/Mesa 源码重建进 ASUS Linux GPU bundle（Photos XR cdhash `e3906cb03e5187afaada0b14c2aa5675c5b150f3`），并在 `26B8125` 上由 WindowServer 加载；已登录会话中的 Photos 图库/UI 验证与 ASUS 性能跑分仍待完成。
+- **上游新 Metal 前端功能**：AIR 编译池、磁盘 pack 缓存、动态 threadgroup 特化与 A740 blit/UCHE 改动已从合并后的 NativeMetal/Mesa 源码重建进 ASUS Linux GPU bundle（Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`），并在 `26B8125` 上由 WindowServer 加载；天气深度 mip 重建加入 TILE6_3 深度/模板 mip 支持；已登录会话中的 Photos 图库/UI 验证、天气启动与 ASUS 性能跑分仍待完成。
 
 ## 11. 恢复与排错
 
