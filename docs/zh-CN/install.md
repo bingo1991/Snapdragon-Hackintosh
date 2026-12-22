@@ -363,9 +363,9 @@ ASUS 必须安装 `x1e-bluetool` 替代服务：stock `BlueTool` 会让控制器
 sudo /usr/local/libexec/x1e-enable-remote.sh
 ```
 
-### 暂缓 / 默认构建未包含
+### 已知限制 / 尚未在默认构建验证
 
-- **Apple Account / App Store 登录**：暂缓；当前版本未包含未合并的 `fix/apple-account-activation` 分支，SEP/OIC 限制仍在。
+- **Apple Account / App Store 登录**：已签名的本地 MobileActivation 桥接（`x1e-absentd`，通过 `k27-deny-exec` 安装）已进入默认构建，可使 `mobileactivationd` 保持运行；它只提供本地 MobileActivation 状态，不是 SEP/激活绕过。实际 Apple Account / App Store 登录仍走苹果正常服务器路径，尚未在 ASUS 上重新完成交互式登录验证，SEP/OIC 限制仍在。
 - **USB4 / 雷电 4**：已合并的上游驱动为可选功能（`X1E_USB4=1` 构建、`x1e-usb4=7` 启动参数），尚未在 ASUS 硬件验证。
 - **上游新 Metal 前端功能**：AIR 编译池、磁盘 pack 缓存与 A740 blit 改动已合入源码，但尚未在 ASUS Linux GPU bundle 中重建/验证；当前仍固定使用 v59 前端 + Photos XR 补丁。
 

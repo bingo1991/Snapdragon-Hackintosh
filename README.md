@@ -81,7 +81,7 @@
 | WorkBuddy、天气等应用 | 待回归 | Photos 与壁纸链路已通过；其余第三方/系统应用需逐项复核 |
 | 蓝牙（WCN7850） | 实测 | 安装 `x1e-bluetool` 替代 stock `BlueTool` 后，控制器 `State: On` 且地址有效，`bluetoothd` 打开 `/dev/cu.BLTH`，BLE/Classic 扫描可发现附近设备 |
 | 睡眠/唤醒、外接显示器 | 待验证 | 不在当前已确认的主路径中 |
-| Apple Account / App Store 登录 | 暂缓 | 当前版本未包含未合并的 `fix/apple-account-activation`；SEP/OIC 限制仍在，暂不作为支持项 |
+| Apple Account / App Store 登录 | 本地桥接实测；登录待验证 | 已签名的 `x1e-absentd` 本地 MobileActivation 桥接已进入默认构建（`mobileactivationd` 保持运行）；仅为本地状态桥接，不是 SEP/激活绕过，实际交互式登录尚未重新验证，SEP/OIC 限制仍在 |
 | USB4 / Thunderbolt、上游新 Metal 前端 | 未在 ASUS 验证 | 已同步上游 `c0d3d98` 源码（`X1E_USB4=1` 可选、默认关闭）；ASUS GPU bundle 仍基于固定 v59 前端 + Photos XR，新 AIR 编译池/缓存/A740 blit 尚未重建验证 |
 
 > [!NOTE]

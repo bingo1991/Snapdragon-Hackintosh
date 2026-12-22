@@ -147,7 +147,7 @@ killall Dock Finder iconservicesagent
   - [ ] Adreno GMU 有效上限为预期档位
   - [ ] GPU compute boost 会升到目标 OPP
 
-Apple ID 当前仍受 SEP/OIC 限制，属于已知阻塞，不作为本次硬件回归的失败项；但仍建议保留验证报告中的 Apple Account 部分。
+已安装签名的本地 MobileActivation 桥接（`x1e-absentd`），可让 `mobileactivationd` 正常启动；但它不是 SEP/激活绕过，实际 Apple Account 交互式登录仍需用户验证，SEP/OIC 限制仍在。不要仅凭桥接运行就判登录 PASS；请保留验证报告中的 Apple Account 日志。
 
 ## 最终交付
 
