@@ -868,7 +868,8 @@ private:
     uint64_t fLayerShape;             // bring-up: the layers of the last swap, logged when they change
     uint64_t fLastLit, fLastCenter;   // bring-up: lit pixels and centre pixel of the last frame shown
     uint64_t fTicks, fDropped, fReported;   // swap_begin_gated runs, swaps dropped, fSubmitted + fFrames + fDropped + fStalled at the last report
-    uint64_t fWaitFailures;                 // diagnostic: swap_wait calls that failed (WindowServer's display readiness)
+    uint64_t fWaitErrors;                   // diagnostic: real swap_wait errors (not kIOReturnBusy)
+    uint64_t fWaitPending;                  // diagnostic: Busy on a still-pending swap / present latch
     uint64_t fWaitReleased;                 // swap_wait calls answered for the swap on screen (swap_wait)
     uint64_t fWaitNonBlock, fWaitLatchReleased, fWaitLatchHeld;   // F0-1b: non-blocking swap_wait; answered done / busy only because of the latch
     uint64_t fCopies, fCopyNs, fCopyMaxNs;  // diagnostic: copySurface runs and their time since the last report
@@ -6058,9 +6059,10 @@ IOReturn XnuDisplay::swap_wait(IOMobileFramebufferUserClient *client, unsigned i
         fWaitBusy++;
     if (timeout == 0)
         fWaitNonBlock++;
+    bool onScreen = false;
     if (result == kIOReturnBusy && timeout == 0) {
-        const bool onScreen = swapID == at<uint32_t>(this, kOnScreenSwapID) ||
-                              (!at<IOMFBSwapIORequest *>(this, kCurrentSwap) && !at<IOMFBSwapIORequest *>(this, kSwapQueueFirst));
+        onScreen = swapID == at<uint32_t>(this, kOnScreenSwapID) ||
+                   (!at<IOMFBSwapIORequest *>(this, kCurrentSwap) && !at<IOMFBSwapIORequest *>(this, kSwapQueueFirst));
         if (onScreen) {
             fWaitReleased++;
             return kIOReturnSuccess;
@@ -6074,11 +6076,25 @@ IOReturn XnuDisplay::swap_wait(IOMobileFramebufferUserClient *client, unsigned i
             fWaitLatchHeld++;
         }
     }
-    if (result != kIOReturnSuccess && (++fWaitFailures <= 20 || fWaitFailures % 1000 == 0))
-        IOLog("XnuDisplay: swap_wait(%u, 0x%x, %u) = 0x%x (%llu failures): onScreen %u power %u/%u powered %u started 0x%x current %p queue %p\n",
-              swapID, options, timeout, result, fWaitFailures, at<uint32_t>(this, kOnScreenSwapID), at<uint32_t>(this, kSystemPowerState),
-              at<uint32_t>(this, kAPIPowerState), at<uint32_t>(this, kHardwarePowered), at<uint8_t>(this, kHardwareStarted),
-              at<IOMFBSwapIORequest *>(this, kCurrentSwap), at<IOMFBSwapIORequest *>(this, kSwapQueueFirst));
+    if (result == kIOReturnBusy) {
+        // A non-blocking poll of an in-flight swap, or the present latch in
+        // gX1ESwapWaitRelease=0 mode, normally answers Busy. Keep it separate
+        // from real IOReturn errors instead of spamming "failures".
+        fWaitPending++;
+        if (fWaitPending <= 5 || fWaitPending % 10000 == 0)
+            IOLog("XnuDisplay: swap_wait(%u, 0x%x, %u) pending 0x%x (%llu pending): onScreen %u (id %u) latch %u power %u/%u powered %u started 0x%x current %p queue %p\n",
+                  swapID, options, timeout, result, fWaitPending, onScreen ? 1u : 0u, at<uint32_t>(this, kOnScreenSwapID),
+                  fLatchPending ? 1u : 0u, at<uint32_t>(this, kSystemPowerState), at<uint32_t>(this, kAPIPowerState),
+                  at<uint32_t>(this, kHardwarePowered), at<uint8_t>(this, kHardwareStarted),
+                  at<IOMFBSwapIORequest *>(this, kCurrentSwap), at<IOMFBSwapIORequest *>(this, kSwapQueueFirst));
+    } else if (result != kIOReturnSuccess) {
+        if (++fWaitErrors <= 20 || fWaitErrors % 1000 == 0)
+            IOLog("XnuDisplay: swap_wait(%u, 0x%x, %u) = 0x%x (%llu errors): onScreen %u (id %u) latch %u power %u/%u powered %u started 0x%x current %p queue %p\n",
+                  swapID, options, timeout, result, fWaitErrors, onScreen ? 1u : 0u, at<uint32_t>(this, kOnScreenSwapID),
+                  fLatchPending ? 1u : 0u, at<uint32_t>(this, kSystemPowerState), at<uint32_t>(this, kAPIPowerState),
+                  at<uint32_t>(this, kHardwarePowered), at<uint8_t>(this, kHardwareStarted),
+                  at<IOMFBSwapIORequest *>(this, kCurrentSwap), at<IOMFBSwapIORequest *>(this, kSwapQueueFirst));
+    }
     return result;
 }
 
@@ -7763,9 +7779,9 @@ void XnuDisplay::publishDpuDiagProperties_gated()
                  gX1EPresentLatch, fLatchDone, fLatchHist[1], fLatchHist[2], fLatchHist[3],
                  fLatchMaxTicks, fLatchTimeouts, fLatchNoFlip, fLatchPending ? 1 : 0, fGpuFrameSkips, fGpuLateWork);
         setProperty("X1EPresentLatch", lb);
-        snprintf(lb, sizeof(lb), "release=%d calls=%llu nonblock=%llu busy=%llu released=%llu latchReleased=%llu latchHeld=%llu relbuf=%llu",
+        snprintf(lb, sizeof(lb), "release=%d calls=%llu nonblock=%llu busy=%llu released=%llu latchReleased=%llu latchHeld=%llu pending=%llu errors=%llu relbuf=%llu",
                  gX1ESwapWaitRelease, fWaitCalls, fWaitNonBlock, fWaitBusy, fWaitReleased,
-                 fWaitLatchReleased, fWaitLatchHeld, fRelbufSent);
+                 fWaitLatchReleased, fWaitLatchHeld, fWaitPending, fWaitErrors, fRelbufSent);
         setProperty("X1ESwapWait", lb);
         setProperty("X1ERelbufInfoSent", fRelbufSent, 64);
         snprintf(lb, sizeof(lb), "on=%d hits=%llu misses=%llu saved=%llu",

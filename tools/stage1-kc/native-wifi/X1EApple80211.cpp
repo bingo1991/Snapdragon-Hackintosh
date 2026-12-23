@@ -40,6 +40,7 @@ extern "C" {
 #include "WifiScan.h"
 #include "WifiScanResult.h"
 #include "WifiScanPolicy.h"
+#include "WifiDriverAvailability.h"
 #include "X1EWifiEthernet.h"
 #include "X1EWifiAwdl.h"
 
@@ -49,6 +50,8 @@ static_assert(SHENG_WIFI_SCAN_FREQUENCIES == NW_WIFI_SCAN_FREQUENCIES_MAX, "the 
 extern "C" void x1e_wifi_wake(void);
 extern "C" void x1e_wifi_log(const char *line);
 extern "C" void x1e_wifi_en0_link(int up);
+extern "C" int proc_selfpid(void);
+extern "C" void proc_selfname(char *buf, int size);
 // IOKit's private event post (com.apple.kpi.unsupported): kev_msg_post refuses Apple's vendor code.
 extern "C" int x1e_kev_post(struct kev_msg *) __asm__("_kev_post_msg");
 
@@ -146,7 +149,8 @@ constexpr uint32_t kChanWidth160 = 0x0800u;
 constexpr uint32_t kChanBand6Ghz = 0x2000u;
 bool gAssocModern;
 bool gJoinPending;
-bool gDriverAvailablePosted;
+x1e_wifi_avail::State gDriverAvail;
+IOSimpleLock *gDriverAvailLock;
 unsigned gScanCursor, gScanning, gResultsShown;
 bool gScanAirPending;       // the pending completion belongs to an on-air scan request
 uint64_t gScanAirStartMs;
@@ -246,6 +250,48 @@ int post_event(uint32_t code, const void *payload, size_t length)
     if (code != kEvScanDone || error)
         log("a80211: event %u (%u bytes) -> %d\n", code, static_cast<unsigned>(length), error);
     return error;
+}
+
+// DRIVER_AVAILABLE (event 55) must follow airportd adoption, not merely the
+// radio worker's first successful scan: on one boot the worker announced
+// availability before airportd had opened en0's user client, the event had no
+// receiver, and the old one-shot guard suppressed the kCardCaps replay.
+void postDriverAvailable(bool force, const char *why)
+{
+    if (!gDriverAvailLock)
+        return;
+    IOInterruptState ist = IOSimpleLockLockDisableInterrupt(gDriverAvailLock);
+    const bool post = x1e_wifi_avail::shouldPost(gDriverAvail, gPower, force);
+    const int availability = x1e_wifi_avail::availability(gDriverAvail, gPower);
+    IOSimpleLockUnlockEnableInterrupt(gDriverAvailLock, ist);
+    if (!post)
+        return;
+    driver_availability_event ev{};
+    ev.available = static_cast<uint32_t>(availability);
+    post_event(kEvDriverAvailable, &ev, sizeof ev);
+    log("a80211: driver %savailable (%s)\n", availability ? "" : "not ", why ? why : "state change");
+}
+
+void noteAirportdAdoption()
+{
+    char caller[32] = {};
+    proc_selfname(caller, sizeof caller);
+    if (strcmp(caller, "airportd") != 0 || !gDriverAvailLock)
+        return;
+    const int pid = proc_selfpid();
+    IOInterruptState ist = IOSimpleLockLockDisableInterrupt(gDriverAvailLock);
+    const bool adopted = x1e_wifi_avail::adopt(gDriverAvail, pid);
+    bool post = x1e_wifi_avail::shouldPost(gDriverAvail, gPower, adopted);
+    const int availability = x1e_wifi_avail::availability(gDriverAvail, gPower);
+    IOSimpleLockUnlockEnableInterrupt(gDriverAvailLock, ist);
+    if (adopted)
+        log("a80211: airportd pid %d adopted en0\n", pid);
+    if (!post)
+        return;
+    driver_availability_event ev{};
+    ev.available = static_cast<uint32_t>(availability);
+    post_event(kEvDriverAvailable, &ev, sizeof ev);
+    log("a80211: driver %savailable (%s)\n", availability ? "" : "not ", adopted ? "airportd adoption" : "airportd state change");
 }
 void post_link(bool up)
 {
@@ -921,6 +967,11 @@ int apple80211(bool set, apple80211req &rq)
     nw_wifi_status st;
     visible_status(st);
     const int type = rq.req_type;
+    // airportd queries kCardCaps/kPower after opening en0's user client.
+    // A new airportd PID needs a forced DRIVER_AVAILABLE replay because its
+    // device node starts unavailable.
+    if (!set && (type == kCardCaps || type == kPower))
+        noteAirportdAdoption();
     struct OutBuf {
         union { uint8_t raw[5120]; channels_list chans; scan_result res; };   // the largest answer is 4824 bytes
         nw_wifi_channel hw_chans[NW_WIFI_CHANNELS_MAX];
@@ -959,6 +1010,7 @@ int apple80211(bool set, apple80211req &rq)
                 gLinkSuppressed = false;
             }
             gPower = on;
+            postDriverAvailable(false, on ? "power on" : "power off");
             nw_wifi_power(on);
             x1e_wifi_awdl_radio_power(on ? 1 : 0);
             x1e_wifi_wake();
@@ -1027,11 +1079,6 @@ int apple80211(bool set, apple80211req &rq)
             static const unsigned kExtraCaps[] = {1, 12, 13, 15, 48, 75};
             for (const unsigned bit : kExtraCaps)
                 out.raw[bit / 8] |= static_cast<uint8_t>(1u << (bit % 8));
-        }
-        if (!__atomic_exchange_n(&gDriverAvailablePosted, true, __ATOMIC_ACQ_REL)) {
-            driver_availability_event ev{};
-            ev.available = 1;
-            post_event(kEvDriverAvailable, &ev, sizeof ev);
         }
         return answer_bytes(rq, out.raw, kCardCapsBytes);
     case kPhyMode: { // {version, supported, active}: 0x2 a, 0x4 b, 0x8 g, 0x10 n, 0x80 ac, 0x100 ax (W8)
@@ -1171,16 +1218,25 @@ SYSCTL_OID_MANUAL(_debug, OID_AUTO, x1e_wifi_a80211_log, CTLTYPE_OPAQUE | CTLFLA
 
 extern "C" void x1e_a80211_driver_available(void)
 {
-    driver_availability_event ev{};
-    ev.available = 1;
-    __atomic_store_n(&gDriverAvailablePosted, true, __ATOMIC_RELEASE);
-    post_event(kEvDriverAvailable, &ev, sizeof ev);
+    if (!gDriverAvailLock)
+        return;
+    IOInterruptState ist = IOSimpleLockLockDisableInterrupt(gDriverAvailLock);
+    gDriverAvail.radioUsable = true;
+    IOSimpleLockUnlockEnableInterrupt(gDriverAvailLock, ist);
+    postDriverAvailable(false, "radio usable");
 }
 
 extern "C" void x1e_a80211_init(void)
 {
     gRing = static_cast<char *>(IOMallocData(kRingBytes));
     gRingLock = IOSimpleLockAlloc();
+    if (!gDriverAvailLock)
+        gDriverAvailLock = IOSimpleLockAlloc();
+    if (gDriverAvailLock) {
+        IOInterruptState ist = IOSimpleLockLockDisableInterrupt(gDriverAvailLock);
+        gDriverAvail = x1e_wifi_avail::State{};
+        IOSimpleLockUnlockEnableInterrupt(gDriverAvailLock, ist);
+    }
     sysctl_register_oid(&sysctl__debug_x1e_wifi_a80211_log);
     PE_parse_boot_argn("x1e-wifi-aj", &gMode, sizeof gMode);
     log("a80211: Apple80211 requests served on en0; board join mode x1e-wifi-aj=%u\n", gMode);
