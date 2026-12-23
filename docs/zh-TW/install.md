@@ -364,7 +364,7 @@ sudo /usr/local/libexec/x1e-enable-remote.sh
 ### 已知限制 / 尚未在預設建置驗證
 
 - **Apple Account / App Store 登入**：已簽章的本機 MobileActivation 橋接（`x1e-absentd`，透過 `k27-deny-exec` 安裝）已進入預設建置，可使 `mobileactivationd` 保持執行；ASUS 已於 2026-12-22 實測互動式 Apple Account 登入成功並在本機啟用尋找我的 Mac（見 ASUS 狀態說明）。橋接對 BAA/DCRT/UCRT/證明請求回傳乾淨的本機錯誤，不是 SEP 繞過；App Store 登入也已驗證（可能有顯示/UI 類 bug，待排查），依賴 SEP/OIC 的進階啟用鎖/遺失模式證明仍不完整。
-- **USB4 / Thunderbolt 4**：已合併的上游驅動為可選功能（`X1E_USB4=1` 建置、`x1e-usb4=7` 開機參數），尚未在 ASUS 硬體驗證。
+- **USB4 / Thunderbolt 4**：上游第二階段已合併並適配 ASUS 兩個 USB-C 埠（Port 0/1）。以 `X1E_USB4=1` 建置；ASUS legacy 27.2 設定現在可建置，驅動預設惰性載入（`X1EUsb4RawMask=0`）。USB4 使用可選 `macos-usb4` 選單項（`x1e-usb4=3`，955/1000 位元組）；真實 USB4 儲存/DP/Thunderbolt 硬體驗證仍待完成。Yoga legacy 仍要求 26C60 設定。
 - **上游新 Metal 前端功能**：AIR 編譯池、磁碟 pack 快取、動態 threadgroup 特化與 A740 blit/UCHE 改動已從合併後的 NativeMetal/Mesa 原始碼重建進 ASUS Linux GPU bundle（Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`），並在 `26B8125` 上由 WindowServer 載入；天氣深度 mip 重建加入 TILE6_3 深度/模板 mip 支援，5 級探針通過且天氣可正常啟動；已登入工作階段中的 Photos 圖庫/UI 驗證與 ASUS 效能跑分仍待完成。
 
 ## 11. 還原與疑難排解
