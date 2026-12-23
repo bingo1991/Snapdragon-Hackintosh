@@ -25,12 +25,13 @@
   - Candidate future driver work: make `X1EWifi` / `X1EApple80211` expose driver-ready/power-on state before airportd's first auto-join window, or confirm why auto-join reports `DriverUnavailable` while manual scans succeed; not changed in this pass.
 - [ ] **Weather location / CoreLocation**: Weather logs `locationAuthorization=denied` (grant Location permission in TCC first); upstream sqlsec issue #77 still has no fix (`@WifiFlow usableAps=0` -> `nofix`, `locationd` PAC crash). Hold; do not modify locationd/native Wi-Fi without an upstream fix.
 - [ ] **MTLBinaryArchive / renderbox precondition**: upstream NativeMetal main still returns `unsupported`; non-fatal after Weather texture fix.
-- [ ] **Photos gallery visual validation**: requires visual check on logged-in desktop; logs show active `nmv2` rendering, no crash.
+- [ ] **Photos gallery visual validation**: logged in and launched `Photos` (PID 7120) on `26B8125` with no crash and no `nmv2` errors; only the visual thumbnail check remains manual.
 - [ ] **Mission Control widget flicker / Liquid Glass residue**: requires manual gesture and visual verification.
 - [ ] **App Store display/UI anomaly**: lacks screenshot/reproduction details.
 - [ ] **Restored app-window login flash**: user chose to keep TAL restoration; not actionable without changing that choice.
-- [ ] **GPU preemption timeout**: one self-recovered timeout observed at login (`X1EGpuResets=1`, `X1EGpuPreempt dead=1 tmo=1`); no recurrence, keep monitoring.
-- [ ] **Shutdown stall / Wi-Fi reconnect / IONVRAMController / EC-fan / USB4-DP / FaceTime**: not yet root-caused or require hardware/manual validation.
+- [ ] **GPU preemption timeout**: current Weather-bundle boot through 09:16 has `X1EGpuResets=0`, `X1EGpuPreempt mode=3 active=1 dead=0 tmo=0` (previous boot with old bundle had one self-recovered timeout; no recurrence).
+- [x] **FaceTime launch/camera selection**: `open -a FaceTime` at 09:17 stays running (PID 7025), selects `x1e-ov02c10-front` via AVCaptureDALDevice, no crash report; actual Apple ID call/sign-in still requires interactive test.
+- [ ] **Shutdown stall / Wi-Fi reconnect / IONVRAMController / EC-fan / USB4-DP**: not yet root-caused or require hardware/manual validation; kernel-side changes need an Ubuntu rebuild + reboot.
 
 ## Verification commands
 
