@@ -74,7 +74,7 @@ enum {
 };
 enum { kScanTypeCached = 3 };   // the scan request's type: the held results, read at once
 enum { kEvPowerChanged = 1, kEvSsidChanged = 2, kEvBssidChanged = 3, kEvLinkChanged = 4, kEvAssocDone = 9, kEvScanDone = 10,
-       kEvDriverAvailable = 55 };
+       kEvScanCacheUpdated = 15, kEvDriverAvailable = 55 };
 enum { kAssocPending = 0, kAssocOk = 1, kAssocFailed = 2, kAssocTimeout = 9, kAssocBadKey = 21 };
 
 // The association-done event: ten 52-byte AP records, then the result at 0x214 and its validity at 0x218.
@@ -148,6 +148,11 @@ bool gAssocModern;
 bool gJoinPending;
 bool gDriverAvailablePosted;
 unsigned gScanCursor, gScanning, gResultsShown;
+bool gScanAirPending;       // the pending completion belongs to an on-air scan request
+uint64_t gScanAirStartMs;
+uint32_t gScanAirBaseline;  // nw_wifi_stats.scans when the on-air scan was queued
+uint32_t gScanAirFreqs;
+uint32_t gScanAirMhz[SHENG_WIFI_SCAN_FREQUENCIES];
 sheng_wifi_air gAir;
 uint64_t gLinkUpMs;
 thread_call_t gCachedScan;
@@ -748,6 +753,8 @@ int scan(apple80211req &rq, uint8_t *raw, nw_wifi_channel *hw_chans, const nw_wi
     // A cached scan must return the held results immediately even when the cache is
     // empty; falling through to an all-channel on-air scan stalls early-boot auto-join.
     if (scanType == kScanTypeCached) {
+        if (!__atomic_load_n(&gScanning, __ATOMIC_ACQUIRE))
+            gScanAirPending = false;
         gScanCursor = 0;
         gResultsShown = 24;
         return 0;
@@ -778,6 +785,8 @@ int scan(apple80211req &rq, uint8_t *raw, nw_wifi_channel *hw_chans, const nw_wi
         static unsigned answered;
         if (++answered <= 8 || answered % 64 == 0)
             log("a80211: scan %u answered from the held networks (awdl=%#x)\n", answered, awdlCoex);
+        if (!__atomic_load_n(&gScanning, __ATOMIC_ACQUIRE))
+            gScanAirPending = false;
         gScanning = 1;
         gScanCursor = 0;
         gResultsShown = 24;
@@ -809,17 +818,24 @@ int scan(apple80211req &rq, uint8_t *raw, nw_wifi_channel *hw_chans, const nw_wi
     gScanCursor = 0;
     static unsigned airScans;
     gResultsShown = link == ShengWifiLinkNone && airScans++ < 3 ? 0 : 24;   // the ring buffer is small
+    if (!merged) {
+        gScanAirPending = true;
+        gScanAirStartMs = now;
+        gScanAirBaseline = nw_wifi_stats.scans;
+        gScanAirFreqs = frequencies;
+        for (uint32_t i = 0; i < frequencies; ++i)
+            gScanAirMhz[i] = mhz[i];
+    }
     const int result = nw_wifi_scan_frequencies(ssid && ssidLength && ssidLength <= 32 ? ssid : nullptr,
                                                 ssid && ssidLength <= 32 ? ssidLength : 0, frequencies ? mhz : nullptr, frequencies);
     if (result) {
+        if (!merged)
+            gScanAirPending = false;
         __atomic_store_n(&gScanning, 0u, __ATOMIC_RELEASE);
         return ENETDOWN;
     }
-    if (!merged) {
-        sheng_wifi_air_mark(&gAir, mhz, frequencies, now);
-        if (link == ShengWifiLinkNone)
-            __atomic_store_n(&gLastUnassocAirScanMs, now, __ATOMIC_RELAXED);
-    }
+    if (!merged && link == ShengWifiLinkNone)
+        __atomic_store_n(&gLastUnassocAirScanMs, now, __ATOMIC_RELAXED);
     x1e_wifi_wake();
     return 0;
 }
@@ -1206,9 +1222,34 @@ extern "C" void x1e_a80211_board_join_started(bool keyed)
 
 extern "C" void x1e_a80211_scan_done(void)
 {
+    const uint32_t scans = nw_wifi_stats.scans;
+    const bool completed = gScanAirPending && scans != gScanAirBaseline;
+    gScanAirPending = false;
     __atomic_store_n(&gScanning, 0u, __ATOMIC_RELEASE);
     gScanCursor = 0;
+    bool cacheUpdated = false;
+    if (completed) {
+        const uint64_t now = continuous_ms();
+        // Coverage is credited only after a successful completion, never when the scan was merely queued.
+        sheng_wifi_air_mark(&gAir, gScanAirMhz, gScanAirFreqs, now);
+        if (gPower && !gLinkSuppressed) {
+            uint64_t elapsed = now >= gScanAirStartMs ? now - gScanAirStartMs : 0;
+            if (elapsed > 12000)
+                elapsed = 12000;
+            const uint32_t freshMs = static_cast<uint32_t>(elapsed + 1500);
+            nw_bss_info b;
+            for (int i = 0, n = nw_wifi_bss_count(); i < n; ++i)
+                if (!nw_wifi_bss_get(i, &b) && b.age_ms <= freshMs) {
+                    cacheUpdated = true;
+                    break;
+                }
+        }
+    }
     post_event(kEvScanDone, nullptr, 0);
+    // macOS 27 airportd handles event 15 (SCAN_CACHE_UPDATED) separately and tells locationd to
+    // re-read the scan cache. Without it CoreLocation sees scan counts but never usable APs.
+    if (cacheUpdated)
+        post_event(kEvScanCacheUpdated, nullptr, 0);
 }
 
 extern "C" void x1e_a80211_connect_done(int result)
