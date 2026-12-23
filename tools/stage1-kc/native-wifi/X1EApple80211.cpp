@@ -156,6 +156,7 @@ uint32_t gScanAirMhz[SHENG_WIFI_SCAN_FREQUENCIES];
 sheng_wifi_air gAir;
 uint64_t gLinkUpMs;
 thread_call_t gCachedScan;
+thread_call_t gCacheUpdatedCall;
 uint32_t gLogged[256 / 32];
 unsigned gRequests;
 
@@ -341,6 +342,13 @@ void cached_scan_done(thread_call_param_t, thread_call_param_t)
     __atomic_store_n(&gScanning, 0u, __ATOMIC_RELEASE);
     gScanCursor = 0;
     post_event(kEvScanDone, nullptr, 0);
+}
+
+// airportd reads scan results after kEvScanDone and only then refreshes its CoreWLAN scan
+// cache; posting event 15 immediately lets locationd query the stale cache first.
+void cache_updated_event(thread_call_param_t, thread_call_param_t)
+{
+    post_event(kEvScanCacheUpdated, nullptr, 0);
 }
 
 // ---- Apple80211 structures
@@ -1248,8 +1256,17 @@ extern "C" void x1e_a80211_scan_done(void)
     post_event(kEvScanDone, nullptr, 0);
     // macOS 27 airportd handles event 15 (SCAN_CACHE_UPDATED) separately and tells locationd to
     // re-read the scan cache. Without it CoreLocation sees scan counts but never usable APs.
-    if (cacheUpdated)
-        post_event(kEvScanCacheUpdated, nullptr, 0);
+    if (cacheUpdated) {
+        if (!gCacheUpdatedCall)
+            gCacheUpdatedCall = thread_call_allocate(cache_updated_event, nullptr);
+        if (gCacheUpdatedCall) {
+            uint64_t at;
+            clock_interval_to_deadline(100u, kMillisecondScale, &at);
+            thread_call_enter_delayed(gCacheUpdatedCall, at);
+        } else {
+            post_event(kEvScanCacheUpdated, nullptr, 0);
+        }
+    }
 }
 
 extern "C" void x1e_a80211_connect_done(int result)
