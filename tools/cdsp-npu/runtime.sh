@@ -6,7 +6,9 @@ PATH=/usr/bin:/bin:/usr/sbin:/sbin
 cd "$(dirname "$0")/../.."
 out=build/cdsp-npu
 backup=/private/var/db/x1e-npu-runtime.previous
-fw=/private/var/firmware/qcom/x1e80100/LENOVO/83ED
+fw_board=ASUSTeK/vivobook-s15
+[[ -d /private/var/firmware/qcom/x1e80100/$fw_board ]] || fw_board=LENOVO/83ED
+fw="${X1E_CDSP_FW_DIR:-/private/var/firmware/qcom/x1e80100/$fw_board}"
 files=(/usr/local/lib/libcdsprpc.dylib /usr/local/bin/x1e-npud /usr/local/bin/x1e-ane-stat
        /usr/local/libexec/x1e-aned /usr/local/lib/dsp/libx1e_npu_skel.so "$fw/dsp/libx1e_npu_skel.so")
 fail() { echo "$*" >&2; exit 1; }

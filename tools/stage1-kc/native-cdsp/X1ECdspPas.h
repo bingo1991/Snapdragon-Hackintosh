@@ -12,7 +12,8 @@
  *   - RPMh rails: cx.lvl, mxc.lvl, nsp.lvl (protected by X1ERpmhLockGuard)
  *   - Firmware modes:
  *       0 = generic CDSP.HT.2.9.c1-00094 (/private/var/firmware/qcom/x1e80100/generic/{cdsp.mbn,cdsp_dtb.mbn})
- *       1 = LENOVO 83ED 00075          (/private/var/firmware/qcom/x1e80100/LENOVO/83ED/{qccdsp8380.mbn,cdsp_dtbs.elf})
+ *       1 = board CDSP package             (/private/var/firmware/qcom/x1e80100/<board>/{qccdsp8380.mbn,cdsp_dtbs.elf};
+ *                                             LENOVO/83ED 00075 or ASUSTeK/vivobook-s15)
  */
 #pragma once
 
@@ -28,6 +29,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../X1EMachineDefs.h"
 #include "../native-display/X1EPlatformShared.h"
 
 extern "C" {
@@ -92,7 +94,7 @@ static constexpr uint32_t kBitReady     = 1u << 1;
 static constexpr uint32_t kBitHandover  = 1u << 2;
 
 static constexpr const char *kFwGenericDir = "/private/var/firmware/qcom/x1e80100/generic";
-static constexpr const char *kFw83edDir    = "/private/var/firmware/qcom/x1e80100/LENOVO/83ED";
+static constexpr const char *kFwBoardDir   = "/private/var/firmware/qcom/x1e80100/" X1E_FW_BOARD_SUBDIR;
 
 enum Stage : int32_t {
     StIdle     = 0,
@@ -369,8 +371,8 @@ static void getFwPaths(char *dtbPath, size_t dtbCap, char *mainPath, size_t main
 {
     const int mode = __atomic_load_n(&gPas.fwMode, __ATOMIC_ACQUIRE);
     if (mode == 1) {
-        snprintf(dtbPath, dtbCap, "%s/cdsp_dtbs.elf", kFw83edDir);
-        snprintf(mainPath, mainCap, "%s/qccdsp8380.mbn", kFw83edDir);
+        snprintf(dtbPath, dtbCap, "%s/cdsp_dtbs.elf", kFwBoardDir);
+        snprintf(mainPath, mainCap, "%s/qccdsp8380.mbn", kFwBoardDir);
     } else {
         snprintf(dtbPath, dtbCap, "%s/cdsp_dtb.mbn", kFwGenericDir);
         snprintf(mainPath, mainCap, "%s/cdsp.mbn", kFwGenericDir);

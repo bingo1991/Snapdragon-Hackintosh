@@ -5,6 +5,7 @@
  */
 #include "X1ECdspService.h"
 #include "X1ECdspPas.h"
+#include "../X1EMachineDefs.h"
 
 #include <IOKit/IOSubMemoryDescriptor.h>
 #include <kern/clock.h>
@@ -53,9 +54,9 @@ static constexpr int32_t  kRootPdClientId    = 1;
 
 static constexpr const char *kDspSearchDirs[] = {
     "/usr/local/lib/dsp",
-    "/private/var/firmware/qcom/x1e80100/LENOVO/83ED/dsp",
+    "/private/var/firmware/qcom/x1e80100/" X1E_FW_BOARD_SUBDIR "/dsp",
     "/private/var/firmware/qcom/x1e80100/generic",
-    "/private/var/firmware/qcom/x1e80100/LENOVO/83ED",
+    "/private/var/firmware/qcom/x1e80100/" X1E_FW_BOARD_SUBDIR,
 };
 
 struct PendingInvoke {
@@ -1236,7 +1237,7 @@ SYSCTL_OID_MANUAL(_debug, OID_AUTO, x1e_cdsp_pas_status,
 SYSCTL_OID_MANUAL(_debug, OID_AUTO, x1e_cdsp_fw,
                   CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
                   nullptr, 0, cdspFwSysctl, "I",
-                  "X1E CDSP firmware mode (0=generic 00094, 1=83ED 00075)");
+                  "X1E CDSP firmware mode (0=generic, 1=board package for this machine)");
 SYSCTL_OID_MANUAL(_debug, OID_AUTO, x1e_cdsp_stats,
                   CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
                   nullptr, 0, cdspStatsSysctl, "A",

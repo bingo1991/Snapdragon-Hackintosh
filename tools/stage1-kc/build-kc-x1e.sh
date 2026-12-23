@@ -79,13 +79,20 @@ KC_KERNEL="$WORK/kernel-x1e-kc${KCONF_SUFFIX}.macho"
 SEG_SH="$WORK/segaddrs${KCONF_SUFFIX}.sh"
 SEG_JSON="$WORK/segaddrs${KCONF_SUFFIX}.json"
 
-# One-switch shortcut for full 3-port USB4 / Thunderbolt 4 KC build (requires local build/usb4/x1e-usb4-uc.bin).
+# One-switch shortcut for the USB4 / Thunderbolt 4 KC build (requires local build/usb4/x1e-usb4-uc.bin).
+# ASUS has two USB4 ports (Port 0/1) and builds on the 27.2 legacy profile; Yoga uses 26C60.
 if [ "${X1E_USB4:-0}" = "1" ]; then
   export X1E_USB4_U1=1 X1E_USB4_FW_CHECK=1 X1E_USB4_ID_CHECK=1 X1E_USB4_COLD_CHECK=1 X1E_USB4_HANDOFF=1 X1E_USB4_R1=1
 fi
 USB4_ADDON=()
 if [ "${X1E_USB4_U1:-0}" = "1" ]; then
-  [[ "${X1E_KC_PROFILE:-legacy}" == 26C60 ]] || { echo 'USB4 U1 requires X1E_KC_PROFILE=26C60' >&2; exit 1; }
+  # ASUS Vivobook S 15 runs the 27.2 legacy profile; its two USB4 ports are the
+  # same SoC ports 0/1 used by the upstream Yoga build. Keep Yoga legacy gated
+  # to 26C60, but allow the opt-in ASUS legacy build for board bring-up.
+  if [[ "${X1E_KC_PROFILE:-legacy}" != 26C60 && "${X1E_MACHINE:-}" != asus-vivobook-s15 ]]; then
+    echo 'USB4 U1 requires X1E_KC_PROFILE=26C60 (or X1E_MACHINE=asus-vivobook-s15)' >&2
+    exit 1
+  fi
 fi
 if [ "${X1E_USB4_FW_CHECK:-0}" = "1" ]; then
   [[ "${X1E_USB4_U1:-0}" == 1 && "${WIFI_ADDON:-1}" == 1 ]] || {
