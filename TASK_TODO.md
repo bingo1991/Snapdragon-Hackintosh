@@ -10,17 +10,22 @@
   - Build: Ubuntu `build-bundle-linux.py --photos-xr` now builds `native-metal-v2-ffi` from source for `arm64e-apple-darwin`; regenerated Photos patch is pinned to frontend SHA-256 `77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d`.
   - Deployed: Photos XR bundle cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`, binary SHA-256 `cecf488d1f0ffa00981ffd1b61a5d85f2c45c3e13476baf824d53e96582cc294`; trustcache SHA-256 `e670211cdafbc593be9abc9e0311c65620868ace4e8a432916eb85e6455135ac`; ESP backup `build/esp-backup/UniXNU-20261223-024718`; APFS cloneinfo repair backup `build/efi/apfs-backups/20261223-024718/`.
   - Probe: `tools/stage4-native-metal/probes/weather_depth_mips.mm` (16x16 D32S8 5-mip Private texture, per-mip render passes with combined depth+stencil attachments, D32F/X32S plane views).
-  - Verification state: first probe run with cdhash `c7b3bca9050c42db7a17a31298d85eb41f9b6fec` passed texture creation, both plane views, and mip level 0 render pass; mip level 1 was blocked by Rust validation. Second build (`06095ac6...`) relaxes Rust validation and was deployed before the next reboot; probe rerun is pending host reachability.
+  - **Verified on ASUS `26B8125` 2026-12-23 09:07**: `/tmp/weather_depth_mips` printed `PASS weather_depth_mips`; levels 0–4 all `ok` (`submit rc=0`, 16x16/8x8/4x4/2x2/1x1); Weather launched via `open -a Weather` and stayed running >2m (PID 6508) with no new DiagnosticReports crash and no `tiled63`/TexturePool errors. `MTLBinaryArchive is unsupported` / renderbox precondition fault is still logged non-fatally (unchanged from upstream main).
 - [x] **Photos XR frontend patch refresh**
-  - Regenerated against new generated frontend; `build-bundle-linux.py --photos-xr` completed on Ubuntu with new bundle.
-- [ ] **Weather launch verification on ASUS macOS**
-  - Pending: run probe/launch Weather on macOS `26B8125` after login or headless probe at login window. `MTLBinaryArchive is unsupported` remains non-fatal per upstream main.
+  - Regenerated against new generated frontend; `build-bundle-linux.py --photos-xr` completed on Ubuntu with new bundle; probe/Weather verification did not disturb Photos bundle.
+- [x] **Rebuilt Rust archive path verified**
+  - `native-metal-v2-ffi` builds offline from the patched source with `deps/native-metal/tooling` cargo (`nightly-2026-09-05`, `-Z build-std=std,panic_unwind`), then `llvm-objcopy` PAC symbol renames; new bundle links and boots with the new archive.
 
-## Hold / blocked (not self-verifiable or upstream unfixed)
+## Analysis / remaining items
 
-- [ ] **Weather location / CoreLocation**: upstream sqlsec issue #77 still has no fix (`@WifiFlow usableAps=0` -> `nofix`, `locationd` PAC crash); hold and monitor issue #77 / PR #70. Do not modify locationd/native Wi-Fi without a fix.
-- [ ] **MTLBinaryArchive / renderbox precondition**: upstream NativeMetal main still returns `unsupported`; observe after Weather texture fix.
-- [ ] **Photos gallery visual validation**: requires logged-in desktop; logs show active `nmv2` rendering, no crash.
+- [ ] **Wi-Fi auto-join after boot (analysis done 2026-12-23, fix not yet made)**
+  - Boot 02:47: `X1EWifi` attached `en0` and reached `stage=4` at 02:47:57; airportd started 02:47:58 and its auto-join attempts at 02:48:01/10/13 all aborted with `error=(37 'driver not available'), reason=DriverUnavailable`; the 02:49:01 background scan succeeded (41–49 results) without re-triggering join; 02:58:21 screen-off retry also aborted `DriverUnavailable`.
+  - Earlier boots at 02:34 and 02:41 auto-joined B0514 about 8–9 s after airportd start, so this boot hit the known first-boot auto-join/driver-readiness timing race (same class as `radio request failed: -19` before en0 registration).
+  - Current per-network state: `/Library/Preferences/com.apple.wifi.known-networks.plist` has `AutoJoinDisabled => true` for `wifi.network.ssid.B0514`; airportd logged `Auto-join disabled state changed` at 09:05:57. B0514 will not auto-join until Auto-Join is re-enabled in Wi-Fi settings. Check/fix this before treating boot auto-join as repaired.
+  - Candidate future driver work: make `X1EWifi` / `X1EApple80211` expose driver-ready/power-on state before airportd's first auto-join window, or confirm why auto-join reports `DriverUnavailable` while manual scans succeed; not changed in this pass.
+- [ ] **Weather location / CoreLocation**: Weather logs `locationAuthorization=denied` (grant Location permission in TCC first); upstream sqlsec issue #77 still has no fix (`@WifiFlow usableAps=0` -> `nofix`, `locationd` PAC crash). Hold; do not modify locationd/native Wi-Fi without an upstream fix.
+- [ ] **MTLBinaryArchive / renderbox precondition**: upstream NativeMetal main still returns `unsupported`; non-fatal after Weather texture fix.
+- [ ] **Photos gallery visual validation**: requires visual check on logged-in desktop; logs show active `nmv2` rendering, no crash.
 - [ ] **Mission Control widget flicker / Liquid Glass residue**: requires manual gesture and visual verification.
 - [ ] **App Store display/UI anomaly**: lacks screenshot/reproduction details.
 - [ ] **Restored app-window login flash**: user chose to keep TAL restoration; not actionable without changing that choice.
