@@ -66,20 +66,23 @@ Legend: **measured** = verified on ASUS hardware; **built/simulated** = compiled
 | Oryon CPU, 12 cores in 3 clusters | Measured | Reaches macOS user space and WindowServer |
 | Adreno X1-85 native GPU boot | Measured | Default entry 1 reaches the desktop with graphics acceleration |
 | 32 GB memory | Measured | System Information reports 32 GB |
-| 2880×1620 OLED and display modes | Measured | Physical 2880×1620@120 panel; default 1600×900 HiDPI (3200×1800 backing, 60 fps cadence), plus native 1440×810@120 and 1366×768/1280×720/1152×648/1024×576; 1920×1080, 2K and 4K modes were removed |
+| 2880×1620 OLED and display modes | Measured | Physical 2880×1620@120 panel; default 1440×810 exact 2× HiDPI (2880×1620 backing, 120 Hz), plus native 2880×1620 1×; non-integer 1600×900 and other non-native modes were removed |
 | Visible device/CPU branding | Measured | The About This Mac title and System Information Chip field show ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100; the compatibility model is the notch-free MacBookPro17,1 |
-| Keyboard and basic pointer input | Measured | GENI I²C streaming fix makes the ASUS 0B05:4543 keyboard and pointer usable; Fn/media keys, brightness/volume and keyboard backlight remain broken |
+| Keyboard and basic pointer input | Measured | GENI I²C streaming fix makes the ASUS 0B05:4543 keyboard and pointer usable; touchpad gestures, Fn brightness/volume keys and keyboard backlight were manually verified normal (2026-12-21) |
 | Internal NVMe APFS/iSC boot | Measured | p19 root and p20 iSC/log ring; p1–p18 untouched |
 | TimeSync / clocksyncd | Measured | WindowServer/TimeSync initializes normally; after networking comes up, date, timezone and menu-bar time are correct. Persistent cold-boot hardware RTC storage is still pending |
 | Wi-Fi (WCN7850) | Measured | Scans and associates with a 5 GHz network; an occasional first-boot `en0`/radio race can require a restart |
-| Audio (2× WSA884x) | Measured | Single WSA bus, stereo and shared GPIO12 reset work; CoreAudio exposes default input/output devices (2 channels, 48 kHz), speakers are audible and the DMIC self-test passes |
+| Audio (2× WSA884x) | Measured | Single WSA bus, stereo and shared GPIO12 reset work; CoreAudio exposes default input/output devices (2 channels, 48 kHz), speakers are audible; WCD9385 MIC BIAS3 is driven and the internal DMIC boot self-test returned non-zero samples (`pk=577`, `nz=58367`) |
 | OV02C10 front camera | Measured | Full CSID0 → IFE0 capture works; sensor HFLIP/VFLIP correct the 180° orientation. Real capture and the local preview work |
 | Photos / Wallpaper settings | Measured | The upstream Photos Color XR layer was rebuilt on Linux for the ASUS GPU path; Photos browsing and wallpaper changes pass on macOS 27.2 `26B8125` |
 | USB-C×2, USB-A×2, TF controller | Built/simulated | ASUS DWC3 topology implemented; full peripheral regression pending |
 | ASUS fan/EC telemetry | Not ported | Yoga EC access is disabled in ASUS builds to avoid wrong I²C addresses |
 | Privacy, Location and Screen Recording settings | Measured | After removing the erroneous `/usr/libexec/dasd` deny-entry, Privacy & Security opens directly and its permission panes can be managed |
 | WorkBuddy, Weather and other apps | Needs regression | Photos and wallpaper now pass; remaining third-party/system apps need individual checks |
-| Bluetooth, sleep/wake, external displays | Pending | Outside the currently confirmed main path |
+| Bluetooth (WCN7850) | Measured | With `x1e-bluetool` installed instead of stock `BlueTool`, the controller reports `State: On` with a valid address, `bluetoothd` opens `/dev/cu.BLTH`, and BLE/Classic discovery finds nearby devices |
+| Sleep/wake, external displays | Pending | Outside the currently confirmed main path |
+| Apple Account / App Store sign-in | Measured | The signed local MobileActivation bridge (`x1e-absentd`) is in the default build; interactive Apple Account sign-in succeeded and Find My Mac was enabled locally on ASUS (2026-12-22). The bridge remains local-only, not a SEP bypass; App Store sign-in was also verified; SEP/OIC-backed attestation remains limited and possible App Store display/UI anomalies remain to investigate |
+| USB4 / Thunderbolt, new upstream Metal frontend | USB4 unvalidated; Metal rebuilt and WindowServer-verified on ASUS | Upstream `c0d3d98` source is merged (optional `X1E_USB4=1`, default off); the ASUS GPU bundle was rebuilt from merged NativeMetal/Mesa sources with the AIR compiler pool, pack cache, dynamic threadgroup and A740 blit/UCHE changes (Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`) and loaded by WindowServer on `26B8125`; logged-in Photos/UI and benchmark validation remain pending |
 
 > [!NOTE]
 > `radio request failed: -19` is logged when the system requests Wi‑Fi before `en0` has registered. The driver later reaches stage 4, and actual scanning and association are now verified; this line represents a first-boot race rather than a hardware failure.
@@ -124,7 +127,7 @@ Historical Yoga Slim 7x scores and optimization records remain in [benchmarks](d
 
 ## Lenovo upstream sync
 
-This branch includes upstream updates through `5057ceb`: the SnapI2CHID lock-order fix, Photos XR/EDR and Metal submission-ordering fixes, experimental Hexagon NPU/CDSP work with [trilingual NPU documentation](docs/en/npu.md), and the optional on-demand Dynamic Island tool. Yoga measurements for Dynamic Island and NPU do not count as ASUS verification and still require separate on-device testing. Because this fork already uses patch numbers `0043`–`0046`, the upstream `dev-no-assertions` patch is renumbered to `0047-x1e-dev-no-assertions.patch`.
+This branch includes upstream updates through `c0d3d98`: the SnapI2CHID lock-order fix, Photos XR/EDR and Metal submission-ordering fixes, experimental Hexagon NPU/CDSP work with [trilingual NPU documentation](docs/en/npu.md), and the optional on-demand Dynamic Island tool; it also brings the optional 3-port USB4/Thunderbolt 4 driver (`X1E_USB4=1`, boot arg `x1e-usb4=7`), the rounded-corners tool, and Metal AIR compiler-pool/disk-pack-cache/A740 blit changes. The ASUS kernel KC was boot-verified on hardware (SHA-256 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`; the current ASUS build with the internal DMIC fix is `b38aaee9b7ecc67fd1478f1015074dc1eb3b37123cecf481461aa628e4bc171f`). USB4 remains unvalidated on ASUS. The new upstream Metal frontend features were rebuilt into the ASUS GPU bundle from merged NativeMetal/Mesa sources (Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`) and loaded by WindowServer on `26B8125`; logged-in Photos/UI validation and ASUS benchmarks remain pending. Yoga measurements for Dynamic Island and NPU do not count as ASUS verification and still require separate on-device testing. Because this fork already uses patch numbers `0043`–`0046`, the upstream `dev-no-assertions` patch is renumbered to `0047-x1e-dev-no-assertions.patch`.
 
 ## Original repository and credits
 

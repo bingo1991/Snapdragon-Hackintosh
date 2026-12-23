@@ -218,7 +218,7 @@ python3 tools/add-gpu-bundle-trustcache.py \
 sudo tools/apfs-repair-cloneinfo.py /dev/nvme0n1p19 --repair
 ```
 
-`build-bundle-linux.py` 以已驗證的 v59 前端快照編譯；加上 `--photos-xr` 時會套用自上游移植、並依 ASUS `&BGA/&RhA` 表面路徑調整的 Photos Color XR 修補程式。修補固定前端雜湊，輸入不符時直接停止。此模式只對 macOS 27.2 `26B8125` 與 macOS 27.3 `26C60` 的系統照片/WindowServer 啟用，其他版本維持原路徑。
+`build-bundle-linux.py` 從合併後的 NativeMetal 原始碼樹重新產生 AIR/PM4/frontend 原始碼，透過 `deps/native-metal/tooling` 的 cargo + `llvm-objcopy` PAC 重新命名重建 arm64e `native-metal-v2-ffi` Rust 靜態庫，並用 Linux clang 編譯 C/C++/ObjC++ 單元；加上 `--photos-xr` 時會套用依 ASUS `&BGA/&RhA` 表面路徑調整的重新產生 Photos Color XR 修補。修補固定產生前端的 SHA-256 `77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d`，輸入不符時直接停止。此模式只對 macOS 27.2 `26B8125` 與 macOS 27.3 `26C60` 的系統照片/WindowServer 啟用，其他版本維持原路徑。重建 bundle 前需刷新 NativeMetal（`f884d7e` + 目前 v59/compat 修補）與 Mesa（`85fda3b` + 目前 ir3 修補），並重編 Mesa 靜態庫。2026-12-23 ASUS 天氣深度 mip 建置得到 Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`（二進位 SHA-256 `cecf488d1f0ffa00981ffd1b61a5d85f2c45c3e13476baf824d53e96582cc294`）與 trustcache SHA-256 `e670211cdafbc593be9abc9e0311c65620868ace4e8a432916eb85e6455135ac`；上一版前端建置已由 WindowServer 在開機時載入且 GPU 重設為 0，而天氣建置的探針/啟動驗證在主機失聯後仍待完成。
 
 安裝前先備份 p19 舊外掛與 `build/efi/kc-x1e.macho.trustcache`。確認 `.trustcache.new` 保留全部舊模組且只新增新外掛 CDHash 後，才替換 `build/efi/kc-x1e.macho.trustcache` 並部署 ESP；舊外掛備份不要留在 ESP。`NativeAdrenoMetalV2.bundle` 安裝到 Data 卷 `/Library/GPUBundles/`；`XnuCpuMetal.bundle` 要保留作 CPU 回退與 GPU 開機相依。
 
@@ -314,7 +314,7 @@ sysctl -n debug.x1e_audio_status
 system_profiler SPAudioDataType
 ```
 
-程式依 ASUS 單 WSA 匯流排、左右兩個 WSA884x、共用 GPIO12 重設與 2 聲道輸出實作。實機已確認 CoreAudio 預設輸入/輸出裝置存在（2 聲道、48 kHz），揚聲器輸出正常，DMIC 自測通過。
+程式依 ASUS 單 WSA 匯流排、左右兩個 WSA884x、共用 GPIO12 重設與 2 聲道輸出實作。實機已確認 CoreAudio 預設輸入/輸出裝置存在（2 聲道、48 kHz），揚聲器輸出正常，並在 2026-12-23 修正 WCD9385 MIC BIAS3 後確認內建 DMIC 非零擷取（開機自測 `pk=577, nz=58367`；即時探測 `pk=345, nz=56372`）。
 
 ### 相機
 
@@ -331,6 +331,28 @@ sudo /usr/local/libexec/x1e-camera-setup.sh
 
 目前 KC 已將 `X1ECamera` 作為最後一個 fileset 加入，預設 GPU 項的 `x1e-camera=3` 已允許取流；CPU 回退項保持不帶相機。驅動走 `OV02C10 → CSIPHY4 → CSID0 → IFE0`，不碰 Yoga 專用快門 GPIO99 與隱私燈 GPIO110，並以感測器 HFLIP/VFLIP 校正 ASUS 模組的 180° 安裝方向。實機取流與本機預覽已驗證；若使用 Photo Booth/FaceTime，仍須確認 `X1E Camera Extension` 已在「隱私與安全性」中核准。
 
+### 藍牙
+
+用 `tools/stage5-bt/build-bluetool-macos.sh` 建置 `x1e-bluetool`，將產生的 `build/stage5-bt/x1e-bluetool` 複製到 macOS 資料卷；若於 Linux 交叉編譯，需在 macOS 上補做 ad-hoc 簽署：
+
+```bash
+bash tools/stage5-bt/build-bluetool-macos.sh
+sudo install -o root -g wheel -m 755 build/stage5-bt/x1e-bluetool /usr/local/libexec/x1e-bluetool
+sudo codesign --force --sign - --timestamp=none /usr/local/libexec/x1e-bluetool
+sudo install -o root -g wheel -m 644 tools/stage5-bt/org.x1e.bluetool.plist /Library/LaunchDaemons/org.x1e.bluetool.plist
+sudo launchctl disable system/com.apple.BlueTool
+sudo launchctl bootout system /System/Library/LaunchDaemons/com.apple.BlueTool.plist 2>/dev/null || true
+sudo launchctl enable system/org.x1e.bluetool
+sudo launchctl bootstrap system /Library/LaunchDaemons/org.x1e.bluetool.plist
+sudo launchctl kickstart -k system/com.apple.bluetoothd
+```
+
+ASUS 必須安裝 `x1e-bluetool` 替代服務：stock `BlueTool` 會讓控制器停在 `State: Off` / `Address: NULL`，即使核心驅動已載入韌體並提供 `/dev/cu.BLTH`。以 `system_profiler SPBluetoothDataType` 確認 `State: On` 且 `Address` 非空。
+
+### 顯示預設值與模式
+
+以 `tools/macos/make-display-override.py --machine asus-vivobook-s15 --out build/display-override/asus-vivobook-s15` 產生 ASUS 顯示 override，再將 `DisplayVendorID-610/*` 安裝到 `/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-610/`。將 `tools/macos/com.x1e.display-default.plist` 安裝為 `~/Library/LaunchAgents/com.x1e.display-default.plist`（預設 `--ensure 1440 810`）。目前僅暴露 `1440×810` 精確 2× HiDPI 與原生 `2880×1620` 1×；1× 模式可能需在「系統設定 > 顯示器 > 進階…」開啟「顯示所有解析度」。修改 override 後需登出再登入（或重新開機）生效。
+
 ### 遠端診斷
 
 在 macOS 啟用 Remote Login，之後可在本機 Terminal 或區域網路 SSH 用戶端取得日誌及執行唯讀診斷：
@@ -338,6 +360,12 @@ sudo /usr/local/libexec/x1e-camera-setup.sh
 ```bash
 sudo /usr/local/libexec/x1e-enable-remote.sh
 ```
+
+### 已知限制 / 尚未在預設建置驗證
+
+- **Apple Account / App Store 登入**：已簽章的本機 MobileActivation 橋接（`x1e-absentd`，透過 `k27-deny-exec` 安裝）已進入預設建置，可使 `mobileactivationd` 保持執行；ASUS 已於 2026-12-22 實測互動式 Apple Account 登入成功並在本機啟用尋找我的 Mac（見 ASUS 狀態說明）。橋接對 BAA/DCRT/UCRT/證明請求回傳乾淨的本機錯誤，不是 SEP 繞過；App Store 登入也已驗證（可能有顯示/UI 類 bug，待排查），依賴 SEP/OIC 的進階啟用鎖/遺失模式證明仍不完整。
+- **USB4 / Thunderbolt 4**：上游第二階段已合併並適配 ASUS 兩個 USB-C 埠（Port 0/1）。以 `X1E_USB4=1` 建置；ASUS legacy 27.2 設定現在可建置，驅動預設惰性載入（`X1EUsb4RawMask=0`）。USB4 使用可選 `macos-usb4` 選單項（`x1e-usb4=3`，955/1000 位元組）；真實 USB4 儲存/DP/Thunderbolt 硬體驗證仍待完成。Yoga legacy 仍要求 26C60 設定。
+- **上游新 Metal 前端功能**：AIR 編譯池、磁碟 pack 快取、動態 threadgroup 特化與 A740 blit/UCHE 改動已從合併後的 NativeMetal/Mesa 原始碼重建進 ASUS Linux GPU bundle（Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`），並在 `26B8125` 上由 WindowServer 載入；天氣深度 mip 重建加入 TILE6_3 深度/模板 mip 支援，5 級探針通過且天氣可正常啟動；已登入工作階段中的 Photos 圖庫/UI 驗證與 ASUS 效能跑分仍待完成。
 
 ## 11. 還原與疑難排解
 

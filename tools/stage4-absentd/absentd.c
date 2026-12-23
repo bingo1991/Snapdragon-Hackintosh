@@ -17,6 +17,8 @@
 #include <string.h>
 #include <xpc/xpc.h>
 
+extern int x1e_mobileactivation_bridge(void);
+
 static void refuse(const char *name)
 {
     xpc_connection_t listener = xpc_connection_create_mach_service(name, dispatch_get_main_queue(), XPC_CONNECTION_MACH_SERVICE_LISTENER);
@@ -107,6 +109,9 @@ int main(void)
     // launchd gives every job its label; the job's own description names its services.
     const char *label = getenv("XPC_SERVICE_NAME");
     if (!label || !*label) return 78;
+    if (strcmp(label, "com.apple.mobileactivationd") == 0) {
+        return x1e_mobileactivation_bridge();
+    }
     CFPropertyListRef job = job_for_label(label);
     CFTypeRef services = job ? CFDictionaryGetValue(job, CFSTR("MachServices")) : NULL;
     if (services && CFGetTypeID(services) != CFDictionaryGetTypeID()) services = NULL;

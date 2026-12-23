@@ -68,12 +68,17 @@ static constexpr uint32_t kRscTcsOff      = 0x00000D00u;
 static constexpr uint64_t kLpiTlmmPhys    = 0x06E80000ULL;
 static constexpr uint32_t kLpiTlmmSize    = 0x00020000u;
 static constexpr uint64_t kLpassCcPhys    = 0x06B6C000ULL;
+static constexpr uint64_t kLpassCcxPhys   = 0x06EA0000ULL; // lpasscc (TX SoundWire CGCR at +0xC010)
 static constexpr uint64_t kWsa0MacroPhys  = 0x06B00000ULL;
 static constexpr uint64_t kWsa0SwrPhys    = 0x06B10000ULL;
 static constexpr uint64_t kWsa2MacroPhys  = 0x06AA0000ULL;
 static constexpr uint64_t kWsa2SwrPhys    = 0x06AB0000ULL;
 static constexpr uint64_t kTxMacroPhys    = 0x06AE0000ULL;
+static constexpr uint64_t kTxSwrPhys      = 0x06D30000ULL; // SWR2 (WCD938x TX / codec CSR interface)
 static constexpr uint64_t kVaMacroPhys    = 0x06D44000ULL;
+static constexpr uint64_t kMainTlmmPhys   = 0x0F100000ULL;
+static constexpr uint32_t kMainTlmmSize   = 0x000F0000u;
+static constexpr uint32_t kWcdResetGpio   = 191u;
 
 static constexpr uint32_t kGprPort        = 0x2001u;
 static constexpr uint32_t kRate           = X1E_AUDIO_RATE;
@@ -351,6 +356,12 @@ struct EngineState {
     MmioMap wsa2Map;
     SwrMaster swr0;
     SwrMaster swr2;
+    SwrMaster wcdSwr;
+    uint32_t wcdDev = 0;
+    uint32_t wcdIdLo = 0;
+    uint32_t wcdIdHi = 0;
+    uint32_t wcdErr = 0;
+    uint32_t wcdBiasOn = 0;
     SoundWireTrial dout;
     uint32_t doutFailurePort = 0;
     uint32_t doutExpected = 0;
@@ -661,12 +672,13 @@ static void voteWsaRails()
             const unsigned m = qcom_rpmh_finish(&layout, 2u, writes, 16u);
             for (unsigned i = 0; i < m; ++i) wr32(rscMap.va, kRscTcsOff + writes[i].offset, writes[i].value);
         };
-        static const struct { const char *name; uint32_t mv; uint32_t bit; } rails[3] = {
-            { "ldob15", 1800u, 0u }, // WSA884x vdd-1p8
+        static const struct { const char *name; uint32_t mv; uint32_t bit; } rails[4] = {
+            { "ldob15", 1800u, 0u }, // WSA884x + WCD938x vdd-1p8 / vdd-buck / vdd-rxtx / vdd-io
             { "ldob12", 1200u, 1u }, // WSA884x vdd-io
             { "ldob1",  1800u, 2u }, // VA Macro / DMIC vdd-micb (vreg_l1b_1p8 per Yoga Slim 7x DT)
+            { "bobb1",  3600u, 3u }, // WCD938x vdd-mic-bias-supply (vreg_bob1; needed for MIC BIAS3)
         };
-        for (unsigned r = 0; r < 3u; ++r) {
+        for (unsigned r = 0; r < 4u; ++r) {
             QcomRpmhResource res;
             if (qcom_cmd_db_find(db, kCmdDbSize, rails[r].name, &res) == 0) {
                 sendRpmh(res.address + 8u, 7u);           // HPM
@@ -833,7 +845,7 @@ static int setupSmmuAndDma()
         wr32(smmu, 0x800u + 4u * slot, 0x80000000u | (static_cast<uint32_t>(kStreams[s].mask) << 16) | kStreams[s].sid);
         smMask |= (1u << s);
     }
-    wr32(smmu, 0x78u, 0xFFFFFFFFu); // TLBIALLNSNH
+    wr32(smmu, 0x68u, 0xFFFFFFFFu); // TLBIALLNSNH
     wr32(smmu, 0x70u, 0xFFFFFFFFu); // TLBGSYNC
     for (int i = 0; i < 1000 && (rd32(smmu, 0x74u) & 1u); ++i) IODelay(1);
 
@@ -864,6 +876,18 @@ static void initLpiPins()
     cfgLpi(7u, 1u, 3u, 0u, false);
     cfgLpi(8u, 1u, 3u, 0u, true);
     cfgLpi(9u, 1u, 3u, 0u, false);
+    wr32(lpi, 6u * 0x1000u + 4u, 2u); // dmic1_clk output-high
+    wr32(lpi, 8u * 0x1000u + 4u, 2u); // dmic2_clk output-high
+
+    // WCD938x TX SoundWire CSR interface (swr2 / TX macro): func 1 = swr_tx_*
+    cfgLpi(0u, 1u, 0u, 0u, false);
+    cfgLpi(1u, 1u, 0u, 2u, false);
+    cfgLpi(2u, 1u, 0u, 2u, false);
+    // WCD938x RX SoundWire (swr1 / RX macro), unused by the DMIC bias path but keep the
+    // reset/idle state consistent with the DT pinctrl group.
+    cfgLpi(3u, 1u, 0u, 0u, false);
+    cfgLpi(4u, 1u, 0u, 2u, false);
+    cfgLpi(5u, 1u, 0u, 2u, false);
 
     cfgLpi(10u, 2u, 0u, 0u, false);
     cfgLpi(11u, 2u, 0u, 2u, false);
@@ -872,14 +896,18 @@ static void initLpiPins()
         cfgLpi(16u, 2u, 0u, 2u, false);
     }
 
-    // Program LPI slew-rate control register (0x07250000 + 0xa000): slew-rate=1 for gpio10/11/15/16
+    // Program LPI slew-rate control register (0x07250000 + 0xa000): slew-rate=1 for
+    // swr_tx/rx pins (offsets 0/2/4/8/10/12) and wsa_swr pins (16/18 [/20/22]).
     MmioMap slewMap;
     if (slewMap.open(0x07250000ULL, 0x10000u)) {
         uint32_t sr = rd32(slewMap.va, 0xA000u);
-        uint32_t pins = (1u << 16) | (1u << 18);
+        uint32_t pins = (1u << 0) | (1u << 2) | (1u << 4) |
+                        (1u << 8) | (1u << 10) | (1u << 12) |
+                        (1u << 16) | (1u << 18);
         if (kActiveWsaMasters > 1u)
             pins |= (1u << 20) | (1u << 22);
-        sr = (sr & ~(0xFFu << 16)) | pins;
+        const uint32_t mask = 0x3F3Fu | (0xFFu << 16);
+        sr = (sr & ~mask) | pins;
         wr32(slewMap.va, 0xA000u, sr);
         slewMap.close();
     }
@@ -911,6 +939,13 @@ static void initVaMacro()
     wr32(va, 0x004u, (rd32(va, 0x004u) & ~2u) | 1u);       // clear FS_COUNTER_CLR, keep EN
     wr32(va, 0x080u, rd32(va, 0x080u) | 2u);               // CDC_VA_TOP_CSR_TOP_CFG0: FS_BROADCAST_EN (feeds WSA0/WSA2!)
     wr32(va, 0x008u, rd32(va, 0x008u) | 1u);               // CDC_VA_CLK_RST_CTRL_SWR_CONTROL
+    // SM8550 VA-SWR master setup (Linux lpass-va-macro probe): DIV1 on the three
+    // SWR mic clock selects, then reset/clock enable the VA SWR block.
+    for (uint32_t r = 0xD0u; r <= 0xD8u; r += 4u)
+        wr32(va, r, (rd32(va, r) & ~0xEEu) | 0xCCu);
+    wr32(va, 0x008u, rd32(va, 0x008u) | 2u);
+    wr32(va, 0x008u, rd32(va, 0x008u) | 1u);
+    wr32(va, 0x008u, (rd32(va, 0x008u) | 1u) & ~2u);
     wr32(va, 0x094u, 0x00u);                               // CDC_VA_TOP_CSR_DMIC_CFG: clear RESET_ALL_DMICS (bit7)
     // DMIC0/DMIC1 clock control (0x0084/0x0088): VA_MACRO_CLK_DIV_2=0 (9.6MHz/2=4.8MHz) | DMIC_EN(bit0)=1 -> 0x01
     wr32(va, 0x084u, (rd32(va, 0x084u) & ~0x0Fu) | 0x01u);
@@ -923,8 +958,8 @@ static void initVaMacro()
         const uint32_t off = 0x400u + dec * 0x80u;
         // TX_PATH_CFG0 (+0x04): BIT(7)=ADC_DMIC_SEL_DMIC | HPF 150Hz (2<<5)
         wr32(va, off + 0x04u, (rd32(va, off + 0x04u) & ~(3u << 5)) | 0x80u | (2u << 5));
-        // TX_PATH_CTL (+0x00): CLK_EN (0x20) + 48kHz (0x04), PGA_MUTE (0x10) cleared
-        wr32(va, off + 0x00u, (rd32(va, off + 0x00u) & ~0x3Fu) | 0x24u);
+        // TX_PATH_CTL (+0x00): CLK_EN (0x20) + 48kHz (0x04) + PGA_MUTE (0x10) while enabling
+        wr32(va, off + 0x00u, (rd32(va, off + 0x00u) & ~0x3Fu) | 0x34u);
         // TX_PATH_SEC2 (+0x18): HPF zero gate -> cutoff freq change pulse -> ungate
         wr32(va, off + 0x18u, rd32(va, off + 0x18u) & ~1u);
         IOSleep(2);
@@ -932,6 +967,7 @@ static void initVaMacro()
         IOSleep(2);
         wr32(va, off + 0x18u, (rd32(va, off + 0x18u) & ~2u) | 1u); // ZERO_NO_GATE
         IOSleep(6);
+        wr32(va, off + 0x00u, (rd32(va, off + 0x00u) & ~0x10u) | 0x24u); // unmute PGA
         wr32(va, off + 0x0Cu, 0x10u); // TX_VOL_CTL: +16 dB (matches UCM2 100)
     }
     gEng.stage = 43;
@@ -1095,6 +1131,8 @@ static void disableSpeakersHardware()
     sampleAmplifiers();
 }
 
+static void initWcdMicBias();
+
 static void initWsaAndSwr()
 {
     auto initWsaMacro = [](MmioMap &m, uint64_t phys) {
@@ -1165,11 +1203,141 @@ static void initWsaAndSwr()
     if (kActiveWsaMasters > 1u)
         initWsaSwr(gEng.swr2, kWsa2SwrPhys, 2u);
     sampleAmplifiers();
+    initWcdMicBias();
     gEng.stage = 50;
     IOLog("X1EAudio: SWR0 ver=0x%x lnk=0x%x devs=0x%x n=%u | SWR2 ver=0x%x lnk=0x%x devs=0x%x n=%u otp=%x/%x/%x/%x\n",
           gEng.swr0.version, gEng.swr0.linkStatus, gEng.swr0.devStatus, gEng.swr0.slaveCount,
           gEng.swr2.version, gEng.swr2.linkStatus, gEng.swr2.devStatus, gEng.swr2.slaveCount,
           gEng.ampOtpId[0], gEng.ampOtpId[1], gEng.ampOtpId[2], gEng.ampOtpId[3]);
+}
+
+static void initWcdMicBias()
+{
+    if (!X1E_MACHINE_ASUS_VIVOBOOK_S15) return;
+    if (gEng.wcdBiasOn) return;
+    gEng.wcdErr = 0;
+
+    // The ASUS internal DMIC pair (LPASS dmic01 / VA DMIC0+1) is biased by
+    // WCD9385 MIC BIAS3.  Without this the VA macro records pure zeros.
+    // Linux drives it through the WCD938x driver; here we bring up the TX
+    // macro + SWR2 CSR interface and run the WCD938x analog bias init.
+    if (!gEng.txMap.open(kTxMacroPhys, 0x1000u)) {
+        gEng.wcdErr = 1;
+        IOLog("X1EAudio: WCD TX macro map failed\n");
+        return;
+    }
+    const uintptr_t tx = gEng.txMap.va;
+    wr32(tx, 0x0090u, rd32(tx, 0x0090u) | 1u);   // CDC_TX_TOP_CSR_FREQ_MCLK: 9.6 MHz
+    wr32(tx, 0x0000u, rd32(tx, 0x0000u) | 1u);   // TX MCLK enable
+    wr32(tx, 0x0004u, rd32(tx, 0x0004u) | 1u);   // TX FS counter enable
+    wr32(tx, 0x0008u, rd32(tx, 0x0008u) | 2u);   // SWR reset
+    IOSleep(1);
+    wr32(tx, 0x0008u, rd32(tx, 0x0008u) | 1u);   // SWR clock enable
+    IOSleep(1);
+    wr32(tx, 0x0008u, (rd32(tx, 0x0008u) | 1u) & ~2u); // release SWR reset
+
+    MmioMap ccMap;
+    if (ccMap.open(kLpassCcxPhys, 0x12000u)) {
+        wr32(ccMap.va, 0xC010u, rd32(ccMap.va, 0xC010u) | 2u);
+        (void)rd32(ccMap.va, 0xC010u);
+        IODelay(20);
+        wr32(ccMap.va, 0xC010u, rd32(ccMap.va, 0xC010u) & ~2u);
+        (void)rd32(ccMap.va, 0xC010u);
+        ccMap.close();
+    }
+
+    MmioMap tlmm;
+    if (tlmm.open(kMainTlmmPhys, kMainTlmmSize)) {
+        const uint32_t off = kWcdResetGpio * 0x1000u;
+        wr32(tlmm.va, off + 4u, 0u);                       // active-low reset: drive low
+        wr32(tlmm.va, off, (7u << 6) | (1u << 9));         // gpio(0), 16 mA, output enable
+        IODelay(30);
+        wr32(tlmm.va, off + 4u, 2u);                       // release reset high
+        IODelay(30);
+        tlmm.close();
+    } else {
+        gEng.wcdErr = 2;
+        IOLog("X1EAudio: WCD reset TLMM map failed\n");
+    }
+    IOSleep(2);
+
+    if (!gEng.wcdSwr.bringUp(kTxSwrPhys)) {
+        gEng.wcdErr = 3;
+        IOLog("X1EAudio: SWR2/WCD bring-up failed ver=0x%x lnk=0x%x devs=0x%x n=%u\n",
+              gEng.wcdSwr.version, gEng.wcdSwr.linkStatus, gEng.wcdSwr.devStatus, gEng.wcdSwr.slaveCount);
+        return;
+    }
+    uint32_t dev = 0;
+    for (unsigned d = 1u; d <= 11u; ++d) {
+        if (((gEng.wcdSwr.devStatus >> (d * 2u)) & 3u) == 1u) { dev = d; break; }
+    }
+    gEng.wcdDev = dev;
+    gEng.wcdIdLo = gEng.wcdSwr.devId[0];
+    gEng.wcdIdHi = gEng.wcdSwr.devId[1];
+    if (!dev) {
+        gEng.wcdErr = 4;
+        IOLog("X1EAudio: SWR2 no WCD device lnk=0x%x devs=0x%x id0=0x%llx id1=0x%llx\n",
+              gEng.wcdSwr.linkStatus, gEng.wcdSwr.devStatus,
+              (unsigned long long)gEng.wcdIdLo, (unsigned long long)gEng.wcdIdHi);
+        return;
+    }
+
+    const uint8_t d = (uint8_t)dev;
+    auto up = [&](uint16_t reg, uint8_t mask, uint8_t val) -> bool {
+        return gEng.wcdSwr.updateReg(d, reg, mask, val);
+    };
+    bool ok = true;
+    // wcd938x_io_init() from Linux (register datasheet sequence)
+    ok = up(0x3103u, 0x0Eu, 0x0Eu) && ok;  // SLEEP_CTL
+    ok = up(0x3103u, 0x80u, 0x80u) && ok;
+    IOSleep(1);
+    ok = up(0x3103u, 0x40u, 0x40u) && ok;
+    IOSleep(1);
+    ok = up(0x312Au, 0x10u, 0x00u) && ok;  // LDORXTX_CONFIG
+    ok = up(0x3029u, 0xF0u, 0x80u) && ok;  // BIAS_VBG_FINE_ADJ
+    ok = up(0x3001u, 0x80u, 0x80u) && ok;  // ANA_BIAS
+    ok = up(0x3001u, 0x40u, 0x40u) && ok;
+    IOSleep(10);
+    ok = up(0x3001u, 0x40u, 0x00u) && ok;
+    ok = up(0x3132u, 0xF0u, 0x00u) && ok;  // HPH_NEW_INT_RDAC_GAIN_CTL
+    ok = up(0x3140u, 0x1Fu, 0x15u) && ok;  // HPH_NEW_INT_RDAC_HD2_CTL_L_NEW
+    ok = up(0x3141u, 0x1Fu, 0x15u) && ok;  // HPH_NEW_INT_RDAC_HD2_CTL_R_NEW
+    ok = up(0x30DDu, 0xC0u, 0x80u) && ok;  // HPH_REFBUFF_UHQA_CTL
+    ok = up(0x345Bu, 0x02u, 0x02u) && ok;  // DIGITAL_CDC_DMIC_CTL
+    ok = up(0x31E1u, 0xFFu, 0x14u) && ok;  // TX_COM_NEW_INT_TXFE_ICTRL_STG2CASC_ULP
+    ok = up(0x31DFu, 0x1Fu, 0x08u) && ok;  // TX_COM_NEW_INT_TXFE_ICTRL_STG2MAIN_ULP
+    ok = up(0x34D0u, 0xFFu, 0x55u) && ok;  // DIGITAL_TX_REQ_FB_CTL_0
+    ok = up(0x34D1u, 0xFFu, 0x44u) && ok;  // DIGITAL_TX_REQ_FB_CTL_1
+    ok = up(0x34D2u, 0xFFu, 0x11u) && ok;  // DIGITAL_TX_REQ_FB_CTL_2
+    ok = up(0x34D3u, 0xFFu, 0x00u) && ok;  // DIGITAL_TX_REQ_FB_CTL_3
+    ok = up(0x34D4u, 0xFFu, 0x00u) && ok;  // DIGITAL_TX_REQ_FB_CTL_4
+    ok = up(0x306Bu, 0xE0u, 0xE0u) && ok;  // MICB1_TEST_CTL_1
+    ok = up(0x306Eu, 0xE0u, 0xE0u) && ok;  // MICB2_TEST_CTL_1
+    ok = up(0x3071u, 0xE0u, 0xE0u) && ok;  // MICB3_TEST_CTL_1
+    ok = up(0x3074u, 0xE0u, 0xE0u) && ok;  // MICB4_TEST_CTL_1
+    ok = up(0x308Fu, 0x01u, 0x00u) && ok;  // TX_3_4_TEST_BLK_EN2
+    ok = up(0x30E2u, 0xC0u, 0xC0u) && ok;  // HPH_SURGE_HPHLR_SURGE_EN
+
+    // DT qcom,micbias1..4-microvolt = 1800000 -> VOUT_CTL = (1800-1000)/50 = 0x10
+    ok = up(0x3022u, 0x3Fu, 0x10u) && ok;
+    ok = up(0x3023u, 0x3Fu, 0x10u) && ok;
+    ok = up(0x3025u, 0x3Fu, 0x10u) && ok;
+    ok = up(0x3026u, 0x3Fu, 0x10u) && ok;
+
+    // wcd938x_micbias_control(MIC_BIAS_3, MICB_ENABLE):
+    // TX clocks on, then MICB3 EN bits [7:6] = 01 (normal enable).
+    ok = up(0x3409u, 0xF0u, 0xF0u) && ok;  // DIGITAL_CDC_DIG_CLK_CTL (TX clocks)
+    ok = up(0x3408u, 0x10u, 0x10u) && ok;  // DIGITAL_CDC_ANA_CLK_CTL (ANA_TX_DIV2)
+    ok = up(0x3417u, 0x01u, 0x01u) && ok;  // DIGITAL_CDC_ANA_TX_CLK_CTL (TX_SC)
+    ok = up(0x3025u, 0xC0u, 0x40u) && ok;  // ANA_MICB3 enable
+    IOSleep(2);
+    uint8_t micb3 = 0;
+    (void)gEng.wcdSwr.readReg(d, 0x3025u, &micb3);
+    gEng.wcdBiasOn = (ok && ((micb3 & 0xC0u) == 0x40u)) ? 1u : 0u;
+    if (!gEng.wcdBiasOn) gEng.wcdErr = 5;
+    IOLog("X1EAudio: WCD938x SWR2 dev=%u id=0x%llx/0x%llx init=%u micb3=0x%x bias=%u\n",
+          dev, (unsigned long long)gEng.wcdIdLo, (unsigned long long)gEng.wcdIdHi,
+          ok ? 1u : 0u, micb3, gEng.wcdBiasOn);
 }
 
 static void bringUpLpassHardware()
@@ -1681,7 +1849,8 @@ static inline void formatStatus(char *buf, size_t cap)
         "swr2(v=0x%x,l=0x%x,d=0x%x,n=%u,id0=0x%llx,id1=0x%llx) "
         "mh=0x%x gs=0x%x spk(ok=%u,run=%u,wr=%u/%u) mic(ok=%u,run=%u,rd=%u/%u,pk=%d,mn=%d,nz=%u) "
         "gpr(rx=%u,op=0x%x,st=0x%x) hal=%u dout=%d periodErr=%u pcmNZ=%u doutFail=%u/0x%x/0x%x/0x%x "
-        "rdTimeouts=%u/%u bsw=%u/%u spkHw=%u amp=%x/%x/%x/%x diag=%x/%x/%x/%x",
+        "rdTimeouts=%u/%u bsw=%u/%u spkHw=%u amp=%x/%x/%x/%x diag=%x/%x/%x/%x "
+        "wcd(dev=%u,id=0x%llx,err=%u,bias=%u,swr=0x%x)",
         gEng.bootMode, gEng.stage, gEng.lastErr, gEng.smmuMask, gEng.smmuBank,
         (unsigned long long)gEng.dmaPa, gEng.prmMask, gEng.prmStatus, gEng.railMask,
         gEng.swr0.version, gEng.swr0.linkStatus, gEng.swr0.devStatus, gEng.swr0.slaveCount,
@@ -1701,7 +1870,9 @@ static inline void formatStatus(char *buf, size_t cap)
         __atomic_load_n(&gEng.ampState[0], __ATOMIC_ACQUIRE), __atomic_load_n(&gEng.ampState[1], __ATOMIC_ACQUIRE),
         __atomic_load_n(&gEng.ampState[2], __ATOMIC_ACQUIRE), __atomic_load_n(&gEng.ampState[3], __ATOMIC_ACQUIRE),
         __atomic_load_n(&gEng.ampDiag[0], __ATOMIC_ACQUIRE), __atomic_load_n(&gEng.ampDiag[1], __ATOMIC_ACQUIRE),
-        __atomic_load_n(&gEng.ampDiag[2], __ATOMIC_ACQUIRE), __atomic_load_n(&gEng.ampDiag[3], __ATOMIC_ACQUIRE));
+        __atomic_load_n(&gEng.ampDiag[2], __ATOMIC_ACQUIRE), __atomic_load_n(&gEng.ampDiag[3], __ATOMIC_ACQUIRE),
+        gEng.wcdDev, (unsigned long long)gEng.wcdIdLo, gEng.wcdErr, gEng.wcdBiasOn,
+        gEng.wcdSwr.devStatus);
 }
 
 static inline void startIfEnabled()

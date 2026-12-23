@@ -42,10 +42,18 @@ sources=("$EFI_OUT/UniXNU.efi" "$EFI_OUT/DarwinBoot.efi" "${payloads[@]/#/$KC_OU
 for f in "${sources[@]}"; do
   [ -s "$f" ] || { echo "missing or empty $f (build it first)" >&2; exit 1; }
 done
+python3 "$ROOT/tools/check-bootargs-len.py" "$ROOT/config/unixnu.toml"
 TOTAL=$(du -cb "${sources[@]}" | tail -1 | cut -f1)
 FREE=$(( $(stat -f -c '%a*%S' "$ESP") ))
-echo "ESP $ESP: need $((TOTAL / 1048576)) MiB, free $((FREE / 1048576)) MiB"
-[ "$FREE" -gt $((TOTAL + 8 * 1048576)) ] || { echo "not enough space on the ESP" >&2; exit 1; }
+# Files replaced in place free their old blocks first, so only the growth needs free space.
+targets=("$DST/UniXNU.efi" "$DST/Drivers/DarwinBoot.efi" "${payloads[@]/#/$DST/Payloads/}")
+REPLACED=0
+for f in "${targets[@]}"; do
+  [ -f "$f" ] && REPLACED=$((REPLACED + $(stat -c %s "$f")))
+done
+NEED=$((TOTAL - REPLACED)); [ "$NEED" -lt 0 ] && NEED=0
+echo "ESP $ESP: writing $((TOTAL / 1048576)) MiB (replacing $((REPLACED / 1048576)) MiB), need $((NEED / 1048576)) MiB, free $((FREE / 1048576)) MiB"
+[ "$FREE" -gt $((NEED + 8 * 1048576)) ] || { echo "not enough space on the ESP" >&2; exit 1; }
 
 if [ -d "$DST" ]; then
   BK="$ROOT/build/esp-backup/UniXNU-$(date +%Y%m%d-%H%M%S)"
@@ -72,7 +80,6 @@ python3 "$ROOT/tools/check-unixnu-cmdline.py" "$TOML"
 echo "machine $MACHINE: installing $(basename "$TOML")"
 install -m 644 "$TOML" "$DST/unixnu.toml"
 sync
-targets=("$DST/UniXNU.efi" "$DST/Drivers/DarwinBoot.efi" "${payloads[@]/#/$DST/Payloads/}")
 for i in "${!sources[@]}"; do
   src_hash=$(sha256sum < "${sources[i]}")
   dst_hash=$(sha256sum < "${targets[i]}")

@@ -52,9 +52,9 @@ UniXNU 選單保留：
 | 目錄 | 驅動程式 | ASUS 狀態 |
 | --- | --- | --- |
 | `native-nvme/` | X1ENVMeBlock | 實測：p19 APFS、p20 iSC、寫入白名單與日誌環 |
-| `native-display/` | X1EGopDisplay | 實測：無瀏海並進入桌面；預設 1600×900 HiDPI（60 fps 節拍）與 1440×810 原生 120 Hz 已通過 |
+| `native-display/` | X1EGopDisplay | 實測：無瀏海並進入桌面；預設 1440×810 精確 2× HiDPI@120 已通過；僅暴露精確 2× 與原生 2880×1620 1× 模式 |
 | `native-gpu/` | X1EAdreno* + NativeAdrenoMetalV2 | 實測：GPU Native 桌面與圖形加速；Linux 重建的 Photos Color XR bundle 支援照片與 WindowServer |
-| `native-input/` | X1EI2CHID | 實測：ASUS 基本鍵盤/指標可用；Fn/多媒體鍵、亮度/音量與鍵盤背光仍待修 |
+| `native-input/` | X1EI2CHID | 實測：ASUS 基本鍵盤/指標可用；觸控板手勢、Fn 亮度/音量鍵與鍵盤背光已人工驗證正常（2026-12-21） |
 | `native-usb/` | X1EUsbXhci | ASUS 拓撲已實作，完整周邊回歸待驗 |
 | `native-wifi/` | X1EWifi | 實測：可掃描與關聯 5 GHz；首次開機偶有 `en0`/radio 競態 |
 | `native-bt/` | X1EBluetooth | 保留啟動參數，實際使用待驗 |

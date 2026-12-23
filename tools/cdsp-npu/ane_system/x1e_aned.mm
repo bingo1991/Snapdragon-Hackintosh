@@ -63,7 +63,10 @@ static constexpr const char *kCacheDirPath = "/var/db/x1e-ane";
 static constexpr const char *kGateStatusPath = "/var/db/x1e-ane/gate_status.tsv";
 static constexpr const char *kGateHistoryPath = "/var/db/x1e-ane/gate_history.tsv";
 static constexpr const char *kSkelPrimaryPath = "/usr/local/lib/dsp/libx1e_npu_skel.so";
-static constexpr const char *kSkelSecondaryPath = "/private/var/firmware/qcom/x1e80100/LENOVO/83ED/dsp/libx1e_npu_skel.so";
+static constexpr const char *kSkelSecondaryPaths[] = {
+    "/private/var/firmware/qcom/x1e80100/ASUSTeK/vivobook-s15/dsp/libx1e_npu_skel.so",
+    "/private/var/firmware/qcom/x1e80100/LENOVO/83ED/dsp/libx1e_npu_skel.so",
+};
 static constexpr uint32_t kRequiredProbePasses = 3u;
 
 namespace {
@@ -525,7 +528,7 @@ static uint64_t fnv1a_file_update(uint64_t h, const char *path) {
 
 static std::string current_runtime_fingerprint() {
     static std::mutex fpMu;
-    static struct stat st0{}, st1{};
+    static struct stat st0{}, st1{}, st2{};
     static std::string cachedFp;
     static uint64_t lastCheckMs = 0u;
     const uint64_t nowMs = steady_now_ms();
@@ -534,24 +537,28 @@ static std::string current_runtime_fingerprint() {
         return cachedFp;
     }
     lastCheckMs = nowMs;
-    struct stat cur0{}, cur1{};
+    struct stat cur0{}, cur1{}, cur2{};
     (void)stat(kSkelPrimaryPath, &cur0);
-    (void)stat(kSkelSecondaryPath, &cur1);
+    (void)stat(kSkelSecondaryPaths[0], &cur1);
+    (void)stat(kSkelSecondaryPaths[1], &cur2);
     if (!cachedFp.empty() &&
         cur0.st_size == st0.st_size && cur0.st_mtimespec.tv_sec == st0.st_mtimespec.tv_sec &&
         cur0.st_mtimespec.tv_nsec == st0.st_mtimespec.tv_nsec &&
         cur1.st_size == st1.st_size && cur1.st_mtimespec.tv_sec == st1.st_mtimespec.tv_sec &&
-        cur1.st_mtimespec.tv_nsec == st1.st_mtimespec.tv_nsec) {
+        cur1.st_mtimespec.tv_nsec == st1.st_mtimespec.tv_nsec &&
+        cur2.st_size == st2.st_size && cur2.st_mtimespec.tv_sec == st2.st_mtimespec.tv_sec &&
+        cur2.st_mtimespec.tv_nsec == st2.st_mtimespec.tv_nsec) {
         return cachedFp;
     }
     uint64_t h = 14695981039346656037ULL;
     h = fnv1a_file_update(h, kSkelPrimaryPath);
-    h = fnv1a_file_update(h, kSkelSecondaryPath);
+    for (const char *p : kSkelSecondaryPaths) h = fnv1a_file_update(h, p);
     char out[64];
     snprintf(out, sizeof(out), "skel=%016llx:plan=v%u",
              (unsigned long long)h, x1e_ane::kX1ePlanCacheVer);
     st0 = cur0;
     st1 = cur1;
+    st2 = cur2;
     cachedFp = out;
     return cachedFp;
 }

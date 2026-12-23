@@ -22,8 +22,8 @@ enabled = true
 
 # Full desktop: native Adreno Metal (needs NativeAdrenoMetalV2.bundle installed),
 # 120 Hz boot timing, Wi-Fi, Bluetooth and battery. ASUS display-mode enumeration
-# uses the dedicated ProductID override; 1600x900 is the only HiDPI mode above
-# the native 1440x810 default.
+# uses the dedicated ProductID override; only the native-panel exact 2x 1440x810
+# mode (plus native 2880x1620 1x) is exposed.
 # This S5507QAD SKU has no touchscreen.  X1EAudio stays dormant until the
 # org.x1e.audio-auto LaunchDaemon runs after the Data volume is mounted and
 # loads qcadsp8380.  The KC carries X1ECamera as its final fileset; only the
@@ -37,7 +37,7 @@ id = "macos"
 title = "macOS 27 (120 Hz, native GPU)"
 type = "xnu"
 path = "Payloads/kc-x1e.macho"
-args = "-v vc-text=1 vc-scale=2 cpus=12 sheng-smp=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 rootauth=0 amfi_get_out_of_my_way=1 acm_fastsim=1 lp-sip0=2050 droidvm-display-hz=120 droidvm-timebase-hz=24000000 ca-free-wakeup=1 ca-triple-buffer=1 x1e-panic-wait=25 k27-deny-exec=/usr/libexec/ospredictiond x1e-native-metal=1 x1e-fb-bgra=1 x1e-gpu-irq=1 x1e-gpu-dcvs=1 x1e-dpu-irq=2 x1e-dpu-flip=2 x1e-dpu-scale=1 x1e-scale=1 x1e-gpu-va-gib=7 x1e-wifi=1 x1e-wifi-irq=1 x1e-wifi-aj=0 x1e-bt=4 x1e-bt-irq=1 x1e-bt-vsc-shim=1 x1e-bt-lemask=1 x1e-surface-fence=1 x1e-gpu-preempt=3 x1e-hid-irq=2 x1e-cpufreq=3 x1e-memlat=1 x1e-batt=1 x1e-backlight=1 x1e-dpu-pcc=1 x1e-ssbs=1 x1e-gpu-cboost=11 x1e-gpu-2m-pages=1 x1e-gpu-dcvs-min=2 x1e-gpu-dcvs-swap-opp=6 x1e-gpu-bw-fix=1 x1e-gpu-llcc=1 x1e-gpu-pt-wb=1 x1e-gpu-actlr=0x303 x1e-ext=2 x1e-dp-auto=3 x1e-typec-pan=3 x1e-usb-diag=1 snap_i2c_fnkeys=0x13 stderr-log=1 stderr-name=WindowServer crash-log=1 x1e-audio=1 x1e-camera=3 timesync_local=0"
+args = "-v vc-text=1 vc-scale=2 cpus=12 sheng-smp=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 rootauth=0 amfi_get_out_of_my_way=1 acm_fastsim=1 lp-sip0=2051 droidvm-timebase-hz=24000000 ca-free-wakeup=1 ca-triple-buffer=1 x1e-panic-wait=25 k27-deny-exec=/usr/libexec/mobileactivationd,/usr/libexec/ospredictiond x1e-native-metal=1 x1e-fb-bgra=1 x1e-gpu-irq=1 x1e-gpu-dcvs=1 x1e-dpu-irq=2 x1e-dpu-flip=2 x1e-dpu-scale=1 x1e-scale=1 x1e-gpu-va-gib=7 x1e-wifi=1 x1e-wifi-irq=1 x1e-wifi-aj=0 x1e-bt=4 x1e-bt-irq=1 x1e-bt-vsc-shim=1 x1e-bt-lemask=1 x1e-surface-fence=1 x1e-gpu-preempt=3 x1e-hid-irq=2 x1e-cpufreq=3 x1e-memlat=1 x1e-batt=1 x1e-backlight=1 x1e-dpu-pcc=1 x1e-gpu-cboost=11 x1e-gpu-2m-pages=1 x1e-gpu-dcvs-min=2 x1e-gpu-dcvs-swap-opp=6 x1e-gpu-bw-fix=1 x1e-gpu-llcc=1 x1e-gpu-pt-wb=1 x1e-gpu-actlr=0x303 x1e-ext=2 x1e-dp-auto=3 x1e-typec-pan=3 x1e-usb-diag=1 snap_i2c_fnkeys=0x13 stderr-log=1 stderr-name=WindowServer crash-log=1 x1e-audio=1 x1e-camera=3 x1e-rtc-offset=1785720245 vc-no-paint=1"
 enabled = true
 
 # First boot / fallback: CPU-rendered Metal, fewer optional drivers.
@@ -46,7 +46,7 @@ id = "macos-safe"
 title = "macOS 27 (safe: CPU graphics, 120 Hz)"
 type = "xnu"
 path = "Payloads/kc-x1e.macho"
-args = "-v vc-text=1 vc-scale=2 cpus=12 sheng-smp=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 rootauth=0 amfi_get_out_of_my_way=1 acm_fastsim=1 lp-sip0=2050 droidvm-display-hz=120 droidvm-timebase-hz=24000000 x1e-panic-wait=25 k27-deny-exec=/usr/libexec/ospredictiond x1e-fb-bgra=1 x1e-dpu-irq=1 x1e-dpu-flip=2 x1e-scale=1 x1e-dpu-pcc=1 x1e-dpu-10bit=1 x1e-iomfb-hwscale=2 x1e-wifi=1 x1e-wifi-irq=1 x1e-wifi-aj=0 x1e-bt=4 x1e-bt-irq=1 x1e-bt-vsc-shim=1 x1e-bt-lemask=1 x1e-hid-irq=2 x1e-batt=1 x1e-backlight=1 x1e-cpufreq=3 snap_i2c_fnkeys=0x13 stderr-log=1 stderr-name=WindowServer crash-log=1 shared-region-unnest-logging=0 x1e-usb-diag=0 x1e-hid-debug=0 x1e-audio=1 timesync_local=0"
+args = "-v vc-text=1 vc-scale=2 cpus=12 sheng-smp=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 rootauth=0 amfi_get_out_of_my_way=1 acm_fastsim=1 lp-sip0=2051 droidvm-display-hz=120 droidvm-timebase-hz=24000000 x1e-panic-wait=25 k27-deny-exec=/usr/libexec/mobileactivationd,/usr/libexec/ospredictiond x1e-fb-bgra=1 x1e-dpu-irq=1 x1e-dpu-flip=2 x1e-scale=1 x1e-dpu-pcc=1 x1e-dpu-10bit=1 x1e-iomfb-hwscale=2 x1e-wifi=1 x1e-wifi-irq=1 x1e-wifi-aj=0 x1e-bt=4 x1e-bt-irq=1 x1e-bt-vsc-shim=1 x1e-bt-lemask=1 x1e-hid-irq=2 x1e-batt=1 x1e-backlight=1 x1e-cpufreq=3 snap_i2c_fnkeys=0x13 stderr-log=1 stderr-name=WindowServer crash-log=1 shared-region-unnest-logging=0 x1e-usb-diag=0 x1e-hid-debug=0 x1e-audio=1 x1e-rtc-offset=1785720245 vc-no-paint=1"
 enabled = true
 
 [[entry]]

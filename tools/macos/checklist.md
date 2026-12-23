@@ -43,13 +43,11 @@
 ## 2. 分辨率
 
 - [ ] 打开“系统设置 → 显示器”
-- [ ] 默认 1440×810 仍可用
-- [ ] 高于 1440×810 的档位只有 1600×900
-- [ ] 列表中不再出现 1920×1080
-- [ ] 列表中不再出现 2048×1152 或 2304×1296
-- [ ] 常见的 1280×720、1366×768 仍可选择
-- [ ] 切换到 1600×900 后画面稳定，没有闪屏或明显卡顿
-- [ ] `x1e-verify-all.command` 报告 1920×1080、2048×1152、2304×1296 均不存在
+- [ ] 默认 1440×810（精确 2×，backing 2880×1620）可用且字体清晰
+- [ ] 原生 2880×1620（1×，无缩放）可用
+- [ ] 1600×900（非整数 1.8×）、1366×768、1280×720 以及 2560×1440、2732×1536 非原生档位已移除
+- [ ] 列表中不再出现 1920×1080、2048×1152 或 2304×1296
+- [ ] `x1e-verify-all.command` 报告 1920×1080、2048×1152、2304×1296 及 1600×900 均不存在
 
 终端复核：
 
@@ -94,7 +92,7 @@ tail -n 100 /var/log/x1e-dp0.log
 - [ ] 用一台已开启蓝牙的手机搜索这台电脑，或反过来搜索手机
 - [ ] 至少完成一次设备扫描；配对不是本轮必须项
 
-当前蓝牙仍可能停留在 `State: Off`。如果失败，请保留验证包中的：
+若蓝牙停留在 `State: Off`，先确认已安装 `/usr/local/libexec/x1e-bluetool` 并在 `系统设置 → 通用 → 登录项与扩展` 之外由 launchd 启用 `org.x1e.bluetool`、禁用 `com.apple.BlueTool`。如果仍失败，请保留验证包中的：
 
 ```text
 bt-x1e-stats.txt
@@ -136,7 +134,7 @@ killall Dock Finder iconservicesagent
 - [ ] 扬声器有声音
 - [ ] 麦克风能够输入
 
-当前音频引擎自检中，麦克风图能启动，但采样仍为 `peak=0 mean=0 nz=0`。如果验证报告把麦克风标为 FAIL，请保留 `audio-log.txt` 和 `audio-sysctl.txt` 用于下一轮修复。
+2026-12-23 修复 WCD9385 MIC BIAS3 后，自检应返回非零采样（ASUS 实测启动自检 `pk=577 mn=71 nz=58367`，实时探测 `pk=345 mn=51 nz=56372`）。若仍为 `peak=0 mean=0 nz=0`，请保留 `audio-log.txt` 和 `audio-sysctl.txt` 继续排查。
 
 ## 8. 本轮顺带回归
 
@@ -149,7 +147,7 @@ killall Dock Finder iconservicesagent
   - [ ] Adreno GMU 有效上限为预期档位
   - [ ] GPU compute boost 会升到目标 OPP
 
-Apple ID 当前仍受 SEP/OIC 限制，属于已知阻塞，不作为本次硬件回归的失败项；但仍建议保留验证报告中的 Apple Account 部分。
+已安装签名的本地 MobileActivation 桥接（`x1e-absentd`），可让 `mobileactivationd` 正常启动；但它不是 SEP/激活绕过，实际 Apple Account 交互式登录仍需用户验证，SEP/OIC 限制仍在。不要仅凭桥接运行就判登录 PASS；请保留验证报告中的 Apple Account 日志。
 
 ## 最终交付
 

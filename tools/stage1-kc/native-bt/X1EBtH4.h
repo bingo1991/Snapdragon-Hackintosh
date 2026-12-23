@@ -61,6 +61,7 @@ struct x1e_bt_h4_stats {
     uint64_t tx_resyncs;
     uint64_t rx_resyncs;
     uint64_t rand_addr_injected;
+    uint64_t multi_adv_translated;
     uint16_t last_vsc_opcode;
     uint64_t coex_scan_clamped;
     uint64_t coex_reconfigs;
@@ -79,6 +80,10 @@ struct x1e_bt_h4 {
     bool peer_asleep;
     bool random_addr_set;
     bool suppress_next_2005_cc;
+    bool translate_pending;
+    uint16_t translate_vendor_opcode;
+    uint16_t translate_hci_opcode;
+    uint8_t multi_adv_addr_type;
     uint8_t fallback_rand_addr[6];
     uint8_t deferred_tx_cmd[64];
     size_t deferred_tx_len;

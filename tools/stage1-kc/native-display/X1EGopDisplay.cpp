@@ -34,6 +34,12 @@
 #include "X1EDpuTiming.h"
 #include "X1EEdpAux.h"
 #include "X1ETypecDp.h"
+#if X1E_USB4_HANDOFF
+#include "../native-usb4/X1EUsb4Reservation.h"
+#if !X1E_USB4_PORT2
+#include "../native-usb4/X1EUsb4Lease.h"
+#endif
+#endif
 #include "X1EDpuPcc.h"
 #include "../X1EMachineDefs.h"
 #include "X1EDpu10Bit.h"
@@ -143,6 +149,12 @@ static int gX1EExternalRates = 0;
 static uint32_t gX1EDpRecoveries = 0;
 static bool gX1ESecondPort = false;
 static x1e_typec_dp::DpConnectors gX1EDpConnectors{};
+#if X1E_USB4_HANDOFF
+static x1e_usb4::ReservedPan gUsb4Pan{};
+#if !X1E_USB4_PORT2
+static x1e_usb4::Port0Peer gUsb4DisplayLease{};
+#endif
+#endif
 static char *gX1EDp0DpuDump = nullptr;   // allocated on first ctl=13/15 (keeps __DATA small)
 static constexpr size_t kX1EDp0DpuDumpCap = 6144u;
 // 4.53 (G4e): UBWC 4.0 compressed scanout mode (0=off/linear, 1=kernel 3-band pattern, 2=Sidecar UBWC BO)
@@ -410,6 +422,8 @@ private:
     volatile uint32_t fExternalIrqBit = 0;
     void setExternalVsync(bool enabled);
     uint32_t fExternalWidth = 0, fExternalHeight = 0;
+    x1e_typec_dp::ExternalIdentity fExternalId{};   // from the sink's EDID; empty mfg = the original CYS panel
+    void setExternalPanel(const x1e_typec_dp::Dp0State &link);
     x1e_typec_dp::ExternalTimings fExternalTimings{};
     IOReturn switchExternalRate(uint32_t hz);
     void setExternalTiming(const x1e_typec_dp::VideoMode &mode);
@@ -730,7 +744,7 @@ private:
     static constexpr uint32_t kDpuCursorIova      = 0x18000000u;               // L2[192] -> page 66 (16 x 4K = 64 KiB)
     static constexpr uint32_t kDpuSmmuTotalPages  = 2u + kDpuSmmuSlots * kDpuSmmuSlotL3s + 1u; // 67 pages = 268 KiB
     static constexpr uint32_t kExternalWindow = 0x20000000u;
-    static constexpr uint32_t kExternalSlotBytes = 48u << 20;
+    static constexpr uint32_t kExternalSlotBytes = 64u << 20;   // 5120x3200x4 = 62.5 MiB
     static constexpr uint32_t kExternalTables = kDpuSmmuSlots * (kExternalSlotBytes >> 21);
     uint32_t slotBytes() const { return fPanel ? kExternalSlotBytes : kDpuSmmuSlotBytes; }
     static_assert(kExternalWindow >= kDpuCursorIova + (2u << 20) &&
@@ -854,7 +868,8 @@ private:
     uint64_t fLayerShape;             // bring-up: the layers of the last swap, logged when they change
     uint64_t fLastLit, fLastCenter;   // bring-up: lit pixels and centre pixel of the last frame shown
     uint64_t fTicks, fDropped, fReported;   // swap_begin_gated runs, swaps dropped, fSubmitted + fFrames + fDropped + fStalled at the last report
-    uint64_t fWaitFailures;                 // diagnostic: swap_wait calls that failed (WindowServer's display readiness)
+    uint64_t fWaitErrors;                   // diagnostic: real swap_wait errors (not kIOReturnBusy)
+    uint64_t fWaitPending;                  // diagnostic: Busy on a still-pending swap / present latch
     uint64_t fWaitReleased;                 // swap_wait calls answered for the swap on screen (swap_wait)
     uint64_t fWaitNonBlock, fWaitLatchReleased, fWaitLatchHeld;   // F0-1b: non-blocking swap_wait; answered done / busy only because of the latch
     uint64_t fCopies, fCopyNs, fCopyMaxNs;  // diagnostic: copySurface runs and their time since the last report
@@ -1952,6 +1967,9 @@ static x1e_tsens::Snapshot x1eTsensSampleAndUpdate()
 }
 
 static int gX1EInputBoost = 1;
+// 存储 I/O 保底档位（0=关，1..12=kX1EOppKhz 档位）：单流 I/O 线程大部分时间阻塞，按利用率看不到它，
+// 钉页/解钉等 CPU 工作会停在 ~0.8 GHz（2026-12-21 USB4 NVMe 单流读实测）。
+static int gX1EIoBoostLvl = 12;
 
 static void x1eWakeCpuGovAsync(void)
 {
@@ -2023,6 +2041,20 @@ SYSCTL_OID_MANUAL(_debug, OID_AUTO, x1e_input_boost, CTLTYPE_INT | CTLFLAG_RW | 
             nullptr, 0, x1eInputBoostSysctl, "I",
             "X1E S1: HID/cursor 250ms input boost for gov=3 (0=off, 1=on)");
 
+static int x1eIoBoostSysctl(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req)
+{
+    (void)arg1; (void)arg2;
+    int val = __atomic_load_n(&gX1EIoBoostLvl, __ATOMIC_ACQUIRE);
+    int err = sysctl_handle_int(oidp, &val, 0, req);
+    if (err || !req->newptr) return err;
+    if (val < 0 || val > 12) return EINVAL;
+    __atomic_store_n(&gX1EIoBoostLvl, val, __ATOMIC_RELEASE);
+    return 0;
+}
+SYSCTL_OID_MANUAL(_debug, OID_AUTO, x1e_io_boost, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+            nullptr, 0, x1eIoBoostSysctl, "I",
+            "X1E gov=3 storage I/O floor level for active clusters within 30ms of I/O (0=off, 1..12)");
+
 static void x1eCpuGovTick(thread_call_param_t, thread_call_param_t)
 {
     if (__atomic_load_n(&gX1ECpuGovSleeping, __ATOMIC_ACQUIRE) != 0)
@@ -2043,6 +2075,15 @@ static void x1eCpuGovTick(thread_call_param_t, thread_call_param_t)
             if (dtNs <= 550000000ULL)
                 inputBoost = true;
         }
+    }
+
+    // 存储 I/O 保底：30 ms 内有 I/O 时，把有活动（maxU >= 5%）的簇抬到 gX1EIoBoostLvl
+    const uint32_t ioBoostLvl = static_cast<uint32_t>(__atomic_load_n(&gX1EIoBoostLvl, __ATOMIC_RELAXED));
+    bool ioBoost = false;
+    if (gov == 3 && shared && ioBoostLvl != 0u) {
+        const uint32_t lastIo = __atomic_load_n(&shared->storageIoLastMs, __ATOMIC_ACQUIRE);
+        if (lastIo != 0u && static_cast<uint32_t>(x1eUptimeMs32() - lastIo) <= 30u)
+            ioBoost = true;
     }
 
     static uint64_t lastThermalSample = 0;
@@ -2129,6 +2170,8 @@ static void x1eCpuGovTick(thread_call_param_t, thread_call_param_t)
                 uint32_t curL = gX1EClusterHwLvl[d];
                 uint32_t wantL = x1eClusterTargetLvl(d, maxU, sumU, totalBusyPct, busiestCluster, uiActive,
                                                      inputBoost, animBoost, top1Cluster, top2Cluster);
+                if (ioBoost && maxU[d] >= 5u && wantL < ioBoostLvl)
+                    wantL = ioBoostLvl;
                 if (wantL > thermalMaxLvl)
                     wantL = thermalMaxLvl;
 
@@ -2186,7 +2229,7 @@ static void x1eCpuGovTick(thread_call_param_t, thread_call_param_t)
 
     if (gX1ECpuGovCall && __atomic_load_n(&gX1ECpuFreqGov, __ATOMIC_ACQUIRE) != 0) {
         uint64_t dl = 0;
-        uint32_t ms = (gov == 3) ? ((inputBoost || animBoost) ? 8u : 16u) : ((gov == 2) ? 500u : 100u);
+        uint32_t ms = (gov == 3) ? ((inputBoost || animBoost || ioBoost) ? 8u : 16u) : ((gov == 2) ? 500u : 100u);
         clock_interval_to_deadline(ms, kMillisecondScale, &dl);
         thread_call_enter_delayed(gX1ECpuGovCall, dl);
     }
@@ -2891,6 +2934,9 @@ static void x1eGlinkKick(void *)
 
 static void x1ePmicStateCb(void *, QcomGlinkChannel *, int up)
 {
+#if X1E_USB4_HANDOFF
+    gUsb4Pan.invalidate();
+#endif
     gX1EPmicUp = (up != 0);
     x1eBattInvalidateTelemetryLocked();
     if (auto *pan = __atomic_load_n(&gX1ETypecPan, __ATOMIC_ACQUIRE)) {
@@ -2905,39 +2951,59 @@ static void x1ePmicStateCb(void *, QcomGlinkChannel *, int up)
     IOLog("X1EBattery: PMIC_RTR_ADSP_APPS channel %s\n", gX1EPmicUp ? "UP" : "DOWN");
 }
 
+static AppleSmartBatteryPack *x1eEnsureBatteryPackLocked()
+{
+    if (!gX1ESmartBattery)
+        return nullptr;
+    if (__atomic_load_n(&gX1EBattPackEnabled, __ATOMIC_ACQUIRE) == 0 || gX1ESmartBatteryPack)
+        return gX1ESmartBatteryPack;
+    AppleSmartBatteryPack *pack = OSTypeAlloc(AppleSmartBatteryPack);
+    if (!pack)
+        return nullptr;
+    if (!pack->init()) {
+        pack->release();
+        return nullptr;
+    }
+    // powerd matches AppleSmartBatteryPack and ID=0, then reads BatteryData.
+    // Populate the complete dictionary before registering the service so the
+    // first AppleSmartBattery update never races an empty pack.
+    pack->publishSnapshot(gX1EBattSnap);
+    if (!pack->attach(gX1ESmartBattery)) {
+        pack->release();
+        return nullptr;
+    }
+    pack->registerService(kIOServiceSynchronous);
+    gX1ESmartBatteryPack = pack;
+    IOLog("X1EBattery: published AppleSmartBatteryPack ID=0\n");
+    return pack;
+}
+
 static void x1eBattPublishServicesLocked()
 {
     if (!gX1EBattSnap.infoValid || !gX1EBattSnap.statusValid || !gX1EDisplay)
         return;
     if (!gX1ESmartBattery) {
         gX1ESmartBattery = OSTypeAlloc(AppleSmartBattery);
-        if (gX1ESmartBattery) {
-            if (gX1ESmartBattery->init() && gX1ESmartBattery->attach(gX1EDisplay)) {
-                gX1ESmartBattery->registerService();
-                IOLog("X1EBattery: published AppleSmartBattery (IOPMPowerSource)\n");
-            } else {
-                gX1ESmartBattery->release();
-                gX1ESmartBattery = nullptr;
-            }
+        if (!gX1ESmartBattery)
+            return;
+        if (!gX1ESmartBattery->init() || !gX1ESmartBattery->attach(gX1EDisplay)) {
+            gX1ESmartBattery->release();
+            gX1ESmartBattery = nullptr;
+            return;
         }
-    }
-    if (!gX1ESmartBattery) return;
-
-    gX1ESmartBattery->publishSnapshot(gX1EBattSnap);
-    if (__atomic_load_n(&gX1EBattPackEnabled, __ATOMIC_ACQUIRE) != 0 && !gX1ESmartBatteryPack) {
-        gX1ESmartBatteryPack = OSTypeAlloc(AppleSmartBatteryPack);
-        if (gX1ESmartBatteryPack) {
-            if (gX1ESmartBatteryPack->init() && gX1ESmartBatteryPack->attach(gX1ESmartBattery)) {
-                gX1ESmartBatteryPack->registerService();
-                IOLog("X1EBattery: published AppleSmartBatteryPack ID=0\n");
-            } else {
-                gX1ESmartBatteryPack->release();
-                gX1ESmartBatteryPack = nullptr;
-            }
-        }
+        gX1ESmartBattery->publishSnapshot(gX1EBattSnap);
+        if (AppleSmartBatteryPack *pack = x1eEnsureBatteryPackLocked())
+            pack->publishSnapshot(gX1EBattSnap);
+        gX1ESmartBattery->registerService();
+        IOLog("X1EBattery: published AppleSmartBattery (IOPMPowerSource)\n");
+    } else {
+        if (gX1ESmartBatteryPack)
+            gX1ESmartBatteryPack->publishSnapshot(gX1EBattSnap);
+        else if (AppleSmartBatteryPack *pack = x1eEnsureBatteryPackLocked())
+            pack->publishSnapshot(gX1EBattSnap);
+        gX1ESmartBattery->publishSnapshot(gX1EBattSnap);
     }
     if (gX1ESmartBatteryPack) {
-        gX1ESmartBatteryPack->publishSnapshot(gX1EBattSnap);
         if (!gX1ESmartBatteryBank) {
             gX1ESmartBatteryBank = OSTypeAlloc(AppleSmartBatteryBank);
             if (gX1ESmartBatteryBank) {
@@ -2965,7 +3031,13 @@ static void x1ePmicRecvCb(void *, QcomGlinkChannel *, const uint8_t *data, uint3
     if (hdr.owner == x1e_batt::kOwnerAltmode) {
         if (auto *tp = x1eTypecState()) {
             tp->rxTotal++;
-            if (hdr.opcode == x1e_batt::kOpPanCmd) tp->panReplyDeadline = 0;
+            if (hdr.opcode == x1e_batt::kOpPanCmd) {
+#if X1E_USB4_HANDOFF
+                // GLINK 收包先于轮询超时处理，迟到的回复不能让旧快照重新有效。
+                gUsb4Pan.checkDeadline(mach_absolute_time(), tp->panReplyDeadline);
+#endif
+                tp->panReplyDeadline = 0;
+            }
             tp->lastOpcode = hdr.opcode;
             tp->lastLen = len;
             auto &entry = tp->log[tp->logHead % 8u];
@@ -2983,6 +3055,13 @@ static void x1ePmicRecvCb(void *, QcomGlinkChannel *, const uint8_t *data, uint3
             tp->logHead++;
             if (tp->logCount < 8u) tp->logCount++;
 
+#if X1E_USB4_HANDOFF
+            // 未解码的旧式 0x13 或损坏的 0x16 也可能对应拔出。
+            if (gX1EDpConnectors.reserved && ((hdr.opcode & 0xffu) == 0x13u ||
+                ((hdr.opcode & 0xffu) == x1e_batt::kOpPanNotif &&
+                 (len != sizeof(x1e_batt::PanNotifMsg) || data[12] >= 3))))
+                gUsb4Pan.invalidate();
+#endif
             if ((hdr.opcode & 0xFFu) == x1e_batt::kOpPanNotif && len == sizeof(x1e_batt::PanNotifMsg)) {
                 x1e_batt::PanNotifMsg pm;
                 memcpy(&pm, data, sizeof(pm));
@@ -3009,8 +3088,21 @@ static void x1ePmicRecvCb(void *, QcomGlinkChannel *, const uint8_t *data, uint3
                     ps.vid = pm.vid;
                     ps.events++;
                     const bool restarting = pm.vid == 0 && mach_absolute_time() < tp->panRestartDeadline;
-                    gX1EDpConnectors.update(port, x1e_typec_dp::packPort(ps.orientation, ps.mux, ps.pinAssign,
-                                                                       ps.svid, ps.hpd), restarting);
+                    const uint32_t packed = x1e_typec_dp::packPort(ps.orientation, ps.mux, ps.pinAssign,
+                                                                  ps.svid, ps.hpd);
+#if X1E_USB4_HANDOFF
+                    if (gX1EDpConnectors.reserved)
+                        gUsb4Pan.notify(port, (pm.type != 2 || pm.reserved || (hdr.opcode & 0xff00u)) ? 0 : packed,
+                                        pm.svid, pm.flags, pm.ext[0], pm.ext[1], pm.vid);
+#if X1E_USB4_PORT2
+                    if (gX1EDpConnectors.excludes(port) && gUsb4Pan.samples <= 32u)
+                        IOLog("X1EUsb4PAN2: type=%u op=%08x o=%u mux=%u r=%u vid=%04x svid=%04x "
+                              "flags=%08x tail=%08x/%08x gen=%llu n=%u\n", hdr.type, hdr.opcode,
+                              pm.orientation, pm.mux, pm.reserved, pm.vid, pm.svid, pm.flags,
+                              pm.ext[0], pm.ext[1], (unsigned long long)gUsb4Pan.generation, gUsb4Pan.samples);
+#endif
+#endif
+                    gX1EDpConnectors.update(port, packed, restarting);
                     tp->pendingAckMask |= (1u << port);
                     IOLog("X1ETypecPAN: port=%u o=%u mux=%u op=0x%08x svid=0x%04x paySvid=0x%04x ext=0x%02x pin=0x%x hpd=%d irq=%d\n",
                           port, pm.orientation, pm.mux, hdr.opcode, svid, pm.svid, ext,
@@ -3347,6 +3439,9 @@ static void x1eBattPollStepLocked()
             if (auto *tp = x1eTypecState()) {
                 const uint64_t now = mach_absolute_time();
                 if (tp->panReplyDeadline && now >= tp->panReplyDeadline) {
+#if X1E_USB4_HANDOFF
+                    gUsb4Pan.invalidate();
+#endif
                     tp->panReplyDeadline = 0;
                     tp->enableSent = false;
                 }
@@ -3739,6 +3834,9 @@ static void x1eAdspPauseGlinkCb(void *)
 {
     if (!gX1EBattLock) gX1EBattLock = IOLockAlloc();
     IOLockLock(gX1EBattLock);
+#if X1E_USB4_HANDOFF
+    gUsb4Pan.invalidate();
+#endif
     gX1EBattRunning = false;
     IOLockUnlock(gX1EBattLock);
     if (gX1EBattCall)
@@ -4084,6 +4182,37 @@ SYSCTL_OID_MANUAL(_debug, OID_AUTO, x1e_vpu_ctrl, CTLTYPE_INT | CTLFLAG_RW | CTL
             nullptr, 0, x1eVpuCtrlSysctl, "I",
             "X1E 5.39: VPU33 control (0=close sessions, 1=RO probe, 2=boot+SYS_INIT, 3=HEVC selftest, 4=AVC selftest, 20-22=dec selftest)");
 
+#if X1E_USB4_HANDOFF
+// 采样和采集状态必须在同一把锁下读取。睡眠前以及唤醒前的缓存均作废。
+static bool x1eReservedPanLocked(x1e_usb4::ReservedPan &sample)
+{
+    const auto *pan = __atomic_load_n(&gX1ETypecPan, __ATOMIC_ACQUIRE);
+    const bool online = gX1EBattRunning && gX1EPmicUp && pan &&
+        !x1e_usb4::panReplyExpired(mach_absolute_time(), pan->panReplyDeadline) &&
+        __atomic_load_n(&gX1ETypecPanEnable, __ATOMIC_ACQUIRE) == 3 &&
+        !__atomic_load_n(&gX1ECpuGovSleeping, __ATOMIC_ACQUIRE);
+    if (online) sample = gUsb4Pan;
+    return online;
+}
+
+static bool x1eReservedPanSnapshot(x1e_usb4::ReservedPan &sample)
+{
+    if (!gX1EBattLock || !gX1EDpConnectors.reserved) return false;
+    IOLockLock(gX1EBattLock);
+    const bool online = x1eReservedPanLocked(sample);
+    IOLockUnlock(gX1EBattLock);
+    return online;
+}
+
+static void x1eInvalidateReservedPan()
+{
+    if (!gX1EBattLock || !gX1EDpConnectors.reserved) return;
+    IOLockLock(gX1EBattLock);
+    gUsb4Pan.invalidate();
+    IOLockUnlock(gX1EBattLock);
+}
+#endif
+
 static int x1eTypecStatusSysctl(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req)
 {
     (void)oidp; (void)arg1; (void)arg2;
@@ -4105,6 +4234,18 @@ static int x1eTypecStatusSysctl(struct sysctl_oid *oidp, void *arg1, int arg2, s
             tp->ucsi.conn[1].connected ? 1 : 0, tp->ucsi.conn[1].partnerFlags, tp->ucsi.conn[1].partnerType, tp->ucsi.conn[1].altSvid[0], tp->ucsi.conn[1].altSvid[1], tp->ucsi.conn[1].altMid[0],
             tp->ucsi.conn[2].connected ? 1 : 0, tp->ucsi.conn[2].partnerFlags, tp->ucsi.conn[2].partnerType, tp->ucsi.conn[2].altSvid[0], tp->ucsi.conn[2].altSvid[1], tp->ucsi.conn[2].altMid[0]);
     }
+#if X1E_USB4_HANDOFF
+    if (gX1EBattLock && gX1EDpConnectors.reserved) {
+        x1e_usb4::ReservedPan sample{};
+        const bool online = x1eReservedPanSnapshot(sample);
+        const auto cable = sample.cable();
+        const size_t n = strlen(out);
+        snprintf(out + n, sizeof(out) - n,
+                 " u4p%u(gen=%llu,n=%u,online=%u,probe=%u,candidate_eudo=0x%08x)", x1e_usb4::kReservedPort,
+                 (unsigned long long)sample.generation, sample.samples, unsigned(online),
+                 unsigned(online && sample.probeCandidate()), cable.eudo);
+    }
+#endif
     return SYSCTL_OUT(req, out, strlen(out) + 1u);
 }
 SYSCTL_OID_MANUAL(_debug, OID_AUTO, x1e_typec_status, CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
@@ -4151,9 +4292,14 @@ static int x1eTypecPanSysctl(struct sysctl_oid *oidp, void *arg1, int arg2, stru
     if (err == 0 && req->newptr != USER_ADDR_NULL) {
         if (val < 0) val = 0;
         if (val > 3) val = 3;
+        auto *lock = gX1EBattLock;
+        if (lock) IOLockLock(lock);
+#if X1E_USB4_HANDOFF
+        // 同锁提交模式和代数，避免 2 -> 3 的读者看见上一次会话的通知。
+        if (lock && gX1EDpConnectors.reserved) gUsb4Pan.invalidate();
+#endif
         __atomic_store_n(&gX1ETypecPanEnable, val, __ATOMIC_RELEASE);
-        if (val && gX1EBattLock) {
-            IOLockLock(gX1EBattLock);
+        if (val && lock) {
             gX1EUcsiDeferred = false;
             if (auto *pan = __atomic_load_n(&gX1ETypecPan, __ATOMIC_ACQUIRE)) {
                 pan->panRefreshDeadline = 0;
@@ -4161,8 +4307,8 @@ static int x1eTypecPanSysctl(struct sysctl_oid *oidp, void *arg1, int arg2, stru
                     (pan->ucsi.step == x1e_batt::UcsiSession::Version && !pan->ucsi.reading)))
                     pan->ucsi = {};
             }
-            IOLockUnlock(gX1EBattLock);
         }
+        if (lock) IOLockUnlock(lock);
     }
     return err;
 }
@@ -4323,6 +4469,12 @@ static int x1eDpUsbSysctl(struct sysctl_oid *oidp, void *, int, struct sysctl_re
     auto *shared = x1ePlatformShared();
     if (!link || !shared || !link->lock) return ENODEV;
     IOLockLock(link->lock);
+#if X1E_USB4_HANDOFF
+    if (gX1EDpConnectors.excludes(link->portIndex)) {
+        IOLockUnlock(link->lock);
+        return EBUSY;
+    }
+#endif
     const uint32_t bus = displayUsbBus(link->portIndex);
     const bool allowed = bus && link->pipeActive && link->edidSum.product == 0xbc5au &&
         !strcmp(link->edidSum.mfg, "CYS") && link->generation == gX1EDpConnectors.changes() &&
@@ -4541,6 +4693,9 @@ static IOReturn x1eSystemSleepWakeHandler(void *, void *, UInt32 messageType, IO
                 gpuFn();
         }
         __atomic_store_n(&gX1ECpuGovSleeping, 1, __ATOMIC_RELEASE);
+#if X1E_USB4_HANDOFF
+        x1eInvalidateReservedPan();
+#endif
         if (gX1ECpuFreqReady)
             (void)x1eCpuFreqSetAllClustersKhz(kX1EOppKhz[0]);
         if (messageArgument)
@@ -4550,6 +4705,9 @@ static IOReturn x1eSystemSleepWakeHandler(void *, void *, UInt32 messageType, IO
     case kIOMessageSystemWillPowerOn: {
         IOLog("[x1e-sleep] Driver PostWake coordinator resuming\n");
         __atomic_store_n(&gX1EBattWakeReapply, 1, __ATOMIC_RELEASE);
+#if X1E_USB4_HANDOFF
+        x1eInvalidateReservedPan();
+#endif
         __atomic_store_n(&gX1ECpuGovSleeping, 0, __ATOMIC_RELEASE);
         const int gov = __atomic_load_n(&gX1ECpuFreqGov, __ATOMIC_ACQUIRE);
         if (gX1ECpuFreqReady && gov >= 1)
@@ -4608,6 +4766,7 @@ static void x1eRegisterCursorSysctls(thread_call_param_t, thread_call_param_t)
     sysctl_register_oid(&sysctl__debug_x1e_ftrace_enable);
     sysctl_register_oid(&sysctl__debug_x1e_arm64_mm_regs);
     sysctl_register_oid(&sysctl__debug_x1e_input_boost);
+    sysctl_register_oid(&sysctl__debug_x1e_io_boost);
     sysctl_register_oid(&sysctl__debug_x1e_dpu_90hz);
     sysctl_register_oid(&sysctl__debug_x1e_dpu_ubwc);
     sysctl_register_oid(&sysctl__debug_x1e_dpu_10bit_test);
@@ -4798,6 +4957,20 @@ static void x1eDpu90HzThreadCall(thread_call_param_t p0, thread_call_param_t p1)
 bool XnuDisplay::start(IOService *provider)
 {
     if (fPanel) return startExternalHead(provider);
+#if X1E_USB4_HANDOFF
+    uint32_t portMask = 0;
+    PE_parse_boot_argn("x1e-usb4", &portMask, sizeof(portMask));
+    gX1EDpConnectors.reserved = x1e_usb4::reserveAtBoot(portMask);
+    // 旧的单口实验保留到重启。多口模式下由 USB4 驱动在接管某个口时申请、关闭后归还（X1EUsb4PortClaimV1），
+    // 其余时间该口可以走 DP Alt Mode。以前这里把掩码内的口永久划走，三口 USB4 一开，外接显示器就全部失效。
+    gX1EDpConnectors.reservedMask = gX1EDpConnectors.reserved ? portMask : 0u;
+    setProperty("X1EUsb4PortArbitration", gX1EDpConnectors.reserved ? "reserved" : "dynamic");
+    if (gX1EDpConnectors.reserved || gX1EDpConnectors.reservedMask != 0u) {
+        setProperty("X1EUsb4DisplayReserved", true);
+        setProperty("X1EUsb4DisplayPort", (unsigned long long)x1e_usb4::kReservedPort, 32);
+        setProperty("X1EUsb4DisplayReservedMask", (unsigned long long)gX1EDpConnectors.reservedMask, 32);
+    }
+#endif
     (void)x1ePlatformSharedInit();
     fRefreshHz = X1E_PANEL_90HZ_SWITCH ? 90u : 60u;
     PE_parse_boot_argn("droidvm-display-hz", &fRefreshHz, sizeof(fRefreshHz));
@@ -4916,16 +5089,18 @@ bool XnuDisplay::start(IOService *provider)
     IOLog("XnuDisplay: scanout %#lx %lux%lu row %lu -> render %ux%u (scale %ux, WC + %s + sw-cursor)\n",
           fVideo.v_baseAddr, fVideo.v_width, fVideo.v_height, fVideo.v_rowBytes,
           fRenderWidth, fRenderHeight, fRenderScale, fShadow ? "RAM shadow dirty-span" : "direct");
-    // Clear to a solid colour until the first frame: the boot console's text goes away and the screen shows that this mapping reaches it.
+    // Clear to black until the first frame: the DarwinBoot hand-off text and any early
+    // bring-up bars go away, and the screen stays black (matching the macOS boot logo
+    // background) until WindowServer's first boot frame instead of flashing blue.
     for (unsigned long y = 0; y < fVideo.v_height; y++) {
         auto *row = reinterpret_cast<volatile uint32_t *>(fScanout + y * fVideo.v_rowBytes);
         for (unsigned long x = 0; x < fVideo.v_width; x++)
-            row[x] = 0xff203050;
+            row[x] = 0xff000000u;
     }
     if (fShadow) {
         auto *spx = reinterpret_cast<uint32_t *>(fShadow);
         for (size_t i = 0, n = static_cast<size_t>(fRenderWidth) * fRenderHeight; i < n; i++)
-            spx[i] = 0xff203050;
+            spx[i] = 0xff000000u;
     }
     __builtin_arm_dsb(0xf);
     unsigned useGpu = 0;   // bare-metal GOP scanout: no virtio-gpu
@@ -5096,6 +5271,7 @@ void XnuDisplay::stop(IOService *provider)
             sysctl_unregister_oid(&sysctl__debug_x1e_ftrace_enable);
             sysctl_unregister_oid(&sysctl__debug_x1e_arm64_mm_regs);
             sysctl_unregister_oid(&sysctl__debug_x1e_input_boost);
+            sysctl_unregister_oid(&sysctl__debug_x1e_io_boost);
             sysctl_unregister_oid(&sysctl__debug_x1e_dpu_90hz);
             sysctl_unregister_oid(&sysctl__debug_x1e_surface_fence);
             sysctl_unregister_oid(&sysctl__debug_x1e_vbl_log);
@@ -5883,9 +6059,10 @@ IOReturn XnuDisplay::swap_wait(IOMobileFramebufferUserClient *client, unsigned i
         fWaitBusy++;
     if (timeout == 0)
         fWaitNonBlock++;
+    bool onScreen = false;
     if (result == kIOReturnBusy && timeout == 0) {
-        const bool onScreen = swapID == at<uint32_t>(this, kOnScreenSwapID) ||
-                              (!at<IOMFBSwapIORequest *>(this, kCurrentSwap) && !at<IOMFBSwapIORequest *>(this, kSwapQueueFirst));
+        onScreen = swapID == at<uint32_t>(this, kOnScreenSwapID) ||
+                   (!at<IOMFBSwapIORequest *>(this, kCurrentSwap) && !at<IOMFBSwapIORequest *>(this, kSwapQueueFirst));
         if (onScreen) {
             fWaitReleased++;
             return kIOReturnSuccess;
@@ -5899,11 +6076,25 @@ IOReturn XnuDisplay::swap_wait(IOMobileFramebufferUserClient *client, unsigned i
             fWaitLatchHeld++;
         }
     }
-    if (result != kIOReturnSuccess && (++fWaitFailures <= 20 || fWaitFailures % 1000 == 0))
-        IOLog("XnuDisplay: swap_wait(%u, 0x%x, %u) = 0x%x (%llu failures): onScreen %u power %u/%u powered %u started 0x%x current %p queue %p\n",
-              swapID, options, timeout, result, fWaitFailures, at<uint32_t>(this, kOnScreenSwapID), at<uint32_t>(this, kSystemPowerState),
-              at<uint32_t>(this, kAPIPowerState), at<uint32_t>(this, kHardwarePowered), at<uint8_t>(this, kHardwareStarted),
-              at<IOMFBSwapIORequest *>(this, kCurrentSwap), at<IOMFBSwapIORequest *>(this, kSwapQueueFirst));
+    if (result == kIOReturnBusy) {
+        // A non-blocking poll of an in-flight swap, or the present latch in
+        // gX1ESwapWaitRelease=0 mode, normally answers Busy. Keep it separate
+        // from real IOReturn errors instead of spamming "failures".
+        fWaitPending++;
+        if (fWaitPending <= 5 || fWaitPending % 10000 == 0)
+            IOLog("XnuDisplay: swap_wait(%u, 0x%x, %u) pending 0x%x (%llu pending): onScreen %u (id %u) latch %u power %u/%u powered %u started 0x%x current %p queue %p\n",
+                  swapID, options, timeout, result, fWaitPending, onScreen ? 1u : 0u, at<uint32_t>(this, kOnScreenSwapID),
+                  fLatchPending ? 1u : 0u, at<uint32_t>(this, kSystemPowerState), at<uint32_t>(this, kAPIPowerState),
+                  at<uint32_t>(this, kHardwarePowered), at<uint8_t>(this, kHardwareStarted),
+                  at<IOMFBSwapIORequest *>(this, kCurrentSwap), at<IOMFBSwapIORequest *>(this, kSwapQueueFirst));
+    } else if (result != kIOReturnSuccess) {
+        if (++fWaitErrors <= 20 || fWaitErrors % 1000 == 0)
+            IOLog("XnuDisplay: swap_wait(%u, 0x%x, %u) = 0x%x (%llu errors): onScreen %u (id %u) latch %u power %u/%u powered %u started 0x%x current %p queue %p\n",
+                  swapID, options, timeout, result, fWaitErrors, onScreen ? 1u : 0u, at<uint32_t>(this, kOnScreenSwapID),
+                  fLatchPending ? 1u : 0u, at<uint32_t>(this, kSystemPowerState), at<uint32_t>(this, kAPIPowerState),
+                  at<uint32_t>(this, kHardwarePowered), at<uint8_t>(this, kHardwareStarted),
+                  at<IOMFBSwapIORequest *>(this, kCurrentSwap), at<IOMFBSwapIORequest *>(this, kSwapQueueFirst));
+    }
     return result;
 }
 
@@ -6072,6 +6263,72 @@ IOReturn XnuDisplay::callPlatformFunction(const OSSymbol *functionName, bool wai
                                           void *param1, void *param2, void *param3, void *param4)
 {
     if (functionName) {
+#if X1E_USB4_HANDOFF
+        if (functionName->isEqualTo(x1e_usb4::kPanFunction)) {
+            if (!param1) return kIOReturnBadArgument;
+            const bool valid = x1eReservedPanSnapshot(*static_cast<x1e_usb4::ReservedPan *>(param1));
+            return valid ? kIOReturnSuccess : kIOReturnNotReady;
+        }
+        // 完整版 ADSP 接管进度（<0 失败，0 未开始，12 完成）：接管前 Type-C 口一律报非 USB4，不能据此判断
+        if (functionName->isEqualTo("X1EAdspStageV1")) {
+            if (!param1) return kIOReturnBadArgument;
+            *static_cast<int32_t *>(param1) = __atomic_load_n(&x1e_adsp_pas::gPas.stage, __ATOMIC_ACQUIRE);
+            return kIOReturnSuccess;
+        }
+        // param1 = 口号，param2 = 1 申请 / 0 归还。DP 仍占用该口的 PHY 或重定时器时拒绝，调用方稍后重试。
+        if (functionName->isEqualTo("X1EUsb4PortClaimV1")) {
+            const uintptr_t index = reinterpret_cast<uintptr_t>(param1);
+            if (index >= x1e_typec_dp::kPortCount) return kIOReturnBadArgument;
+            if (!gX1EBattLock) return kIOReturnNotReady;
+            IOLockLock(gX1EBattLock);
+            bool ok = true;
+            if (!param2) {
+                gX1EDpConnectors.release(uint32_t(index));
+            } else {
+                auto *link = __atomic_load_n(&x1e_typec_dp::gDp0State, __ATOMIC_ACQUIRE);
+                const bool locked = link && link->lock && IOLockTryLock(link->lock);
+                if (link && (!locked || (link->portIndex == index &&
+                                         (link->pipeActive || link->route.saved || link->retimerSaved)))) ok = false;
+                if (ok) ok = gX1EDpConnectors.claim(uint32_t(index));
+                // Optional output for the new owner. Keep the history until a successful claim.
+                if (ok && locked && param3) {
+                    *static_cast<bool *>(param3) = link->retimerUsedForDp[index];
+                    link->retimerUsedForDp[index] = false;
+                }
+                if (locked) IOLockUnlock(link->lock);
+            }
+            const uint32_t claimed = __atomic_load_n(&gX1EDpConnectors.claimed, __ATOMIC_ACQUIRE);
+            IOLockUnlock(gX1EBattLock);
+            setProperty("X1EUsb4ClaimedPorts", (unsigned long long)claimed, 32);
+            return ok ? kIOReturnSuccess : kIOReturnBusy;
+        }
+        if (functionName->isEqualTo("X1EUsb4PanPortV1")) {
+            const uintptr_t portIdx = reinterpret_cast<uintptr_t>(param1);
+            if (portIdx >= 3u || !param2 || !param3) return kIOReturnBadArgument;
+            auto *tp = __atomic_load_n(&gX1ETypecPan, __ATOMIC_ACQUIRE);
+            if (!tp) return kIOReturnNotReady;
+            const auto &p = tp->ports[portIdx];
+            if (!p.valid) return kIOReturnNotReady;
+            *static_cast<uint32_t *>(param2) = x1e_typec_dp::packPort(p.orientation, p.mux, p.pinAssign, p.svid, p.hpd);
+            *static_cast<uint32_t *>(param3) = uint32_t(p.extByte);
+            return kIOReturnSuccess;
+        }
+#if !X1E_USB4_PORT2
+        if (functionName->isEqualTo(x1e_usb4::kDisplayLease)) {
+            if (!param1 || !gX1EBattLock) return kIOReturnNotReady;
+            const auto &request = *static_cast<const x1e_usb4::LeaseRequest *>(param1);
+            auto *shared = x1ePlatformShared();
+            x1e_usb4::PanSnapshot now{};
+            IOLockLock(gX1EBattLock);
+            const bool available = shared && !__atomic_load_n(&shared->systemSleeping, __ATOMIC_ACQUIRE) &&
+                gX1EDpConnectors.excludes(0) && gX1EDpConnectors.candidate() != 0 &&
+                x1eReservedPanLocked(now) && request.initial.unchanged(now);
+            const bool ok = gUsb4DisplayLease.process(request, available);
+            IOLockUnlock(gX1EBattLock);
+            return ok ? kIOReturnSuccess : kIOReturnNotReady;
+        }
+#endif
+#endif
         if (functionName->isEqualTo("X1EBrightnessStep")) {
             int delta = static_cast<int>(reinterpret_cast<intptr_t>(param1));
             return x1eEdpStep(delta) == 0 ? kIOReturnSuccess : kIOReturnError;
@@ -7522,9 +7779,9 @@ void XnuDisplay::publishDpuDiagProperties_gated()
                  gX1EPresentLatch, fLatchDone, fLatchHist[1], fLatchHist[2], fLatchHist[3],
                  fLatchMaxTicks, fLatchTimeouts, fLatchNoFlip, fLatchPending ? 1 : 0, fGpuFrameSkips, fGpuLateWork);
         setProperty("X1EPresentLatch", lb);
-        snprintf(lb, sizeof(lb), "release=%d calls=%llu nonblock=%llu busy=%llu released=%llu latchReleased=%llu latchHeld=%llu relbuf=%llu",
+        snprintf(lb, sizeof(lb), "release=%d calls=%llu nonblock=%llu busy=%llu released=%llu latchReleased=%llu latchHeld=%llu pending=%llu errors=%llu relbuf=%llu",
                  gX1ESwapWaitRelease, fWaitCalls, fWaitNonBlock, fWaitBusy, fWaitReleased,
-                 fWaitLatchReleased, fWaitLatchHeld, fRelbufSent);
+                 fWaitLatchReleased, fWaitLatchHeld, fWaitPending, fWaitErrors, fRelbufSent);
         setProperty("X1ESwapWait", lb);
         setProperty("X1ERelbufInfoSent", fRelbufSent, 64);
         snprintf(lb, sizeof(lb), "on=%d hits=%llu misses=%llu saved=%llu",
@@ -9201,8 +9458,7 @@ bool XnuDisplay::dpuDirectFlip(IOSurface *surface, bool refresh, const x1e_gpu::
             w >= fVideo.v_width && h >= fVideo.v_height && w <= 4096u && h <= 2560u &&
             w <= fVideo.v_width * 2u && !(w & 1u) &&
             w * static_cast<uint64_t>(fVideo.v_height) == h * static_cast<uint64_t>(fVideo.v_width);
-        const bool sizeValid = fPanel ? (w >= 1280u && w <= 4096u && !(w & 1u) &&
-                                         h <= 2560u && w * 5u == h * 8u)
+        const bool sizeValid = fPanel ? x1e_typec_dp::dpuExternalSourceFits(w, h, uint32_t(fVideo.v_width), uint32_t(fVideo.v_height))
                                       : (internalNative || internalScaled);
         if (fmtInfo.kind == x1e_10bit::kScanUnsupported || !sizeValid) {
             fDpuLastFbW = static_cast<uint32_t>(w);
@@ -9495,6 +9751,12 @@ int XnuDisplay::dp0MirrorCtl(int cmd)
         return ENODEV;
     }
     if (st->lock) IOLockLock(st->lock);
+#if X1E_USB4_HANDOFF
+    if (gX1EDpConnectors.excludes(st->portIndex)) {
+        IOLockUnlock(st->lock);
+        return EBUSY;
+    }
+#endif
     if (cmd == 13 && (gX1EDpConnectors.candidate() != st->portIndex ||
                       gX1EDpConnectors.changes() != st->generation ||
                       !desktopPort(gX1EDpConnectors.info(st->portIndex)))) {
@@ -9550,8 +9812,8 @@ int XnuDisplay::dp0MirrorCtl(int cmd)
         char err[128] = {};
         uint32_t opts = static_cast<uint32_t>(__atomic_load_n(&gX1EDp0MirrorOpt, __ATOMIC_ACQUIRE));
         const bool extend = __atomic_load_n(&gX1EExtend, __ATOMIC_ACQUIRE) && fExternalHead &&
-            fExternalHead->fDpuRefreshGate && st->edidSum.product == 0xbc5au && !strcmp(st->edidSum.mfg, "CYS") &&
-            st->mode.hdisplay == 2560u && st->mode.vdisplay == 1600u && opts == kDesktopOptions;
+            fExternalHead->fDpuRefreshGate && externalModeFits(st->mode, st->linkMbps, st->linkLanes) &&
+            opts == kDesktopOptions;
         if ((extend || st->mode.pclkKhz > 300000u) && (opts & kMirOptScale) && (opts & kMirOptSplit) &&
             !(opts & (kMirOptDma1 | kMirOptBorderOnly))) opts |= kMirOptDualFetch;
         const uint32_t control = mirrorCtl(opts);
@@ -9559,8 +9821,9 @@ int XnuDisplay::dp0MirrorCtl(int cmd)
         const bool conflict = ((opts & (kMirOptDma1 | kMirOptCursor)) && (!(gX1ECursorFix & 8) ||
                               (internalFetch & 2u))) || ((opts & (kMirOptDualFetch | kMirOptCursor)) &&
                               gX1ECursorPipe == 1) || ((opts & kMirOptDualFetch) && (internalFetch & (1u << 18)));
-        const bool supported = st->mode.hdisplay <= 2560u && st->mode.vdisplay <= 1840u &&
-            (!(opts & kMirOptScale) || dpuMirrorFit(fVideo.v_width, fVideo.v_height, st->mode.hdisplay, st->mode.vdisplay));
+        // 扩展模式不要求与内屏同比例：首帧到来之前先 1:1 显示内屏的一部分，之后由外屏自己的画面接管。
+        const bool supported = extend || (st->mode.hdisplay <= 2560u && st->mode.vdisplay <= 1840u &&
+            (!(opts & kMirOptScale) || dpuMirrorFit(fVideo.v_width, fVideo.v_height, st->mode.hdisplay, st->mode.vdisplay)));
         rc = (on || conflict) ? EBUSY : (!supported ? EINVAL : dp0PrepDpuSourceLocked(st, err, sizeof(err), opts));
         if (rc != 0) {
             snprintf(st->status, sizeof(st->status), "mirror %s", on ? "err=already_on" : conflict ?
@@ -10398,9 +10661,12 @@ bool XnuDisplay::createDisplayAttributes()
         IOLog("[x1e-g5-2] TimingElements (1 mode, 90hz_mode=%u): %u Hz\n",
               fDpu90HzMode, fTimingCount > 0u ? fTimingHz[0] : 0u);
     }
+    const x1e_typec_dp::ExternalIdentity *sink = fPanel && fExternalId.mfg[0] ? &fExternalId : nullptr;
+    const bool sinkColors = sink && sink->red[0] && sink->green[1] && sink->blue[0] && sink->blue[1] && sink->white[1];
     bool done = false;
     OSDictionary *attributes = OSDictionary::withCapacity(16), *product = OSDictionary::withCapacity(8);
-    OSDictionary *chromaticity = OSDictionary::withCapacity(3), *whitePoint = point(20493, 21561);
+    OSDictionary *chromaticity = OSDictionary::withCapacity(3), *whitePoint = sinkColors ?
+        point(sink->white[0], sink->white[1]) : point(20493, 21561);
     OSDictionary *transport = OSDictionary::withCapacity(2), *sourceLimits = OSDictionary::withCapacity(5);
     OSDictionary *scalingLimits = OSDictionary::withCapacity(2);
     OSArray *colors = OSArray::withCapacity(1), *timings = OSArray::withCapacity(fTimingCount), *timingColors = OSArray::withCapacity(1);
@@ -10418,7 +10684,7 @@ bool XnuDisplay::createDisplayAttributes()
     // displayUUID binding remains invariant across x1e-notch-mode 0/1/2.
     const uint32_t serialW = fRenderWidth ? fRenderWidth : static_cast<uint32_t>(fVideo.v_width);
     const uint32_t serialH = fRenderHeight ? fRenderHeight : static_cast<uint32_t>(fVideo.v_height);
-    const uint32_t displaySerial = fPanel ? 0x01010125u :
+    const uint32_t displaySerial = sink ? sink->serial : fPanel ? 0x01010125u :
         ((serialW == 1280 && serialH == 800) ? 0 : (serialW << 16 | serialH));
     do {
         if (!attributes || !product || !chromaticity || !whitePoint || !transport || !sourceLimits || !scalingLimits || !colors ||
@@ -10480,20 +10746,22 @@ bool XnuDisplay::createDisplayAttributes()
         // 2880x1620 panel with only the default 1440x810 HiDPI mode.  A550 is
         // an unused product ID reserved for this ASUS port, so CoreDisplay
         // reads our own /Library override exclusively.
-        if (!(appendString(product, "ManufacturerID", fPanel ? "CYS" : "APP") &&
+        if (!(appendString(product, "ManufacturerID", sink ? sink->mfg : fPanel ? "CYS" : "APP") &&
               appendNumber(product, "ProductID",
-                           fPanel ? 0xbc5a :
-                                   (X1E_MACHINE_ASUS_VIVOBOOK_S15 ? 0xa550 : 0xa068)) &&
+                           sink ? sink->product :
+                                  fPanel ? 0xbc5a :
+                                          (X1E_MACHINE_ASUS_VIVOBOOK_S15 ? 0xa550 : 0xa068)) &&
               appendNumber(product, "SerialNumber", displaySerial) &&
-              appendString(product, "ProductName", fPanel ? "TYPEC" : "Built-in PROLED XDR Display") &&
-              appendNumber(product, "WeekOfManufacture", fPanel ? 5 : 42) &&
-              appendNumber(product, "YearOfManufacture", fPanel ? 2023 : 2026)))
+              appendString(product, "ProductName", sink ? sink->name : fPanel ? "TYPEC" : "Built-in PROLED XDR Display") &&
+              appendNumber(product, "WeekOfManufacture", sink ? sink->week : fPanel ? 5 : 42) &&
+              appendNumber(product, "YearOfManufacture", sink ? sink->year : fPanel ? 2023 : 2026)))
             break;
         // Native Samsung OLED SDC ATNA45DC02-0 hardware EDID chromaticity (100% DCI-P3 / 10-bit):
         // Measured from /sys/class/drm/card0-eDP-1/edid:
         //   R=(0.6836, 0.3164), G=(0.2402, 0.7139), B=(0.1396, 0.0439), W=(0.3125, 0.3291), gamma=2.20
-        if (!(appendDictionary(chromaticity, "Red", point(44800, 20736)) && appendDictionary(chromaticity, "Green", point(15744, 46784)) &&
-              appendDictionary(chromaticity, "Blue", point(9152, 2880))))
+        if (!(appendDictionary(chromaticity, "Red", sinkColors ? point(sink->red[0], sink->red[1]) : point(44800, 20736)) &&
+              appendDictionary(chromaticity, "Green", sinkColors ? point(sink->green[0], sink->green[1]) : point(15744, 46784)) &&
+              appendDictionary(chromaticity, "Blue", sinkColors ? point(sink->blue[0], sink->blue[1]) : point(9152, 2880))))
             break;
         if (!appendNumber(whitePoint, "Gamma", 144179))   // 2.2
             break;
@@ -10503,8 +10771,8 @@ bool XnuDisplay::createDisplayAttributes()
                                     fbBgra ? kOSBooleanTrue : kOSBooleanFalse) &&
               attributes->setObject("DefaultWhitePoint", whitePoint) && attributes->setObject("SupportsStandby", kOSBooleanTrue) &&
               appendNumber(attributes, "ContinuousFrequencySupport", 3) &&
-              appendNumber(attributes, "MaxHorizontalImageSize", fPanel ? 34u : (kWidthMM + 5) / 10) &&
-              appendNumber(attributes, "MaxVerticalImageSize", fPanel ? 22u : (kHeightMM + 5) / 10) &&
+              appendNumber(attributes, "MaxHorizontalImageSize", sink ? (sink->widthMm + 5) / 10 : fPanel ? 34u : (kWidthMM + 5) / 10) &&
+              appendNumber(attributes, "MaxVerticalImageSize", sink ? (sink->heightMm + 5) / 10 : fPanel ? 22u : (kHeightMM + 5) / 10) &&
               appendNumber(attributes, "NativeFormatHorizontalPixels", width) && appendNumber(attributes, "NativeFormatVerticalPixels", height) &&
               appendNumber(attributes, "PreciseAspectRatio", (static_cast<uint64_t>(width) << 16) / height)))
             break;
@@ -10512,7 +10780,7 @@ bool XnuDisplay::createDisplayAttributes()
               appendString(transport, "Downstream", fPanel ? "DisplayPort" : "Other")))
             break;
         if (!(appendNumber(sourceLimits, "MaxSrcBufferWidth", 16384) && appendNumber(sourceLimits, "MaxSrcBufferHeight", 16384) &&
-              appendNumber(sourceLimits, "MaxSrcRectWidth", 8192) && appendNumber(sourceLimits, "MaxSrcRectTotal", 0) &&
+              appendNumber(sourceLimits, "MaxSrcRectWidth", sink ? x1e_typec_dp::kExternalMaxSrcWidth : 8192) && appendNumber(sourceLimits, "MaxSrcRectTotal", 0) &&
               appendNumber(sourceLimits, "IOMFBMaxCompressedSizeInBytes", 0)))
             break;
         if (!(appendNumber(scalingLimits, "RGBLayer_MinScaleFraction", 4) && appendNumber(scalingLimits, "RGBLayer_MaxScale", 4)))
@@ -10706,7 +10974,7 @@ void XnuDisplay::updateAsusScaledModeRefreshGated(uint32_t surfaceW, uint32_t su
 IOReturn XnuDisplay::get_dot_pitch(unsigned int *pitch)
 {
     const uint32_t dispW = fPanelWidth ? fPanelWidth : (fRenderWidth ? fRenderWidth : static_cast<uint32_t>(fVideo.v_width));
-    *pitch = static_cast<unsigned int>(dispW * 25.46 / (fPanel ? 344u : kWidthMM) + 0.5);
+    *pitch = static_cast<unsigned int>(dispW * 25.46 / (fPanel ? (fExternalId.mfg[0] && fExternalId.widthMm ? fExternalId.widthMm : 344u) : kWidthMM) + 0.5);
     return kIOReturnSuccess;
 }
 

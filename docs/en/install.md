@@ -218,7 +218,7 @@ python3 tools/add-gpu-bundle-trustcache.py \
 sudo tools/apfs-repair-cloneinfo.py /dev/nvme0n1p19 --repair
 ```
 
-`build-bundle-linux.py` compiles the verified v59 frontend snapshot. With `--photos-xr`, it applies the upstream Photos Color XR patch adapted for the ASUS `&BGA/&RhA` surface path. The patch is pinned to the known-good frontend hash and fails closed on an unexpected input. This mode is enabled only for system Photos and WindowServer on macOS 27.2 build `26B8125` and macOS 27.3 build `26C60`; other systems keep the original path.
+`build-bundle-linux.py` regenerates the AIR/PM4/frontend sources from the merged NativeMetal tree, rebuilds the arm64e `native-metal-v2-ffi` Rust archive from the patched sources via `deps/native-metal/tooling` cargo + `llvm-objcopy` PAC renames, and compiles the C/C++/ObjC++ units with Linux clang. With `--photos-xr`, it applies the regenerated Photos Color XR patch adapted for the ASUS `&BGA/&RhA` surface path; the patch is pinned to the generated frontend SHA-256 `77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d` and fails closed on an unexpected input. This mode is enabled only for system Photos and WindowServer on macOS 27.2 build `26B8125` and macOS 27.3 build `26C60`; other systems keep the original path. Refresh NativeMetal (`f884d7e` + current v59/compat patches) and Mesa (`85fda3b` + current ir3 patch) and rebuild the Mesa archives before rebuilding the bundle. The 2026-12-23 ASUS Weather depth-mip build produced Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab` (binary SHA-256 `cecf488d1f0ffa00981ffd1b61a5d85f2c45c3e13476baf824d53e96582cc294`) and trustcache SHA-256 `e670211cdafbc593be9abc9e0311c65620868ace4e8a432916eb85e6455135ac`; the prior frontend build was loaded by WindowServer at boot with zero GPU resets, while the Weather build's probe/launch validation was pending after the host became unreachable.
 
 Before installation, back up the old p19 plugin and `build/efi/kc-x1e.macho.trustcache`. Verify that `.trustcache.new` retains every old module and adds only the new plugin CDHash, then promote it to `build/efi/kc-x1e.macho.trustcache` and deploy the ESP. Do not leave old plugin backups on the ESP. `NativeAdrenoMetalV2.bundle` goes into `/Library/GPUBundles/` on the Data volume; keep `XnuCpuMetal.bundle` as the CPU fallback and GPU-boot dependency.
 
@@ -314,7 +314,7 @@ sysctl -n debug.x1e_audio_status
 system_profiler SPAudioDataType
 ```
 
-The code targets ASUS's single WSA bus, two WSA884x speakers, shared GPIO12 reset and two-channel output. Hardware testing confirms CoreAudio default input/output devices (2 channels, 48 kHz), audible speaker output and a passing DMIC self-test.
+The code targets ASUS's single WSA bus, two WSA884x speakers, shared GPIO12 reset and two-channel output. Hardware testing confirms CoreAudio default input/output devices (2 channels, 48 kHz), audible speaker output and, after the 2026-12-23 WCD9385 MIC BIAS3 fix, non-zero internal DMIC capture (boot self-test `pk=577, nz=58367`; live probe `pk=345, nz=56372`).
 
 ### Camera
 
@@ -331,6 +331,28 @@ sudo /usr/local/libexec/x1e-camera-setup.sh
 
 The KC now includes `X1ECamera` as the final fileset. The default GPU entry already carries `x1e-camera=3`, while the CPU fallback stays camera-free. The driver follows `OV02C10 → CSIPHY4 → CSID0 → IFE0`, does not touch Yoga's shutter GPIO99 or privacy LED GPIO110, and uses sensor HFLIP/VFLIP to correct the ASUS module's 180° orientation. Real capture and local preview are verified; for Photo Booth/FaceTime, confirm that `X1E Camera Extension` is approved in Privacy & Security.
 
+### Bluetooth
+
+Build `x1e-bluetool` with `tools/stage5-bt/build-bluetool-macos.sh`, copy the resulting `build/stage5-bt/x1e-bluetool` to the macOS Data volume, and ad-hoc sign it there if it was cross-compiled on Linux:
+
+```bash
+bash tools/stage5-bt/build-bluetool-macos.sh
+sudo install -o root -g wheel -m 755 build/stage5-bt/x1e-bluetool /usr/local/libexec/x1e-bluetool
+sudo codesign --force --sign - --timestamp=none /usr/local/libexec/x1e-bluetool
+sudo install -o root -g wheel -m 644 tools/stage5-bt/org.x1e.bluetool.plist /Library/LaunchDaemons/org.x1e.bluetool.plist
+sudo launchctl disable system/com.apple.BlueTool
+sudo launchctl bootout system /System/Library/LaunchDaemons/com.apple.BlueTool.plist 2>/dev/null || true
+sudo launchctl enable system/org.x1e.bluetool
+sudo launchctl bootstrap system /Library/LaunchDaemons/org.x1e.bluetool.plist
+sudo launchctl kickstart -k system/com.apple.bluetoothd
+```
+
+The `x1e-bluetool` replacement is required on ASUS: stock `BlueTool` leaves the controller at `State: Off` / `Address: NULL` even though the kernel driver loaded firmware and exposed `/dev/cu.BLTH`. Verify with `system_profiler SPBluetoothDataType` (`State: On`, non-null `Address`).
+
+### Display defaults and modes
+
+Generate the ASUS display override with `tools/macos/make-display-override.py --machine asus-vivobook-s15 --out build/display-override/asus-vivobook-s15`, then install `DisplayVendorID-610/*` under `/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-610/`. Install `tools/macos/com.x1e.display-default.plist` as `~/Library/LaunchAgents/com.x1e.display-default.plist` (default `--ensure 1440 810`). Only `1440×810` exact 2× HiDPI and native `2880×1620` 1× are exposed; the 1× mode may require `System Settings > Displays > Advanced… > Show all resolutions`. Log out and back in (or reboot) after changing the override.
+
 ### Remote diagnostics
 
 Enable Remote Login in macOS so Terminal on the machine or a LAN SSH client can fetch logs and run read-only diagnostics:
@@ -338,6 +360,12 @@ Enable Remote Login in macOS so Terminal on the machine or a LAN SSH client can 
 ```bash
 sudo /usr/local/libexec/x1e-enable-remote.sh
 ```
+
+### Known limitations / not yet validated
+
+- **Apple Account / App Store sign-in**: the signed local MobileActivation bridge (`x1e-absentd`, installed through `k27-deny-exec`) is in the default build and keeps `mobileactivationd` running; interactive Apple Account sign-in and local Find My Mac enabling were verified on ASUS on 2026-12-22 (see the ASUS status notes). The bridge returns clean local errors for BAA/DCRT/UCRT/attestation and is not a SEP bypass; App Store sign-in was also verified (possible display/UI anomalies remain under investigation) and advanced SEP/OIC-backed Activation Lock/lost-mode attestation remains limited.
+- **USB4 / Thunderbolt 4**: upstream stage 2 is merged and adapted for the two ASUS USB-C ports (Port 0/1). Build with `X1E_USB4=1`; it now builds on the ASUS legacy 27.2 profile and the driver loads inert by default (`X1EUsb4RawMask=0`). Select the opt-in `macos-usb4` menu entry (`x1e-usb4=3`, 955/1000 bytes) for USB4; real USB4 storage/DP/Thunderbolt hardware validation is still pending. Yoga legacy still requires the 26C60 profile.
+- **Upstream Metal frontend features**: the AIR compiler pool, disk pack cache, dynamic threadgroup specialization and A740 blit/UCHE changes were rebuilt into the ASUS Linux GPU bundle from merged NativeMetal/Mesa sources (Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`) and loaded by WindowServer on `26B8125`; the Weather depth-mip rebuild adds TILE6_3 depth/stencil mip support, its five-level probe passes and Weather launches cleanly; logged-in Photos gallery/UI validation and ASUS performance benchmarks are still pending.
 
 ## 11. Recovery and troubleshooting
 

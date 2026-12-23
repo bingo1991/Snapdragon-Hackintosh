@@ -12,19 +12,28 @@ Prepare NativeMetal and Mesa using the [installation guide](../../../docs/en/ins
 python3 tools/stage4-native-metal/build-bundle-linux.py --photos-xr
 ```
 
-The output is `deps/native-metal/build-bundle-photos-xr/NativeAdrenoMetalV2.bundle`. The script checks the pinned ASUS v59 frontend hash and applies `frontend.patch` only to that snapshot; a mismatch stops the build. Install the matching trustcache update and reboot so Photos and WindowServer load the same plugin. To roll back, restore the saved plugin and trustcache, or rebuild without `--photos-xr`, reinstall, and reboot.
+The output is `deps/native-metal/build-bundle-photos-xr/NativeAdrenoMetalV2.bundle`. `X1E_PHOTOS_XR_TRACE` defaults to `0` and takes effect only at build time; prefix the command with `X1E_PHOTOS_XR_TRACE=1` for diagnostics and rebuild without tracing for normal use. The script checks the pinned generated frontend hash (`77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d`) produced from the merged NativeMetal tree and applies `frontend.patch` only to that snapshot; a mismatch stops the build. Back up the current plugin and record its digest, install the matching trustcache update and reboot so Photos and WindowServer load the same plugin. To roll back, restore the saved plugin and trustcache, or rebuild without `--photos-xr`, reinstall, and reboot.
 
 ## Scope
 
-- The opt-in build adds the XR capability query only in system Photos and WindowServer. Photos uses FP16 intermediate textures to write formats 552–555. WindowServer can test its own XR textures. Importing an external shared XR surface requires matching format, layout, write generation and seed, and permits reads only. Surface metadata provides consistency checks without authenticating the sender.
-- After a validated 554 store, the gallery checks the built-in display window and layer. Rebinding requires a single visible matching target in the same window. It stops if the previous layer is still visible, the target is ambiguous or its properties differ. Turning Full HDR off withdraws the plugin’s EDR request while keeping the same layer under observation. Turning it back on triggers another check of the window, display and layer uniqueness. The plugin does not write preferences or change the display color profile.
-- On ARM64, eligible Photos 554 stores use NEON for groups of eight pixels and scalar conversion for the tail. Fence waits, locking, seed validation and publication keep their ordering.
+Only system Photos and WindowServer gain the XR capability query. Photos uses FP16 intermediate textures to write formats 552–555. WindowServer can test its own XR textures. External shared XR surfaces are read-only and require matching format, layout, write generation and seed. Surface metadata provides consistency checks without authenticating the sender.
 
 83ED is the test model. Runtime checks cover the kernel build, process identity and X1-85 chip. The synthetic Mac model is not used to identify the board. The renderer can compile Metal shaders before the gallery appears, so the Photos process on that device uses the Tier 2 argument-buffer compilation option across stages. The override excludes OpenCL and other applications. Only a missing Core Image name in a lookup without function constants can trigger an exact-name fallback in the original library.
 
-Closing the window clears the gallery state. After resizing, the original layer can confirm its new dimensions or a new validated store can trigger matching. Periodic checks still verify foreground state, display, visibility and preferences. An unchanged layer that already owns the request skips the full layer-tree scan.
+### Two ways to store format 554
 
-A frame awaiting writeback cannot be reused. Main and submit threads reject this conflict immediately. Other threads may wait up to 350 ms. Aborted writes are quarantined before their reservations are released. Each XR intermediate surface is capped at 128 MiB. Each command buffer can retain at most 128 MiB of XR copy staging in total. Concurrent surfaces and command buffers have separate limits.
+- **Zero-plane Core Animation surfaces.** [Import checks](Policy.hpp) require a QuartzCore call in Photos that imports a linear `w30r` IOSurface with `IOSurfaceGetPlaneCount` equal to zero. The texture must be 2D `BGR10_XR` (554), `Managed`, with only `RenderTarget` usage, one sample, one array layer, one mip level and depth one. Dimensions must match the surface. [Layout checks](Receipt.hpp) also verify the surface ID, four bytes per pixel, row stride and allocation size. Textures created internally by the plugin cannot trigger this path.
+- **Single-plane surfaces.** [Ticket](Ticket.hpp) governs writes to `&w3r`. If a previous Store is still queued, main and submit threads reject conflicting full-frame reuse immediately. Other threads may wait up to 350 ms. Aborted writes are quarantined before reservations are released. The zero-plane path has no such ticket.
+
+Eligibility belongs to the imported texture. Every writer in the merged batch must qualify as a Core Animation import. A mixed batch or CPU write cannot trigger a layer change. For linear 554 writes at the end of a command buffer, [synchronous writeback](frontend.patch) requires write-only access to the FP16 shadow and no direct access tokens. On success, the plugin waits for the GPU fence, writes back and publishes a linear receipt before sending Scheduled notifications. Only a verified receipt with the current write’s seed can trigger a [gallery scan](Gallery.hpp) after reservations are released. The same layer checks apply to both paths. WindowServer retains read-only access.
+
+On little-endian ARM64, [NEON conversion](Packing.hpp) unpacks and packs eligible linear surfaces in groups of eight pixels. Unpacking supports odd row addresses. Packing requires an even source row address. Scalar conversion handles all tails and odd-addressed packing inputs. Eligible single-plane 554 client stores still use NEON packing. Each XR intermediate surface is capped at 128 MiB. Each command buffer can retain at most 128 MiB of XR copy staging in total.
+
+### Layers and HDR
+
+On the main thread, the plugin looks for a unique visible 554 layer in a window on the built-in display with the same device and drawable size. The layer must be opaque, use Display P3 and have `framebufferOnly` enabled with no existing EDR request. A match switches the layer to `RGBA16Float` and disables `framebufferOnly`. Rebinding requires the same window. A visible previous layer or an ambiguous match prevents the switch. Turning Full HDR off withdraws the plugin’s EDR request. Turning it back on triggers another check of the window, display and layer uniqueness. The plugin does not write preferences or change the display color profile.
+
+Closing the window clears the gallery state. After resizing, the original layer can confirm its new dimensions or a new validated store can trigger matching. Periodic checks still verify foreground state, display, visibility and preferences. An unchanged layer that already owns the request skips the full layer-tree scan.
 
 When returning to the library from the sidebar, a window update or a matching FP16 draw can trigger an earlier check. Only the main thread can revalidate layer ownership and restore EDR. Duplicate notifications coalesce and stale callbacks expire. If the previous layer has detached, the plugin tries a same-size replacement early and keeps the original timed retries.
 
@@ -39,6 +48,16 @@ clang++ -std=c++17 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined \
 /tmp/test_photos_pixels
 ```
 
-The full concurrency, gallery, cancelled-write and IOSurface tests still run with `bash tools/stage4-native-metal/photos/test.sh` on an Apple Silicon Mac with the macOS 27 SDK.
+The full concurrency, gallery, cancelled-write and IOSurface tests still run with `bash tools/stage4-native-metal/photos/test.sh` on an Apple Silicon Mac with the macOS 27 SDK. The upstream ASan/UBSan cases cover concurrent first queries, cancelled writes, layer replacement, both IOSurface receipt types, zero-plane import eligibility and pixel conversion. The 554 unpack tests compare output byte for byte against the scalar reference across all 1024 code values, varying alignment, row padding, tails and a 2400×1398 surface.
+
+TRACE counts events per process and logs each reason at most once per second. When the observed gallery window closes or Photos quits normally, it logs cumulative totals if new events occurred. On the target, limit the query to the relevant interval and subsystem.
+
+```bash
+log show --last 3m --style compact --predicate 'subsystem == "com.x1e.photos-xr"'
+```
+
+**Upstream measurement on 26C60 (ASUS retest pending).** The original path published zero-plane receipts without triggering a gallery scan. Changing notification order alone left the grid blank. Triggering the scan restored thumbnails over Screen Sharing in All Photos, Months and Years in a temporary library with representative monthly and yearly assets. Conversion tests passed. The device trace shows `ca-linear` → `publish-linear` → `match1` → `set-ok` → `gallery-pass`. The trace build and release build each passed three cold starts and 30 round trips between Library and Collections.
+
+**Interpretation.** The evidence points to the missing gallery scan as the cause of this blank grid. A rejected WindowServer import remains unproven. The physical panel and HDR color accuracy require separate confirmation.
 
 On the target, compare default and opt-in builds for Color LCD launch, thumbnails, repeated sidebar navigation, individual photos, editing and returning, toggling Full HDR off and back on in one window, and click response. Keep kernel, scaling, brightness and preferences fixed. The standalone `layer_formats.m` process does not have the Photos identity, so it cannot validate this path on its own. Follow the [benchmark protocol](../../../docs/en/benchmarks.md) for performance and pixel regression.

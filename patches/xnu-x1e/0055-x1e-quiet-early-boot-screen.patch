@@ -1,0 +1,108 @@
+x1e: keep the boot display on the UniXNU menu until the macOS boot screen
+
+The early progress bars were bring-up markers painted onto the GOP framebuffer
+before the console or WindowServer existed. They show as colored bands over the
+UniXNU menu and leave stale yellow/orange bands on the blue XnuDisplay clear.
+
+Leave the normal early-progress bars off by default (use the diagnostic
+x1e-early-fb-progress=1 boot argument to enable the C-side bars), keep the
+early-crash screen for panics, and remove the three normal-path bars from
+start.s. The UEFI hand-off text is suppressed separately in DarwinBoot.
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -360,6 +360,7 @@
+ static uint32_t x1e_fb_stride_px = 0;
+ static volatile bool x1e_vm_done = false;
+ volatile bool x1e_console_ready = false;
++static bool x1e_early_fb_progress = false;
+ 
+ static volatile uint32_t *
+ x1e_get_fb_ptr(void)
+@@ -397,9 +398,34 @@
+ static void
+ x1e_early_fb_bar_early(uint32_t y_start, uint32_t rows, uint32_t bgra)
+ {
++	if (!x1e_early_fb_progress) {
++		return;
++	}
+ 	x1e_draw_rect(x1e_get_fb_ptr(), y_start, rows, bgra);
+ }
+ 
++static bool
++x1e_early_fb_progress_arg(const char *cmdline)
++{
++	static const char key[] = "x1e-early-fb-progress=1";
++	size_t i, j;
++
++	if (cmdline == NULL) {
++		return false;
++	}
++	for (i = 0; cmdline[i] != '\0'; i++) {
++		if (i != 0 && cmdline[i - 1] != ' ' && cmdline[i - 1] != '	') {
++			continue;
++		}
++		for (j = 0; key[j] != '\0' && cmdline[i + j] == key[j]; j++) {
++		}
++		if (key[j] == '\0' && (cmdline[i + j] == '\0' || cmdline[i + j] == ' ' || cmdline[i + j] == '	')) {
++			return true;
++		}
++	}
++	return false;
++}
++
+ void
+ x1e_early_crash_screen(uint64_t tag, uint64_t v0, uint64_t v1, uint64_t v2, uint64_t v3)
+ {
+@@ -501,6 +527,7 @@
+ 
+ 	port_crumb = 100;
+ #if defined(BCM2837)
++	x1e_early_fb_progress = (args != NULL) && x1e_early_fb_progress_arg(args->CommandLine);
+ 	if (args != NULL && args->Video.v_baseAddr != 0 && args->Video.v_rowBytes != 0) {
+ 		x1e_fb_pa = args->Video.v_baseAddr & ~3UL;
+ 		x1e_fb_stride_px = (uint32_t)(args->Video.v_rowBytes / 4);
+@@ -823,7 +850,7 @@
+ 	}
+ 	PE_create_console();
+ #if defined(BCM2837)
+-	x1e_draw_rect(x1e_early_fb_va, 300, 16, 0xFFCC44FFU); /* Purple: PE_create_console returned */
++	x1e_early_fb_bar_early(300, 16, 0xFFCC44FFU); /* Purple: PE_create_console returned */
+ #endif
+ 	port_crumb = 6;
+ 
+diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -519,8 +519,6 @@
+ 9:
+ .endmacro
+ 
+-	// Blue bar (y=120..144): entered XNU _start_first_cpu (MMU OFF)
+-	X1E_EARLY_FB_BAR 120, 24, 0x88FF, 0xFF00
+ #endif /* defined(BCM2837) */
+ 
+ 	// Clear the registers that will be used to store the userspace thread pointer and CPU number.
+@@ -865,10 +863,6 @@
+ 	PAC_INIT_KEY_STATE tmp=x0, tmp2=x1
+ #endif /* HAS_APPLE_PAC */
+ 
+-#if defined(BCM2837)
+-	// Yellow bar (y=148..172): bootstrap pagetables ready, about to enable MMU
+-	X1E_EARLY_FB_BAR 148, 24, 0xDD00, 0xFFFF
+-#endif
+ 	// Enable caches, MMU, ROP and JOP
+ 	MOV64   x0, SCTLR_EL1_DEFAULT
+ 	MSR_SCTLR_EL1_X0
+@@ -892,11 +886,6 @@
+ 	msr		CPACR_EL1, x0
+ #endif
+ 
+-#if defined(BCM2837)
+-	// Orange bar (y=176..196): MMU + caches + PAC keys active, about to enter _arm_init
+-	X1E_EARLY_FB_BAR 176, 20, 0x8800, 0xFFFF
+-#endif
+-
+ 	// Clear thread pointer
+ 	msr		TPIDR_EL1, xzr						// Set thread register
+ 

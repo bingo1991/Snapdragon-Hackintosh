@@ -40,6 +40,7 @@ extern "C" {
 #include "WifiScan.h"
 #include "WifiScanResult.h"
 #include "WifiScanPolicy.h"
+#include "WifiDriverAvailability.h"
 #include "X1EWifiEthernet.h"
 #include "X1EWifiAwdl.h"
 
@@ -49,6 +50,8 @@ static_assert(SHENG_WIFI_SCAN_FREQUENCIES == NW_WIFI_SCAN_FREQUENCIES_MAX, "the 
 extern "C" void x1e_wifi_wake(void);
 extern "C" void x1e_wifi_log(const char *line);
 extern "C" void x1e_wifi_en0_link(int up);
+extern "C" int proc_selfpid(void);
+extern "C" void proc_selfname(char *buf, int size);
 // IOKit's private event post (com.apple.kpi.unsupported): kev_msg_post refuses Apple's vendor code.
 extern "C" int x1e_kev_post(struct kev_msg *) __asm__("_kev_post_msg");
 
@@ -74,7 +77,7 @@ enum {
 };
 enum { kScanTypeCached = 3 };   // the scan request's type: the held results, read at once
 enum { kEvPowerChanged = 1, kEvSsidChanged = 2, kEvBssidChanged = 3, kEvLinkChanged = 4, kEvAssocDone = 9, kEvScanDone = 10,
-       kEvDriverAvailable = 55 };
+       kEvScanCacheUpdated = 15, kEvDriverAvailable = 55 };
 enum { kAssocPending = 0, kAssocOk = 1, kAssocFailed = 2, kAssocTimeout = 9, kAssocBadKey = 21 };
 
 // The association-done event: ten 52-byte AP records, then the result at 0x214 and its validity at 0x218.
@@ -146,11 +149,18 @@ constexpr uint32_t kChanWidth160 = 0x0800u;
 constexpr uint32_t kChanBand6Ghz = 0x2000u;
 bool gAssocModern;
 bool gJoinPending;
-bool gDriverAvailablePosted;
+x1e_wifi_avail::State gDriverAvail;
+IOSimpleLock *gDriverAvailLock;
 unsigned gScanCursor, gScanning, gResultsShown;
+bool gScanAirPending;       // the pending completion belongs to an on-air scan request
+uint64_t gScanAirStartMs;
+uint32_t gScanAirBaseline;  // nw_wifi_stats.scans when the on-air scan was queued
+uint32_t gScanAirFreqs;
+uint32_t gScanAirMhz[SHENG_WIFI_SCAN_FREQUENCIES];
 sheng_wifi_air gAir;
 uint64_t gLinkUpMs;
 thread_call_t gCachedScan;
+thread_call_t gCacheUpdatedCall;
 uint32_t gLogged[256 / 32];
 unsigned gRequests;
 
@@ -240,6 +250,48 @@ int post_event(uint32_t code, const void *payload, size_t length)
     if (code != kEvScanDone || error)
         log("a80211: event %u (%u bytes) -> %d\n", code, static_cast<unsigned>(length), error);
     return error;
+}
+
+// DRIVER_AVAILABLE (event 55) must follow airportd adoption, not merely the
+// radio worker's first successful scan: on one boot the worker announced
+// availability before airportd had opened en0's user client, the event had no
+// receiver, and the old one-shot guard suppressed the kCardCaps replay.
+void postDriverAvailable(bool force, const char *why)
+{
+    if (!gDriverAvailLock)
+        return;
+    IOInterruptState ist = IOSimpleLockLockDisableInterrupt(gDriverAvailLock);
+    const bool post = x1e_wifi_avail::shouldPost(gDriverAvail, gPower, force);
+    const int availability = x1e_wifi_avail::availability(gDriverAvail, gPower);
+    IOSimpleLockUnlockEnableInterrupt(gDriverAvailLock, ist);
+    if (!post)
+        return;
+    driver_availability_event ev{};
+    ev.available = static_cast<uint32_t>(availability);
+    post_event(kEvDriverAvailable, &ev, sizeof ev);
+    log("a80211: driver %savailable (%s)\n", availability ? "" : "not ", why ? why : "state change");
+}
+
+void noteAirportdAdoption()
+{
+    char caller[32] = {};
+    proc_selfname(caller, sizeof caller);
+    if (strcmp(caller, "airportd") != 0 || !gDriverAvailLock)
+        return;
+    const int pid = proc_selfpid();
+    IOInterruptState ist = IOSimpleLockLockDisableInterrupt(gDriverAvailLock);
+    const bool adopted = x1e_wifi_avail::adopt(gDriverAvail, pid);
+    bool post = x1e_wifi_avail::shouldPost(gDriverAvail, gPower, adopted);
+    const int availability = x1e_wifi_avail::availability(gDriverAvail, gPower);
+    IOSimpleLockUnlockEnableInterrupt(gDriverAvailLock, ist);
+    if (adopted)
+        log("a80211: airportd pid %d adopted en0\n", pid);
+    if (!post)
+        return;
+    driver_availability_event ev{};
+    ev.available = static_cast<uint32_t>(availability);
+    post_event(kEvDriverAvailable, &ev, sizeof ev);
+    log("a80211: driver %savailable (%s)\n", availability ? "" : "not ", adopted ? "airportd adoption" : "airportd state change");
 }
 void post_link(bool up)
 {
@@ -336,6 +388,13 @@ void cached_scan_done(thread_call_param_t, thread_call_param_t)
     __atomic_store_n(&gScanning, 0u, __ATOMIC_RELEASE);
     gScanCursor = 0;
     post_event(kEvScanDone, nullptr, 0);
+}
+
+// airportd reads scan results after kEvScanDone and only then refreshes its CoreWLAN scan
+// cache; posting event 15 immediately lets locationd query the stale cache first.
+void cache_updated_event(thread_call_param_t, thread_call_param_t)
+{
+    post_event(kEvScanCacheUpdated, nullptr, 0);
 }
 
 // ---- Apple80211 structures
@@ -745,7 +804,11 @@ int scan(apple80211req &rq, uint8_t *raw, nw_wifi_channel *hw_chans, const nw_wi
                 ssid && ssidLength <= 32 ? static_cast<int>(ssidLength) : 0, ssid ? reinterpret_cast<const char *>(ssid) : "",
                 frequencies, nw_wifi_bss_count());
     }
-    if (scanType == kScanTypeCached && nw_wifi_bss_count() > 0) {
+    // A cached scan must return the held results immediately even when the cache is
+    // empty; falling through to an all-channel on-air scan stalls early-boot auto-join.
+    if (scanType == kScanTypeCached) {
+        if (!__atomic_load_n(&gScanning, __ATOMIC_ACQUIRE))
+            gScanAirPending = false;
         gScanCursor = 0;
         gResultsShown = 24;
         return 0;
@@ -776,6 +839,8 @@ int scan(apple80211req &rq, uint8_t *raw, nw_wifi_channel *hw_chans, const nw_wi
         static unsigned answered;
         if (++answered <= 8 || answered % 64 == 0)
             log("a80211: scan %u answered from the held networks (awdl=%#x)\n", answered, awdlCoex);
+        if (!__atomic_load_n(&gScanning, __ATOMIC_ACQUIRE))
+            gScanAirPending = false;
         gScanning = 1;
         gScanCursor = 0;
         gResultsShown = 24;
@@ -807,17 +872,24 @@ int scan(apple80211req &rq, uint8_t *raw, nw_wifi_channel *hw_chans, const nw_wi
     gScanCursor = 0;
     static unsigned airScans;
     gResultsShown = link == ShengWifiLinkNone && airScans++ < 3 ? 0 : 24;   // the ring buffer is small
+    if (!merged) {
+        gScanAirPending = true;
+        gScanAirStartMs = now;
+        gScanAirBaseline = nw_wifi_stats.scans;
+        gScanAirFreqs = frequencies;
+        for (uint32_t i = 0; i < frequencies; ++i)
+            gScanAirMhz[i] = mhz[i];
+    }
     const int result = nw_wifi_scan_frequencies(ssid && ssidLength && ssidLength <= 32 ? ssid : nullptr,
                                                 ssid && ssidLength <= 32 ? ssidLength : 0, frequencies ? mhz : nullptr, frequencies);
     if (result) {
+        if (!merged)
+            gScanAirPending = false;
         __atomic_store_n(&gScanning, 0u, __ATOMIC_RELEASE);
         return ENETDOWN;
     }
-    if (!merged) {
-        sheng_wifi_air_mark(&gAir, mhz, frequencies, now);
-        if (link == ShengWifiLinkNone)
-            __atomic_store_n(&gLastUnassocAirScanMs, now, __ATOMIC_RELAXED);
-    }
+    if (!merged && link == ShengWifiLinkNone)
+        __atomic_store_n(&gLastUnassocAirScanMs, now, __ATOMIC_RELAXED);
     x1e_wifi_wake();
     return 0;
 }
@@ -895,6 +967,11 @@ int apple80211(bool set, apple80211req &rq)
     nw_wifi_status st;
     visible_status(st);
     const int type = rq.req_type;
+    // airportd queries kCardCaps/kPower after opening en0's user client.
+    // A new airportd PID needs a forced DRIVER_AVAILABLE replay because its
+    // device node starts unavailable.
+    if (!set && (type == kCardCaps || type == kPower))
+        noteAirportdAdoption();
     struct OutBuf {
         union { uint8_t raw[5120]; channels_list chans; scan_result res; };   // the largest answer is 4824 bytes
         nw_wifi_channel hw_chans[NW_WIFI_CHANNELS_MAX];
@@ -933,6 +1010,7 @@ int apple80211(bool set, apple80211req &rq)
                 gLinkSuppressed = false;
             }
             gPower = on;
+            postDriverAvailable(false, on ? "power on" : "power off");
             nw_wifi_power(on);
             x1e_wifi_awdl_radio_power(on ? 1 : 0);
             x1e_wifi_wake();
@@ -1001,11 +1079,6 @@ int apple80211(bool set, apple80211req &rq)
             static const unsigned kExtraCaps[] = {1, 12, 13, 15, 48, 75};
             for (const unsigned bit : kExtraCaps)
                 out.raw[bit / 8] |= static_cast<uint8_t>(1u << (bit % 8));
-        }
-        if (!__atomic_exchange_n(&gDriverAvailablePosted, true, __ATOMIC_ACQ_REL)) {
-            driver_availability_event ev{};
-            ev.available = 1;
-            post_event(kEvDriverAvailable, &ev, sizeof ev);
         }
         return answer_bytes(rq, out.raw, kCardCapsBytes);
     case kPhyMode: { // {version, supported, active}: 0x2 a, 0x4 b, 0x8 g, 0x10 n, 0x80 ac, 0x100 ax (W8)
@@ -1145,16 +1218,25 @@ SYSCTL_OID_MANUAL(_debug, OID_AUTO, x1e_wifi_a80211_log, CTLTYPE_OPAQUE | CTLFLA
 
 extern "C" void x1e_a80211_driver_available(void)
 {
-    driver_availability_event ev{};
-    ev.available = 1;
-    __atomic_store_n(&gDriverAvailablePosted, true, __ATOMIC_RELEASE);
-    post_event(kEvDriverAvailable, &ev, sizeof ev);
+    if (!gDriverAvailLock)
+        return;
+    IOInterruptState ist = IOSimpleLockLockDisableInterrupt(gDriverAvailLock);
+    gDriverAvail.radioUsable = true;
+    IOSimpleLockUnlockEnableInterrupt(gDriverAvailLock, ist);
+    postDriverAvailable(false, "radio usable");
 }
 
 extern "C" void x1e_a80211_init(void)
 {
     gRing = static_cast<char *>(IOMallocData(kRingBytes));
     gRingLock = IOSimpleLockAlloc();
+    if (!gDriverAvailLock)
+        gDriverAvailLock = IOSimpleLockAlloc();
+    if (gDriverAvailLock) {
+        IOInterruptState ist = IOSimpleLockLockDisableInterrupt(gDriverAvailLock);
+        gDriverAvail = x1e_wifi_avail::State{};
+        IOSimpleLockUnlockEnableInterrupt(gDriverAvailLock, ist);
+    }
     sysctl_register_oid(&sysctl__debug_x1e_wifi_a80211_log);
     PE_parse_boot_argn("x1e-wifi-aj", &gMode, sizeof gMode);
     log("a80211: Apple80211 requests served on en0; board join mode x1e-wifi-aj=%u\n", gMode);
@@ -1204,9 +1286,43 @@ extern "C" void x1e_a80211_board_join_started(bool keyed)
 
 extern "C" void x1e_a80211_scan_done(void)
 {
+    const uint32_t scans = nw_wifi_stats.scans;
+    const bool completed = gScanAirPending && scans != gScanAirBaseline;
+    gScanAirPending = false;
     __atomic_store_n(&gScanning, 0u, __ATOMIC_RELEASE);
     gScanCursor = 0;
+    bool cacheUpdated = false;
+    if (completed) {
+        const uint64_t now = continuous_ms();
+        // Coverage is credited only after a successful completion, never when the scan was merely queued.
+        sheng_wifi_air_mark(&gAir, gScanAirMhz, gScanAirFreqs, now);
+        if (gPower && !gLinkSuppressed) {
+            uint64_t elapsed = now >= gScanAirStartMs ? now - gScanAirStartMs : 0;
+            if (elapsed > 12000)
+                elapsed = 12000;
+            const uint32_t freshMs = static_cast<uint32_t>(elapsed + 1500);
+            nw_bss_info b;
+            for (int i = 0, n = nw_wifi_bss_count(); i < n; ++i)
+                if (!nw_wifi_bss_get(i, &b) && b.age_ms <= freshMs) {
+                    cacheUpdated = true;
+                    break;
+                }
+        }
+    }
     post_event(kEvScanDone, nullptr, 0);
+    // macOS 27 airportd handles event 15 (SCAN_CACHE_UPDATED) separately and tells locationd to
+    // re-read the scan cache. Without it CoreLocation sees scan counts but never usable APs.
+    if (cacheUpdated) {
+        if (!gCacheUpdatedCall)
+            gCacheUpdatedCall = thread_call_allocate(cache_updated_event, nullptr);
+        if (gCacheUpdatedCall) {
+            uint64_t at;
+            clock_interval_to_deadline(100u, kMillisecondScale, &at);
+            thread_call_enter_delayed(gCacheUpdatedCall, at);
+        } else {
+            post_event(kEvScanCacheUpdated, nullptr, 0);
+        }
+    }
 }
 
 extern "C" void x1e_a80211_connect_done(int result)

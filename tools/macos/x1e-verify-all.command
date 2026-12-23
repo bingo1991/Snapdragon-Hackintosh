@@ -119,15 +119,18 @@ fi
 # ---------------------------------------------------------------------------
 section "Apple Account / activation readiness"
 capture log-account /usr/bin/log show --last 15m --style compact --info \
-    --predicate 'process == "mobileactivationd" OR process == "akd" OR process == "identityservicesd" OR process == "appleaccountd" OR eventMessage CONTAINS[c] "mobileactivationd" OR eventMessage CONTAINS[c] "DeviceIdentity" OR eventMessage CONTAINS[c] "Anisette"'
+    --predicate 'process == "mobileactivationd" OR process == "x1e-absentd" OR process == "adid" OR process == "akd" OR process == "identityservicesd" OR process == "appleaccountd" OR process == "fairplaydeviceidentityd" OR eventMessage CONTAINS[c] "mobileactivationd" OR eventMessage CONTAINS[c] "DeviceIdentity" OR eventMessage CONTAINS[c] "Anisette" OR eventMessage CONTAINS[c] "ADIProvisioningEnd" OR eventMessage CONTAINS[c] "AKAnisetteError"'
+capture log-bridge-job /bin/launchctl print system/com.apple.mobileactivationd
 DENIED=0
 case "$BOOT_ARGS" in
     *k27-deny-exec=*mobileactivationd*) DENIED=1 ;;
 esac
-if [ "$DENIED" = 1 ]; then
-    result FAIL "mobileactivationd is listed in k27-deny-exec"
+if [ "$DENIED" = 1 ] && [ -x /usr/local/libexec/x1e-absentd ]; then
+    result PASS "stock SEP-dependent mobileactivationd is replaced by the signed local bridge"
+elif [ "$DENIED" = 1 ]; then
+    result FAIL "mobileactivationd is denied but /usr/local/libexec/x1e-absentd is missing"
 else
-    result PASS "mobileactivationd is not blocked by k27-deny-exec"
+    result WARN "the stock mobileactivationd is allowed; it is expected to trap when SEP/OIC is unavailable"
 fi
 if echo "$BOOT_ARGS" | grep -q 'acm_fastsim=1'; then
     result PASS "acm_fastsim=1 is active"
@@ -136,16 +139,23 @@ else
 fi
 REAL_ACT=0
 ABSENT_ACT=0
+BRIDGE_JOB_RUNNING=0
+BRIDGE_READY=0
 ACT_SEEN_RECENTLY=0
 grep -E '(^|[[:space:]])/usr/libexec/mobileactivationd([[:space:]]|$)' "$LOGS/ps.txt" >/dev/null 2>&1 && REAL_ACT=1
-grep -E 'x1e-absentd' "$LOGS/ps.txt" >/dev/null 2>&1 && ABSENT_ACT=1
+grep -E '([[:space:]]|/)x1e-absentd([[:space:]]|$)' "$LOGS/ps.txt" >/dev/null 2>&1 && ABSENT_ACT=1
+grep -q 'state = running' "$LOGS/log-bridge-job.txt" 2>/dev/null && BRIDGE_JOB_RUNNING=1
+if [ -r /private/var/tmp/x1e-mobileactivationd-bridge.log ] &&
+    grep -q 'listener ready' /private/var/tmp/x1e-mobileactivationd-bridge.log; then
+    BRIDGE_READY=1
+fi
 grep -q 'Mobile Activation Startup' "$LOGS/log-account.txt" 2>/dev/null && ACT_SEEN_RECENTLY=1
-if [ "$REAL_ACT" = 1 ] && [ "$ABSENT_ACT" = 0 ]; then
+if [ "$DENIED" = 1 ] && { [ "$BRIDGE_READY" = 1 ] || [ "$ABSENT_ACT" = 1 ] || [ "$BRIDGE_JOB_RUNNING" = 1 ]; }; then
+    result PASS "signed MobileActivation bridge is serving the launchd job"
+elif [ "$REAL_ACT" = 1 ] && [ "$DENIED" = 0 ]; then
     result PASS "Real mobileactivationd process is running"
-elif [ "$ABSENT_ACT" = 0 ] && [ "$ACT_SEEN_RECENTLY" = 1 ]; then
+elif [ "$DENIED" = 0 ] && [ "$ACT_SEEN_RECENTLY" = 1 ]; then
     result PASS "Real mobileactivationd ran recently (on-demand process)"
-elif [ "$ABSENT_ACT" = 1 ]; then
-    result FAIL "mobileactivationd is still the x1e-absentd stand-in"
 elif [ "$DENIED" = 0 ]; then
     result WARN "mobileactivationd is allowed but on-demand/not running right now"
 else
@@ -156,9 +166,11 @@ if grep -Eq '(^|[[:space:]])akd([[:space:]]|$)' "$LOGS/ps.txt" 2>/dev/null; then
 else
     result WARN "akd is not running; authenticate once and rerun before collecting logs"
 fi
-if grep -Eqi 'bootpolicy_get_oic:.*(SEP|Failed)|SEP command [0-9]+ returned|Failed to retrieve OIC' "$LOGS/log-account.txt" 2>/dev/null; then
-    result FAIL "Apple Account is blocked in SEP BootPolicy/OIC; acm_fastsim does not satisfy this path"
-elif grep -Eqi 'DeviceIdentity.*(fail|denied|unavailable)|SEP.*(fail|unavailable)|anisette.*fail' "$LOGS/log-account.txt" 2>/dev/null; then
+if [ "$DENIED" = 1 ] && grep -Eqi 'bootpolicy_get_oic:.*(SEP|Failed)|SEP command [0-9]+ returned|Failed to retrieve OIC' "$LOGS/log-account.txt" 2>/dev/null; then
+    result FAIL "stock mobileactivationd still ran and hit the SEP/OIC trap"
+elif [ "$DENIED" = 0 ] && grep -Eqi 'bootpolicy_get_oic:.*(SEP|Failed)|SEP command [0-9]+ returned|Failed to retrieve OIC' "$LOGS/log-account.txt" 2>/dev/null; then
+    result WARN "stock mobileactivationd hit its expected SEP/OIC trap; install the signed local bridge"
+elif grep -Eqi 'ADIProvisioningEnd.*-43004|AKAnisetteError.*-8004|DeviceIdentity.*(fail|denied|unavailable)|anisette.*fail' "$LOGS/log-account.txt" 2>/dev/null; then
     result WARN "Account readiness logs contain an identity/Anisette failure"
 else
     result PASS "No device-identity/Anisette failure found in the last 15m"
@@ -305,6 +317,11 @@ if grep -q 'bluetoothd' "$LOGS/ps.txt" 2>/dev/null; then
 else
     result FAIL "bluetoothd is not running"
 fi
+if [ -x /usr/local/libexec/x1e-bluetool ] && launchctl print system/org.x1e.bluetool >/dev/null 2>&1; then
+    result PASS "x1e-bluetool LaunchDaemon is active"
+else
+    result FAIL "x1e-bluetool is not installed or the LaunchDaemon is not active"
+fi
 if grep -Eq '^[[:space:]]*State:[[:space:]]*On([[:space:]]|$)' "$LOGS/bluetooth.txt" 2>/dev/null; then
     result PASS "Bluetooth controller reports State: On"
 elif grep -Eq '^[[:space:]]*State:[[:space:]]*Off([[:space:]]|$)' "$LOGS/bluetooth.txt" 2>/dev/null; then
@@ -312,8 +329,19 @@ elif grep -Eq '^[[:space:]]*State:[[:space:]]*Off([[:space:]]|$)' "$LOGS/bluetoo
 else
     result WARN "Bluetooth controller power state could not be determined"
 fi
+BT_ADDRESS_OK=0
+if grep -Eq '^[[:space:]]*Address:[[:space:]]*[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}' "$LOGS/bluetooth.txt" 2>/dev/null; then
+    BT_ADDRESS_OK=1
+    result PASS "Bluetooth controller reports a valid address"
+else
+    result FAIL "Bluetooth controller address is NULL or missing"
+fi
 if grep -Eq 'Stack is not ready|Returning bluetooth power state: deadbeef|Daemon central manager isn.t powered on|state is "(Unknown|Unsupported)"' "$LOGS/log-bluetooth.txt" 2>/dev/null; then
-    result FAIL "Bluetooth HCI is published, but controller power-up/initialization has not completed"
+    if grep -Eq '^[[:space:]]*State:[[:space:]]*On([[:space:]]|$)' "$LOGS/bluetooth.txt" 2>/dev/null && [ "$BT_ADDRESS_OK" = 1 ]; then
+        result PASS "Bluetooth controller is initialized (startup log keywords are stale)"
+    else
+        result FAIL "Bluetooth HCI is published, but controller power-up/initialization has not completed"
+    fi
 elif grep -Eqi 'CRITICAL|firmware.*fail|download.*fail' "$LOGS/log-bluetooth.txt" 2>/dev/null; then
     result WARN "Bluetooth logs contain a failure; see bundle"
 else
@@ -506,10 +534,22 @@ if [ -s "$LOGS/builtin-modes.txt" ] && grep -q '^mode ' "$LOGS/builtin-modes.txt
         result PASS "2048x1152 and 2304x1296 raw modes are absent"
     fi
     if grep -Eq '^mode 1440x810([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null &&
-       grep -Eq '^mode 1600x900([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null; then
-        result PASS "Required 1440x810 and 1600x900 modes are present"
+       grep -Eq '^mode 2880x1620([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null; then
+        result PASS "Required 1440x810 2x and 2880x1620 native 1x modes are present"
     else
-        result FAIL "Required 1440x810 or 1600x900 mode is missing"
+        result FAIL "Required 1440x810 or 2880x1620 mode is missing"
+    fi
+    if grep -Eq '^mode 1600x900([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null; then
+        result FAIL "Non-integer 1600x900 mode is still exposed"
+    else
+        result PASS "Non-integer 1600x900 mode is absent"
+    fi
+    unexpected_modes=$(grep -E '^mode ' "$LOGS/builtin-modes.txt" 2>/dev/null |
+        grep -Ev '^mode (1440x810|2880x1620)([[:space:]]|$)' || true)
+    if [ -z "$unexpected_modes" ]; then
+        result PASS "Only 1440x810 2x and native 2880x1620 1x modes are exposed"
+    else
+        result FAIL "Unexpected display modes are exposed: $(echo "$unexpected_modes" | awk '{print $2}' | tr '\n' ' ')"
     fi
 else
     result SKIP "Could not enumerate CoreGraphics display modes"
@@ -569,9 +609,17 @@ if echo "$BOOT_ARGS" | grep -q 'x1e-sleep=1'; then
 else
     result FAIL "x1e-sleep=1 is absent; suspend-to-idle is not enabled"
 fi
+if echo "$BOOT_ARGS" | grep -q 'idle-psci=0'; then
+    result PASS "idle-psci=0 keeps secondary CPUs IPI-wakeable"
+else
+    result FAIL "idle-psci=0 is absent; secondary CPUs may not park for s2idle"
+fi
+capture boot-wdog /usr/sbin/sysctl debug.x1e_boot_wdog debug.x1e_hw_wdog debug.x1e_hb_wdog
+capture x1e-sleep /usr/sbin/sysctl machdep.x1e_sleep
+info "s2idle telemetry: $(/usr/sbin/sysctl -n machdep.x1e_sleep 2>/dev/null)"
 info "RTC/system time: $(/bin/date -u 2>/dev/null)"
 info "Boot time: $(/usr/sbin/sysctl -n kern.boottime 2>/dev/null)"
-result WARN "Cold-boot RTC persistence and real sleep/wake require a separate reboot/lid test"
+result WARN "Cross-boot RTC persistence requires a cold-boot check; run a lid close/open cycle for sleep/wake telemetry"
 
 section "ASUS fan and EC"
 if grep -Eqi 'X1EYogaEC|ASUS.*EC|X1EFan|fan(RPM|Speed)' "$LOGS/ioreg.txt" "$LOGS/sysctl-x1e.txt" 2>/dev/null; then

@@ -95,15 +95,19 @@ static mod_handle_slot_t  g_mod_slots[MAX_HANDLE_SLOTS];
 
 static const char *const kShellPaths[] = {
     "/usr/local/lib/dsp/fastrpc_shell_unsigned_3",
+    "/private/var/firmware/qcom/x1e80100/ASUSTeK/vivobook-s15/dsp/fastrpc_shell_unsigned_3",
     "/private/var/firmware/qcom/x1e80100/LENOVO/83ED/dsp/fastrpc_shell_unsigned_3",
     "/usr/local/lib/dsp/fastrpc_shell_3",
+    "/private/var/firmware/qcom/x1e80100/ASUSTeK/vivobook-s15/dsp/fastrpc_shell_3",
     "/private/var/firmware/qcom/x1e80100/LENOVO/83ED/dsp/fastrpc_shell_3",
 };
 
 static const char *const kDspDirs[] = {
     "/usr/local/lib/dsp",
+    "/private/var/firmware/qcom/x1e80100/ASUSTeK/vivobook-s15/dsp",
     "/private/var/firmware/qcom/x1e80100/LENOVO/83ED/dsp",
     "/private/var/firmware/qcom/x1e80100/generic",
+    "/private/var/firmware/qcom/x1e80100/ASUSTeK/vivobook-s15",
     "/private/var/firmware/qcom/x1e80100/LENOVO/83ED",
 };
 

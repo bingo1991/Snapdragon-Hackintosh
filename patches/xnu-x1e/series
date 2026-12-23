@@ -43,3 +43,11 @@
 0044-x1e-watchdogd-vmm-present.patch
 0045-x1e-log-budget-controls.patch
 0046-x1e-console-text-brightness.patch
+0048-x1e-mockfs-small-typenum.patch
+0049-x1e-vc-no-paint.patch
+0050-x1e-root-powerchangedone-override.patch
+0051-x1e-s2idle-wake-and-parking-fixes.patch
+0052-x1e-boot-hardware-watchdog.patch
+0053-x1e-cs-native4k-threads-and-skip.patch
+0054-x1e-cs-native4k-skip-published-only.patch
+0055-x1e-quiet-early-boot-screen.patch

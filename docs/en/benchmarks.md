@@ -2,9 +2,66 @@
 
 [简体中文](../zh-CN/benchmarks.md) · [繁體中文](../zh-TW/benchmarks.md) · **English**
 
-This page preserves upstream **Lenovo Yoga Slim 7x** measurements and the test method as a regression reference for the ASUS Vivobook S 15 port. The historical scores here are **not ASUS measurements**. The ASUS 1600×900 60 fps path works, but no ASUS GPU benchmark series has been published yet; Yoga's 90 Hz scores must not be substituted. New ASUS PRs must be measured on ASUS and include before/after results (see [CONTRIBUTING.en.md](../../CONTRIBUTING.en.md)).
+This page preserves upstream **Lenovo Yoga Slim 7x** measurements and the test method as a regression reference for the ASUS Vivobook S 15 port. The historical scores here are **not ASUS measurements**. The ASUS default 1440×810 exact 2× HiDPI@120 path works (native 2880×1620 1× also remains), but no ASUS GPU benchmark series has been published yet; Yoga's 90 Hz scores must not be substituted. New ASUS PRs must be measured on ASUS and include before/after results (see [CONTRIBUTING.en.md](../../CONTRIBUTING.en.md)).
 
-## Mainline best results (as of 2026-12-18, macOS 27.3 26C60)
+## ASUS Vivobook S 15 s2idle (measured 2026-12-22)
+
+| Metric | Result |
+| --- | --- |
+| Timer wake hold | 30.010 s (`max_s=30`, `reason=timer`, `polls=600`) |
+| Lid reopen wake hold | 6.302 s (`reason=lid`, `polls=126`) |
+| Cumulative telemetry on one boot | `count=35 aborts=0 total_ms=978373 last_reason=lid(3)` |
+| Network after wake | `en0` retained its IPv4 address and gateway ping passed |
+
+## ASUS Vivobook S 15 boot speed and failure recovery (measured 2026-12-22)
+
+| Metric | Result |
+| --- | --- |
+| p20 `map_and_slide_2_np pid=1` enter (`files=83 mappings=104`) | **27.72 s → 3.28 s** (`cs-native4k-skip=1`) |
+| `launchd` boot-mode after kernel `boottime` | ~2.4 s (05:04:13.438 vs 21:04:11) |
+| SSH reachable after kernel `boottime` | ~20 s |
+| Skipped pre-hash report | `452 files, 7131 MiB not hashed (110194 4 KiB pages accepted without a hash so far)` |
+| Boot-failure hold test (`x1e-boot-wdog=60 x1e-boot-wdog-hold=1`) | `TIMEOUT (60 s)` → PSCI reset → Ubuntu (`BootCurrent: 0002`, `BootOrder: 0002,0001`, no `BootNext`) |
+| Normal boot watchdog disarm | `GWDT armed (offset=45 s ...)` → `GWDT disarmed` / `disarmed cleanly (was 300 s)` |
+
+The skipped signature pre-hash reduces kernel time but trades off 4 KiB page-content hash validation for 16 KiB-page-signed files; code directory, cdhash and trust cache are still checked. Final clean KC SHA-256: `7e943c7a3c46c1bd18403ea5812cbea25039d8c0c26a6b46ab619c316aee753b`.
+
+## ASUS Vivobook S 15 boot display cleanup (measured 2026-12-23)
+
+| Metric | Result |
+| --- | --- |
+| Boot visual sequence | UniXNU menu → black → Apple boot screen; no hand-off text, color bars, blue screen or green bar |
+| DarwinBoot SHA-256 | `d731b329b0180032454b8a1efe0197671f101c28872000e3ba9354e526f06658` |
+| KC SHA-256 | `ee1e66261a7263596fdd951e1898f374a9b833ff23b1b47e231611a95dc92f0d` |
+| Reboot-to-SSH ready | ~22 s (first cleanup boot) and ~26 s (green-bar removal boot), including the 8 s UniXNU menu timeout |
+
+Visual cleanup only; no significant boot-speed change is claimed.
+
+## ASUS Vivobook S 15 internal DMIC capture fix (measured 2026-12-23)
+
+| Metric | Result |
+| --- | --- |
+| Boot self-test | `mic(ok=1, rd=65/61, pk=577, mn=71, nz=58367)` |
+| Live `debug.x1e_audio_ctrl=2` probe | `mic(ok=1, rd=128/120, pk=345, mn=51, nz=56372)` |
+| WCD938x / graph status | `wcd(dev=1,id=0x1170223,err=0,bias=1,swr=0x4)`, `gs=0x3ff`, `rail=0xf`, `periodErr=0`, `rdTimeouts=0/0` |
+| KC / ADT SHA-256 | `b38aaee9b7ecc67fd1478f1015074dc1eb3b37123cecf481461aa628e4bc171f` / `552e18f857844fba8c8fd5ee26ae347bfb6b0c748978757ad277ee6730652463` |
+
+The previous zero-input state was `mic(ok=1, pk=0, mn=0, nz=0)`; capture now returns non-zero DMIC samples after driving WCD9385 MIC BIAS3 from `bobb1`, the TX macro/SWR2 path and the WCD938x bias/clock sequence.
+
+## ASUS Vivobook S 15 upstream Metal frontend bundle (measured 2026-12-23)
+
+| Metric | Result |
+| --- | --- |
+| Sources | NativeMetal `f884d7e` + current v59/compat patches; Mesa `85fda3b` + current ir3 patch; regenerated frontend SHA-256 `77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d` |
+| Photos XR bundle (installed p19) | cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`; binary SHA-256 `cecf488d1f0ffa00981ffd1b61a5d85f2c45c3e13476baf824d53e96582cc294` |
+| Non-XR build | cdhash `0f80311dafd44e07ffb8bdfaaf24b3ecde73fd9c` |
+| Trustcache | SHA-256 `e670211cdafbc593be9abc9e0311c65620868ace4e8a432916eb85e6455135ac` (old modules preserved, new CDHash added) |
+| Weather depth-mip probe | Final build cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`: PASS all five mip levels (16x16, 8x8, 4x4, 2x2, 1x1) with combined D32S8 depth+stencil TILE6_3 passes, D32F/X32_Stencil8 plane views and submit `rc=0`; Weather layout probe `PASS weather_depth_mips`; Weather app launched and stayed running >2 min with no new crash report (`MTLBinaryArchive is unsupported` remains non-fatal) |
+| WindowServer on `26B8125` (previous login-window build) | Loaded new bundle; `CA_FORCE_TRIPLE_BUFFERED_LATENCY set`, `nmv2-cache-init mode=dir`, `nmv2-air-cache ... cold=30`, `nmv2-pass-emit submits=1536`; `X1EGpuResets=0`, `X1EGpuRecoveryFailures=0`, `X1EGpuPoisoned=No`, `X1EPresentLatch timeouts=0`, `X1EDpuUnderrunCount=0` |
+
+The login-window boot check had `X1EGpuResets=0`; after console login with Photos/Safari/Codex launching, one self-recovered GPU preemption timeout was observed (`X1EGpuResets=1`, `X1EGpuRecoveryFailures=0`, `X1EGpuPoisoned=No`, `X1EGpuPreempt dead=1 tmo=1`, `X1EPresentLatch timeouts=0`, `X1EDpuUnderrunCount=0`) and the count stayed at 1 with no crash. Logged-in Photos gallery visual validation and ASUS Metal benchmark numbers remain pending.
+
+## Mainline best results (as of 2026-12-19, macOS 27.3 26C60)
 
 Upstream reference machine: Lenovo Yoga Slim 7x 83ED, X1E-78-100, 32 GB LPDDR5X-8448, on AC power, 90 Hz.
 
@@ -26,13 +83,50 @@ The [branch retest](npu.md#retest) used three alternating pairs on one bundle. M
 
 In the [single run with rebuilt kernels](npu.md#kernel-ab), the candidate scored **20,689 → 22,671 (+9.58%)** on Metal (GPU only → NPU assisted). Unexpected restarts occurred with the old startup jobs. [Delayed startup and readiness checks](npu.md#startup-retest) passed three consecutive boots. Median same-buffer dispatch time with DCVS was 1.50 → 1.45 ms across three suite runs. The underlying reset cause is unknown.
 
+<a id="dec23"></a>
+
+### USB4 / Thunderbolt and external display tests on December 23
+
+On a Lenovo Yoga Slim 7x running macOS 27.3 (26C60), all three USB-C ports negotiated **40 Gb/s** with a USB4 NVMe enclosure. The drive used PCIe Gen3 x4 and both volumes mounted automatically each time. In extended desktop mode, each port drove the external monitor at **3840×2400 (60 Hz)** while the built-in display ran at **2944×1840 (90 Hz)**. The external display reported zero underruns at each check.
+
+On test build v7, switching the lower-left port from DisplayPort to the enclosure stalled link training in `CLd`. After 14 unsuccessful retries, a manual retimer reset restored the link. In v8, the driver resets the retimer once if the first Gen3 attempt stalls there after DisplayPort use. The lower-left port passed **3/3 consecutive display → enclosure → display cycles** across both plug orientations. The display came back each time after we ejected the drive and reconnected the monitor.
+
+| Enclosure port | Monitor location | v8 link setup time | Full USB4 restarts passed |
+|---|---|---|---|
+| Lower left (Port 1) | Unplugged from this port | 4.458, 4.517, 4.563 s (median **4.517 s**) | v7 · 5/5 |
+| Right (Port 2) | Lower left | 1.783 s (one run) | v8 · 3/3 |
+| Upper left (Port 0) | Right | 2.188 s (one run) | v6 · 3/3 |
+
+We timed each connection from cable detection until the driver reported success. In separate tests, we ejected the drive and left the enclosure plugged in while we shut down and restarted USB4. Every restart restored the 40 Gb/s link and both volumes.
+
+An earlier v1 test measured disk read throughput. Four parallel reads totaling 8 GiB took 3.28 s (about **2.62 GB/s**) both with and without an animation running on the external display.
+
+#### Separate December 21 tests on earlier USB4 builds (before v8)
+
+- **ThunderboltIP** used the default 2032 B fragment payload and end-to-end flow control (E2E). Over a direct connection from the Yoga to an M1 Max MacBook Pro, iperf3 measured **17.1 Gb/s** with one TCP stream for 10 s and **16.6 Gb/s** total with four streams for 60 s.
+- **USB4 enclosure (exFAT)** read/write medians over three runs were **2177/1684 MiB/s** with one thread and **2502/2255 MiB/s** with four. Each test transferred 1 GiB. Write timing stopped before the final flush. In a follow-up, single-thread writes reached about 1350 MiB/s when the file cache filled memory and 1775 MiB/s after we cleared it.
+
+<a id="dec19"></a>
+
+### Hardware results from December 20
+
+- **3-port USB4 / Thunderbolt 4 open-sourced (`X1E_USB4=1` + `x1e-usb4=7`)**. Integrated `tools/stage1-kc/native-usb4/` and the read-only firmware extraction helper `tools/usb4/extract-uc-fw.sh` (default builds keep `X1E_USB4=0`), preserving all PRs merged earlier (`#25/#27/#28/#30/#34/#35/#44/#45/#46` and Issues `#31–33`). Verified on 83ED `26C60` with 9 vtables (`0 problem slots`), `verify_26c60.py --usb4-u1 --loaded` (`com.x1e.driver.Usb4 1.0.0` loaded, `97 loaded UUIDs match KC`), `SPThunderboltDataType` enumerating `Bus 0 / Bus 1 / Bus 2` (Port 1 `mode=usb4-gen3 spd=20G`, `crc=0`, `fault=0`, `gfsr=0`), `pixel_regression` **21/21 PASS**, `threadgroup_memory` **PASS**, 24-byte all-`0xff` `AppleDiagnosticDataSysCfg`, and `X1EBlockModesSelfTestPassed = Yes`.
+- **1-round benchmark (`main` `be5273c` 3-run median → `main` + all PRs + USB4, 90 Hz)**. CPU single `2,176 → 2,223` (**+2.16%**), multi `16,399 → 16,382` (-0.10%), Metal `20,668 → 20,853` (**+0.90%**), OpenCL `15,679 → 15,713` (**+0.22%**), `BENCH_BW_VEC4` DCVS `69.12 → 69.20` GB/s (+0.12%), OPP11 `68.94 → 68.98` GB/s (+0.06%), Safari drag avg `90.004 → 89.962` FPS, 1% low `84.856 → 83.625` (-1.45%, `>16ms = 0.074%`). Note: one self-recovered GPU preemption timeout occurred early after boot while restoring multiple GUI apps (`X1EGpuResets=1`, `RecoveryFailures=0`, `X1EGpuPoisoned=No`), with `0` additional resets during the entire benchmark run (`1 → 1`).
+
+### Hardware results from December 19
+
+- **Photos (XR) and Color LCD compatibility**. Fixed blank All Photos / Months / Years thumbnails on the zero-plane 554 path under Color LCD (publish the linear receipt before scheduling, restrict writers per batch, trigger the gallery scan, and speed up ARM64 NEON 554 writeback to ~2.2–2.4 ms). On 26C60, both the trace and release builds passed three cold starts, 30 Library/Collections round trips, single-asset viewing, edit, and full HDR toggle with `0` GPU resets. `X1E_PHOTOS_XR=0` remains the default; please visually verify short-frame flicker and HDR color accuracy on the physical OLED panel. See [Photos XR notes](../../tools/stage4-native-metal/photos/README.en.md).
+- **Compact menu bar with Dynamic Island (`compact_menubar.py`)**. Patches the `Eraserhead_1986` vector shape in the user's own `SystemAppearance.bundle/Contents/Resources/Assets.car` in place, lowering the menu bar from `45 pt` to `35 pt` while keeping the active Dynamic Island (`57×28 pt`, `4 pt` below the top edge). No executables or trust cache changes are needed (see [install guide §6.3](install.md#compact-menubar)).
+- **Thunderbolt / USB4 (milestone, driver source integrated December 20)**. Completed cold boot of all three Host Routers (10,000 control reads with 0 errors; System Information shows `Qualcomm 0x05C6:0x0938`), eliminated CL0 hard resets, achieved bidirectional XDomain discovery with an M1 Max MacBook Pro (enumerating `Qualcomm / Yoga Slim 7x` and `Internet Protocol`), and brought up the ThunderboltIP bridge `en5` (`ping` 10/10 0% loss; 64 MiB TCP Yoga→Mac **380.13 MiB/s / 3.189 Gbps**). PCIe/USB3/DP tunneling and multi-port concurrent stress testing remain in progress.
+- **Community fixes (`6ba03ad`, `#21/#22/#23/#24`)**. Lowered `FT_MOCKFS` to `24` (`vfs.generic.maxtypenum` `1836016492 → 29`, `lsvfs` `0.00s`), fixed 6 SMMU GR0 `TLBIALLNSNH` offsets (`0x78 → 0x68`), added ELAN `0x04f3:0x3303` touchpad descriptor support, and hardened `SnapI2CHID` with the leaf-locked `SnapHIDReportQueue` ring buffer. Verified on 83ED `26C60` with zero watchdogs, zero GPU resets, and zero new crashes.
+
 <a id="dec18"></a>
 
 ### Hardware results from December 18
 
 - **Hexagon NPU**. `Live Text` K1B median dropped to **630 ms**; `Super Resolution` whole-graph NPU offload ran **2.4x** faster; `Face Tracking` reached **21.6 ms** with VTCM tiling; opt-in `NM_V2_NPU_OFFLOAD=1` lifted Geekbench 7 Metal to **22,418**, while the pure-GPU peak (**20,999**) remains tracked separately as the no-NPU baseline.
 - **Display and color profile**. Fixed built-in `SPDisplays` reporting; merged Photos/Color XR extended-range pixel fixes (PR #10, `b7acd86`); fixed `&BGA` BPE (`4 / 1 / 1024`) and 10-bit digital-out validation (Issue #15).
-- **SMC and kernel assertions**. `X1EAppleSmc` added type-0 and `0xa8` enumeration (`X1EAppleSmcRefusedClients` `1,928 → 0`, `PerfPowerServices` steady at `0.0%` CPU); optional `0043-x1e-dev-no-assertions.patch` (`XNU_ASSERTIONS=0`, inspired by `AFK-surf/xnulinux#203`) yielded 3-run median gains of **-28.0%** on `open_close_50k`, **-22.0%** on `spawn_true_200`, **-19.2%** on `mmap_fault_64k_2k`, and **-19.0%** on `ioreg_smc_25`.
+- **SMC and kernel assertions**. `X1EAppleSmc` added type-0 and `0xa8` enumeration (`X1EAppleSmcRefusedClients` `1,928 → 0`, `PerfPowerServices` steady at `0.0%` CPU); optional `0047-x1e-dev-no-assertions.patch` (`XNU_ASSERTIONS=0`, inspired by `AFK-surf/xnulinux#203`) yielded 3-run median gains of **-28.0%** on `open_close_50k`, **-22.0%** on `spawn_true_200`, **-19.2%** on `mmap_fault_64k_2k`, and **-19.0%** on `ioreg_smc_25`.
 - **Community PRs and stability**. Merged `SnapI2CHID` lock-ordering fix (PR #17, `af212fd`), Metal submit optimization (PR #20, `82c86c3`), GPU preemption timeout recovery and fence fault accounting fix (Issue #15), `FairPlayIOKit` KC keep (Issue #16), and `ath12k` clang fallback (Issue #15), all verified on build `565`.
 
 <a id="dec16"></a>
@@ -75,7 +169,7 @@ These measurements come from several builds on the 32 GB Yoga Slim 7x 83ED.
 
 ### Ground rules
 
-1. On AC power with the battery above 80%. The table above was measured at Yoga's 90 Hz mode; new ASUS measurements use the currently verified 60 Hz GOP `macOS 27 (native GPU)` path and must state the actual refresh rate.
+1. On AC power with the battery above 80%. The table above was measured at Yoga's 90 Hz mode; new ASUS measurements use the default 1440×810 exact 2× HiDPI@120 `macOS 27 (native GPU)` path (native 2880×1620 1× is also available) and must state the actual refresh rate.
 2. **Wait 5 minutes** after reaching the desktop so background work such as Spotlight indexing finishes. Close every app except Terminal.
 3. Run each test **at least 3 times and report the median**. Include the model, RAM, macOS version and the commit you tested.
 4. Take both sets of numbers on **the same machine under the same conditions**: `main` first, then your branch.

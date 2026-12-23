@@ -2,9 +2,66 @@
 
 **简体中文** · [繁體中文](../zh-TW/benchmarks.md) · [English](../en/benchmarks.md)
 
-本页保留上游 **Lenovo Yoga Slim 7x** 的性能记录和测试方法，供 ASUS Vivobook S 15 移植做回归参考。这里的历史成绩**不是 ASUS 的实测结果**；ASUS 默认 1600×900 60 fps 路径已可用，但尚未发布自己的 GPU 基准成绩，不能用 Yoga 的 90 Hz 成绩代替。提交 ASUS 改动时，应在 ASUS 上按相同原则重新测量并附前后对比（见 [CONTRIBUTING.md](../../CONTRIBUTING.md)）。
+本页保留上游 **Lenovo Yoga Slim 7x** 的性能记录和测试方法，供 ASUS Vivobook S 15 移植做回归参考。这里的历史成绩**不是 ASUS 的实测结果**；ASUS 默认 1440×810 精确 2× HiDPI@120 路径已可用（同时保留原生 2880×1620 1×），但尚未发布自己的 GPU 基准成绩，不能用 Yoga 的 90 Hz 成绩代替。提交 ASUS 改动时，应在 ASUS 上按相同原则重新测量并附前后对比（见 [CONTRIBUTING.md](../../CONTRIBUTING.md)）。
 
-## 主线历史最高成绩（截至 2026-12-18，macOS 27.3 26C60）
+## ASUS Vivobook S 15 s2idle（2026-12-22 实测）
+
+| 指标 | 结果 |
+| --- | --- |
+| 定时唤醒停留 | 30.010 s（`max_s=30`，`reason=timer`，`polls=600`） |
+| 开盖唤醒停留 | 6.302 s（`reason=lid`，`polls=126`） |
+| 单次启动累计遥测 | `count=35 aborts=0 total_ms=978373 last_reason=lid(3)` |
+| 唤醒后网络 | `en0` 保留 IPv4 地址，网关 ping 正常 |
+
+## ASUS Vivobook S 15 启动速度与失败恢复（2026-12-22 实测）
+
+| 指标 | 结果 |
+| --- | --- |
+| p20 `map_and_slide_2_np pid=1` enter（`files=83 mappings=104`） | **27.72 s → 3.28 s**（`cs-native4k-skip=1`） |
+| kernel `boottime` 到 `launchd` boot-mode | 约 2.4 s（05:04:13.438 对比 21:04:11） |
+| kernel `boottime` 到 SSH 可达 | 约 20 s |
+| 跳过的预哈希报告 | `452 files, 7131 MiB not hashed (110194 4 KiB pages accepted without a hash so far)` |
+| 启动失败 hold 测试（`x1e-boot-wdog=60 x1e-boot-wdog-hold=1`） | `TIMEOUT (60 s)` → PSCI reset → Ubuntu（`BootCurrent: 0002`、`BootOrder: 0002,0001`、无 `BootNext`） |
+| 正常启动 watchdog 解除 | `GWDT armed (offset=45 s ...)` → `GWDT disarmed` / `disarmed cleanly (was 300 s)` |
+
+跳过签名的预哈希会缩短内核启动时间，但会放弃对 16 KiB 页签名文件的 4 KiB 页内容哈希校验；code directory、cdhash 与 trust cache 仍会检查。最终干净 KC SHA-256：`7e943c7a3c46c1bd18403ea5812cbea25039d8c0c26a6b46ab619c316aee753b`。
+
+## ASUS Vivobook S 15 启动画面清理（2026-12-23 实测）
+
+| 指标 | 结果 |
+| --- | --- |
+| 启动画面顺序 | UniXNU 菜单 → 黑屏 → Apple 启动页；无交接文字、彩色色带、蓝屏或绿色条 |
+| DarwinBoot SHA-256 | `d731b329b0180032454b8a1efe0197671f101c28872000e3ba9354e526f06658` |
+| KC SHA-256 | `ee1e66261a7263596fdd951e1898f374a9b833ff23b1b47e231611a95dc92f0d` |
+| 重启到 SSH 可用 | 约 22 秒（首次画面清理启动）与约 26 秒（移除绿色条启动），均含 UniXNU 8 秒菜单超时 |
+
+仅画面清理，不宣称显著提速。
+
+## ASUS Vivobook S 15 内置 DMIC 采集修复（2026-12-23 实测）
+
+| 指标 | 结果 |
+| --- | --- |
+| 启动自检 | `mic(ok=1, rd=65/61, pk=577, mn=71, nz=58367)` |
+| 实时 `debug.x1e_audio_ctrl=2` 探测 | `mic(ok=1, rd=128/120, pk=345, mn=51, nz=56372)` |
+| WCD938x / 图状态 | `wcd(dev=1,id=0x1170223,err=0,bias=1,swr=0x4)`、`gs=0x3ff`、`rail=0xf`、`periodErr=0`、`rdTimeouts=0/0` |
+| KC / ADT SHA-256 | `b38aaee9b7ecc67fd1478f1015074dc1eb3b37123cecf481461aa628e4bc171f` / `552e18f857844fba8c8fd5ee26ae347bfb6b0c748978757ad277ee6730652463` |
+
+修复前为 `mic(ok=1, pk=0, mn=0, nz=0)`；通过 `bobb1` 为 WCD9385 MIC BIAS3 供电、拉起 TX macro/SWR2 并执行 WCD938x 偏置/时钟序列后，采集返回非零 DMIC 采样。
+
+## ASUS Vivobook S 15 上游 Metal 前端 bundle（2026-12-23 实测）
+
+| 指标 | 结果 |
+| --- | --- |
+| 源码 | NativeMetal `f884d7e` + 当前 v59/compat 补丁；Mesa `85fda3b` + 当前 ir3 补丁；重新生成前端 SHA-256 `77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d` |
+| Photos XR bundle（已安装到 p19） | cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`；二进制 SHA-256 `cecf488d1f0ffa00981ffd1b61a5d85f2c45c3e13476baf824d53e96582cc294` |
+| 非 XR 构建 | cdhash `0f80311dafd44e07ffb8bdfaaf24b3ecde73fd9c` |
+| Trustcache | SHA-256 `e670211cdafbc593be9abc9e0311c65620868ace4e8a432916eb85e6455135ac`（保留旧模块并新增 CDHash） |
+| 天气深度 mip 探针 | 最终构建 cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`：5 级 mip（16x16、8x8、4x4、2x2、1x1）全部通过，包含合并 D32S8 深度+模板 TILE6_3 渲染通道、D32F/X32_Stencil8 分平面视图及提交 `rc=0`；布局探针 `PASS weather_depth_mips`；Weather App 启动并持续运行超过 2 分钟且无新崩溃报告（`MTLBinaryArchive is unsupported` 仍为非致命） |
+| `26B8125` 上的 WindowServer（上一版登录窗口构建） | 已加载新 bundle；`CA_FORCE_TRIPLE_BUFFERED_LATENCY set`、`nmv2-cache-init mode=dir`、`nmv2-air-cache ... cold=30`、`nmv2-pass-emit submits=1536`；`X1EGpuResets=0`、`X1EGpuRecoveryFailures=0`、`X1EGpuPoisoned=No`、`X1EPresentLatch timeouts=0`、`X1EDpuUnderrunCount=0` |
+
+登录窗口阶段启动检查为 `X1EGpuResets=0`；控制台登录并启动 Photos/Safari/Codex 后，观察到 1 次已自愈的 GPU 抢占超时（`X1EGpuResets=1`、`X1EGpuRecoveryFailures=0`、`X1EGpuPoisoned=No`、`X1EGpuPreempt dead=1 tmo=1`、`X1EPresentLatch timeouts=0`、`X1EDpuUnderrunCount=0`），之后计数保持 1 且无崩溃。已登录会话中的 Photos 图库目视验证与 ASUS Metal 跑分仍待完成。
+
+## 主线历史最高成绩（截至 2026-12-19，macOS 27.3 26C60）
 
 上游参考测试机：联想 Yoga Slim 7x 83ED，X1E-78-100，32 GB LPDDR5X-8448，接交流电源，90 Hz。
 
@@ -26,13 +83,50 @@ CPU 成绩实测于 12 月 12 日；纯 GPU 最高成绩为 12 月 14 日不同�
 
 在[重建内核后的单轮对照](npu.md#kernel-ab)中，候选版纯 GPU → NPU 协同为 **20,689 → 22,671 (+9.58%)**。原有自动启动配置曾出现意外重启。改用[延后启动并检查设备状态](npu.md#startup-retest)后连续通过 3 次启动。三轮套件的同缓冲区调度中位耗时（DCVS）为 1.50 → 1.45 ms，底层复位原因未确认。
 
+<a id="dec23"></a>
+
+### 12 月 23 日 USB4 / 雷电与外接显示器实测
+
+在运行 macOS 27.3（26C60）的联想 Yoga Slim 7x 上，三个 USB-C 口连接 USB4 NVMe 硬盘盒时均协商到 **40 Gb/s**，PCIe 为 Gen3 x4，两个卷每次都自动挂载。三个口分别接外屏时均可扩展桌面，外屏为 **3840×2400 60 Hz**，内屏为 **2944×1840 90 Hz**。每次检查时外屏欠载计数均为 0。
+
+在测试版 v7 上，左下口从 DisplayPort 显示器换接硬盘盒时，链路协商卡在 `CLd`。自动重试 14 轮仍未连上，手动复位信号重定时器后恢复。v8 在该口用过 DisplayPort、首次 Gen3 协商卡在同一状态时，自动复位一次。左下口连续三轮“外屏 → 硬盘盒 → 外屏”测试**全部通过（3/3）**，覆盖正反两种插头方向。每次安全弹盘后换回外屏都能点亮。
+
+| 硬盘盒接口 | 外屏位置 | v8 建链用时 | USB4 完整启停通过次数 |
+|---|---|---|---|
+| 左下（Port 1） | 从同一口拔下 | 4.458、4.517、4.563 秒（中位数 **4.517 秒**） | v7 · 5/5 |
+| 右侧（Port 2） | 左下 | 1.783 秒（单次） | v8 · 3/3 |
+| 左上（Port 0） | 右侧 | 2.188 秒（单次） | v6 · 3/3 |
+
+建链用时从检测到线缆开始，至驱动报告连接成功为止。另测 USB4 完整启停时，每轮先安全弹盘，保持硬盘盒连接，再关闭并重新启动 USB4。每次都恢复到 40 Gb/s，两个卷均重新挂载。
+
+早期测试版 v1 测过硬盘读取速度。4 路并行只读共 8 GiB，用时 3.28 秒（约 **2.62 GB/s**），外屏同时播放动画时也为 3.28 秒。
+
+#### 12 月 21 日独立测试（v8 之前的 USB4 测试版）
+
+- **ThunderboltIP** 默认每个分片最多承载 2032 B，并启用端到端流量控制（E2E）。Yoga 直连 M1 Max MacBook Pro，用 iperf3 从 Yoga 向 Mac 发送数据，单条 TCP 流测 10 秒为 **17.1 Gb/s**，四条流并发测 60 秒合计 **16.6 Gb/s**。
+- **USB4 硬盘盒（exFAT）** 的三轮读写中位数分别为单线程 **2177/1684 MiB/s**、四线程 **2502/2255 MiB/s**。每项读或写共 1 GiB，写入计时截至最后一次刷盘前。另一次对照中，文件缓存占满内存时单线程写约 1350 MiB/s，清空缓存后约 1775 MiB/s。
+
+<a id="dec19"></a>
+
+### 12 月 20 日实机进展
+
+- **三口 USB4 / 雷电 4 开源整合（`X1E_USB4=1` + `x1e-usb4=7`）**：整合 `tools/stage1-kc/native-usb4/` 与只读固件提取脚本 `tools/usb4/extract-uc-fw.sh`（默认构建保持 `X1E_USB4=0`），并保留今日合入的全部 PR（`#25/#27/#28/#30/#34/#35/#44/#45/#46` 及 Issue `#31–33`）。在 83ED `26C60` 上构建通过 9 组 vtable（`0 problem slots`）、`verify_26c60.py --usb4-u1 --loaded`（`com.x1e.driver.Usb4 1.0.0` 已加载，`97 loaded UUIDs match KC`），`SPThunderboltDataType` 完整枚举 `Bus 0 / Bus 1 / Bus 2`（Port 1 `mode=usb4-gen3 spd=20G`，`crc=0`、`fault=0`、`gfsr=0`）；`pixel_regression` **21/21 PASS**，`threadgroup_memory` **PASS**，`AppleDiagnosticDataSysCfg` 24 字节全 `0xff` 与 `X1EBlockModesSelfTestPassed = Yes` 均通过。
+- **1 轮基准对比（`main` `be5273c` 3 轮中位数 → `main` + 全部 PR + USB4 1 轮，90 Hz）**：CPU 单核 `2,176 → 2,223`（**+2.16%**）、多核 `16,399 → 16,382`（-0.10%）、Metal `20,668 → 20,853`（**+0.90%**）、OpenCL `15,679 → 15,713`（**+0.22%**）、`BENCH_BW_VEC4` DCVS `69.12 → 69.20` GB/s（+0.12%）、OPP11 `68.94 → 68.98` GB/s（+0.06%）、Safari 拖窗 avg FPS `90.004 → 89.962`、1% low `84.856 → 83.625`（-1.45%，`>16ms = 0.074%`）。注：开机初期（多 GUI 窗口与壁纸解码并发期间）捕获到 1 次已自愈的 GPU 抢占超时（`X1EGpuResets=1`，`RecoveryFailures=0`，`X1EGpuPoisoned=No`），基准全程 `0` 新增重置（`1 → 1`）。
+
+### 12 月 19 日实机进展
+
+- **照片（Photos XR）与 Color LCD 色彩描述文件**：修复 Color LCD 下零平面 554 路径的“所有照片 / 月 / 年”图库网格缩略图空白（先发布线性收据再唤醒、按批次限定实际写者并触发图库切层，搭配 ARM64 NEON 554 写回 ~2.2–2.4 ms）。在 26C60 完成 TRACE 版与正式版各 3 次冷启动、30 次图库往返、单张查看、编辑及完整 HDR 开关实测，GPU 重置 `0`。默认仍为 `X1E_PHOTOS_XR=0`（实体屏短帧闪烁与 HDR 色准仍建议目视核对）。详见 [Photos XR 说明](../../tools/stage4-native-metal/photos/README.md)。
+- **灵动岛与矮菜单栏（`compact_menubar.py`）**：原位替换本机 `SystemAppearance.bundle/Contents/Resources/Assets.car` 中的 `Eraserhead_1986` 矢量图，菜单栏由 `45 pt` 降至 `35 pt` 并保留活跃灵动岛（`57×28 pt`、离顶 `4 pt`），不改可执行文件、无需重建信任缓存（见[安装教程 §6.3](install.md#compact-menubar)）。
+- **USB4 / 雷电 4（阶段里程碑，源码已于 12 月 20 日合入仓库）**：完成 Port 0/1/2 三口 Host Router 冷启（10,000 次控制读 0 错，系统信息显示 `Qualcomm 0x05C6:0x0938`）、根治 CL0 硬复位、与 M1 Max MacBook Pro 完成双向 XDomain 发现（枚举 `Qualcomm / Yoga Slim 7x` 与 `Internet Protocol`）及 ThunderboltIP 雷电网桥 `en5`（双向 `ping` 10/10 0% 丢包，64 MiB TCP Yoga→Mac 实测 **380.13 MiB/s / 3.189 Gbps**）。PCIe/USB3/DP 隧道及动态并发多口压测仍在推进中。
+- **社区修复（`6ba03ad`，`#21/#22/#23/#24`）**：`mockfs` 类型号改为 `24`（`vfs.generic.maxtypenum` `1836016492 → 29`，`lsvfs 0.00s`）、6 处 SMMU GR0 `TLBIALLNSNH` 偏移修正（`0x78 → 0x68`）、ELAN `0x04f3:0x3303` 触控板支持与 `SnapI2CHID` 叶锁保护环形队列加固。已在 83ED `26C60` 实机验收通过（三看门狗与 GPU 重置为 `0`，零新增崩溃）。
+
 <a id="dec18"></a>
 
 ### 12 月 18 日实机进展
 
 - **Hexagon NPU**：`Live Text` K1B 端到端中位数降至 **630 ms**；`Super Resolution` 整图卸载至 NPU 提速 **2.4x**；`Face Tracking` 启用 VTCM 分块后达 **21.6 ms**；Metal 计算路径在显式开启 `NM_V2_NPU_OFFLOAD=1` 时 Geekbench 7 Metal 达 **22,418**（同时保留纯 GPU 峰值 `20,999` 作为无 NPU 基准）。
 - **显示与色彩描述文件**：修正内屏 `SPDisplays` 报告；合入照片/Color XR 扩展格式与像素路径修复（PR #10，`b7acd86`）；修正 `&BGA` BPE 兼容（`4 / 1 / 1024`）及 10-bit 模式校验（Issue #15）。
-- **SMC 与开发内核裁剪**：`X1EAppleSmc` 补齐 type-0 与 `0xa8` 枚举，客户端拒绝计数由 `1,928` 降至 **`0`**，`PerfPowerServices` 保持 `0.0%` CPU；可选补丁 `0043-x1e-dev-no-assertions.patch`（`XNU_ASSERTIONS=0`，参考 `AFK-surf/xnulinux#203`）3 轮中位数对比：`open_close_50k` **-28.0%**、`spawn_true_200` **-22.0%**、`mmap_fault_64k_2k` **-19.2%**、`ioreg_smc_25` **-19.0%**。
+- **SMC 与开发内核裁剪**：`X1EAppleSmc` 补齐 type-0 与 `0xa8` 枚举，客户端拒绝计数由 `1,928` 降至 **`0`**，`PerfPowerServices` 保持 `0.0%` CPU；可选补丁 `0047-x1e-dev-no-assertions.patch`（`XNU_ASSERTIONS=0`，参考 `AFK-surf/xnulinux#203`）3 轮中位数对比：`open_close_50k` **-28.0%**、`spawn_true_200` **-22.0%**、`mmap_fault_64k_2k` **-19.2%**、`ioreg_smc_25` **-19.0%**。
 - **社区 PR 与稳定性**：合入 `SnapI2CHID` 锁序修复（PR #17，`af212fd`）、Metal 命令提交优化（PR #20，`82c86c3`）、GPU 抢占超时恢复与 fence 故障计数修正（Issue #15）、`FairPlayIOKit` KC 保留（Issue #16）及 `ath12k` clang 自动回退（Issue #15），均已在 `565` 实机验证。
 
 <a id="dec16"></a>
@@ -75,7 +169,7 @@ CPU 成绩实测于 12 月 12 日；纯 GPU 最高成绩为 12 月 14 日不同�
 
 ### 基本要求
 
-1. 接交流电源，电量 > 80%。上表在 Yoga 的 90 Hz 条件下测得；ASUS 新测量使用当前已确认的 `macOS 27 (native GPU)` 60 Hz GOP 路径，并明确记录实际刷新率。
+1. 接交流电源，电量 > 80%。上表在 Yoga 的 90 Hz 条件下测得；ASUS 新测量使用默认 1440×810 精确 2× HiDPI@120 的 `macOS 27 (native GPU)` 路径（同时提供原生 2880×1620 1×），并明确记录实际刷新率。
 2. 开机进入桌面后**等待 5 分钟**，让 Spotlight 索引等后台任务先跑完。只保留终端，关闭其他 App。
 3. 每个项目**至少跑 3 次，取中位数**。注明机型、内存、macOS 版本，以及本次改动的提交号。
 4. 前后两组数据必须在**同一台机器、同一套条件**下测得：先测改动前（`main`），再测改动后（你的分支）。
