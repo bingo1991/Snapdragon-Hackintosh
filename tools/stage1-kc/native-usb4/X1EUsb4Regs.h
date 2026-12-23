@@ -10,6 +10,7 @@
 #pragma once
 
 #include <stdint.h>
+#include "X1EUsb4Board.h"
 
 namespace x1e_usb4 {
 
