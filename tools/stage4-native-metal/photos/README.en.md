@@ -12,7 +12,7 @@ Prepare NativeMetal and Mesa using the [installation guide](../../../docs/en/ins
 python3 tools/stage4-native-metal/build-bundle-linux.py --photos-xr
 ```
 
-The output is `deps/native-metal/build-bundle-photos-xr/NativeAdrenoMetalV2.bundle`. `X1E_PHOTOS_XR_TRACE` defaults to `0` and takes effect only at build time; prefix the command with `X1E_PHOTOS_XR_TRACE=1` for diagnostics and rebuild without tracing for normal use. The script checks the pinned generated frontend hash (`77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d`) produced from the merged NativeMetal tree and applies `frontend.patch` only to that snapshot; a mismatch stops the build. Back up the current plugin and record its digest, install the matching trustcache update and reboot so Photos and WindowServer load the same plugin. To roll back, restore the saved plugin and trustcache, or rebuild without `--photos-xr`, reinstall, and reboot.
+The output is `deps/native-metal/build-bundle-photos-xr/NativeAdrenoMetalV2.bundle`. `X1E_PHOTOS_XR_TRACE` defaults to `0` and takes effect only at build time; prefix the command with `X1E_PHOTOS_XR_TRACE=1` for diagnostics and rebuild without tracing for normal use. The script checks the pinned generated frontend hash (`caf844bf09ed9e04b801026d4201f5a347a7a994f93e3d62b8df3c04ac3e96db`) produced from the merged NativeMetal tree and applies `frontend.patch` only to that snapshot; a mismatch stops the build. Back up the current plugin and record its digest, install the matching trustcache update and reboot so Photos and WindowServer load the same plugin. To roll back, restore the saved plugin and trustcache, or rebuild without `--photos-xr`, reinstall, and reboot.
 
 ## Scope
 

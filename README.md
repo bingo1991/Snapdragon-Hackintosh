@@ -17,7 +17,8 @@
   <a href="docs/zh-CN/install.md">安装教程</a> ·
   <a href="docs/zh-CN/asus-vivobook-s15.md">ASUS 移植与 Linux-only 工作流</a> ·
   <a href="docs/zh-CN/architecture.md">工作原理</a> ·
-  <a href="docs/zh-CN/benchmarks.md">上游 Yoga 参考数据</a>
+  <a href="docs/zh-CN/benchmarks.md">上游 Yoga 参考数据</a> ·
+  <a href="docs/zh-CN/bringup-pitfalls.md">上游启动踩坑记录</a>
 </p>
 
 ---
@@ -81,7 +82,7 @@
 | WorkBuddy、天气等应用 | 待回归 | Photos 与壁纸链路已通过；其余第三方/系统应用需逐项复核 |
 | 蓝牙（WCN7850） | 实测 | 安装 `x1e-bluetool` 替代 stock `BlueTool` 后，控制器 `State: On` 且地址有效，`bluetoothd` 打开 `/dev/cu.BLTH`，BLE/Classic 扫描可发现附近设备 |
 | 睡眠/唤醒、外接显示器 | 待验证 | 不在当前已确认的主路径中 |
-| Apple Account / App Store 登录 | 实测 | 已签名的 `x1e-absentd` 本地 MobileActivation 桥接已进入默认构建；ASUS 上交互式 Apple Account 登录成功并在本机启用查找我的 Mac（2026-12-22）；桥接仍仅限本地、不是 SEP 绕过，App Store 登录也已验证；SEP/OIC 证明仍受限，App Store 可能存在的显示类问题待排查 |
+| Apple Account / App Store 登录 | 实测 | 已签名的 `x1e-absentd` 本地 MobileActivation 桥接已进入默认构建；ASUS 上交互式 Apple Account 登录成功并在本机启用查找我的 Mac（2026-12-22）；桥接仍仅限本地、不是 SEP 绕过，App Store 登录也已验证；SEP/OIC 证明仍受限，App Store 可能存在的显示类问题待排查；iOS/iPadOS App 启动仍受上游 FairPlay `-42004` 限制（#19） |
 | USB4 / Thunderbolt、上游新 Metal 前端 | USB4 未验证；Metal 已重建并在 ASUS WindowServer 验证 | 已同步上游 `c0d3d98` 源码（`X1E_USB4=1` 可选、默认关闭）；ASUS GPU bundle 已从合并后的 NativeMetal/Mesa 源码重建，包含 AIR 编译池、pack 缓存、动态 threadgroup 与 A740 blit/UCHE 改动（Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`），并在 `26B8125` 由 WindowServer 加载；已登录会话中的 Photos/UI 与跑分验证仍待完成 |
 
 > [!NOTE]
@@ -128,6 +129,8 @@ Yoga Slim 7x 的历史成绩与优化记录保留在 [benchmarks](docs/zh-CN/ben
 ## 联想上游同步
 
 本分支已合入上游 `c0d3d98` 的更新，包括 SnapI2CHID 锁顺序修复、Photos XR/EDR 与 Metal 提交顺序修复、Hexagon NPU/CDSP 实验代码和[三语 NPU 文档](docs/zh-CN/npu.md)，以及按需 Dynamic Island 工具；同时带来可选的 3 口 USB4/雷电 4 驱动（`X1E_USB4=1`，启动参数 `x1e-usb4=7`）、圆角窗口工具以及 Metal AIR 编译池/磁盘 pack 缓存/A740 blit 改动。ASUS 内核 KC 已在真机启动验证（SHA-256 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`；当前含内置 DMIC 修复的 ASUS 构建为 `b38aaee9b7ecc67fd1478f1015074dc1eb3b37123cecf481461aa628e4bc171f`）。USB4 尚未在 ASUS 验证；上游新 Metal 前端功能已从合并后的 NativeMetal/Mesa 源码重建进 ASUS GPU bundle（Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`），并在 `26B8125` 由 WindowServer 加载；已登录会话中的 Photos/UI 验证与 ASUS 跑分仍待完成。动态岛和 NPU 的 Yoga 实测结论不能直接视为 ASUS 结果，仍需在本机单独验证。由于 ASUS 已使用 `0043`–`0046` 补丁编号，上游 `dev-no-assertions` 补丁按顺序重编号为 `0047-x1e-dev-no-assertions.patch`。
+
+2026-12-30 继续同步至上游 `287888c`（自 `fb2a5dc` 起 73 个提交）到 `sync/upstream-287888c`：保留 ASUS Wi-Fi、DWC3/USB4 与 ADT 适配，并合入 Metal 用户态修复、运行时 CPU 拓扑/ADT 校验、电池策略、USB4 晚枚举/P0 方向、xHCI 接收策略和 `tools/update.py`。`build-bundle-linux.py` 现在从 NativeMetal `f884d7e` 导出干净源码到构建目录并整套打 v59/compat/fix-*/weather 补丁，Mesa 只补缺失的 ir3/loop-fmad 并在变化时重编；新前端 SHA-256 为 `caf844bf09ed9e04b801026d4201f5a347a7a994f93e3d62b8df3c04ac3e96db`，Photos 补丁已针对它重建并验证 clean apply。`0026` 与 `dev-no-assertions` 仍不启用，`series` 新增上游 `0046-x1e-reboot-watchdog-intent.patch`。以上是源码合并与宿主测试结果；ASUS 上重打 KC/GPU bundle 与实机启动回归仍待完成。上游未合入的 `fix/panic-wait-and-user-pac`、`fix/gpu-firmware-required` 仍未纳入。
 
 ## 原仓库与致谢
 

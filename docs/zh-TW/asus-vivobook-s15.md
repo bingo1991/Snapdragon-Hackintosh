@@ -2,7 +2,7 @@
 
 [简体中文](../zh-CN/asus-vivobook-s15.md) · **繁體中文** · [English](../en/asus-vivobook-s15.md)
 
-狀態日期：2026-12-23。目標機：**ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / 無觸控螢幕 / 主動散熱**。
+狀態日期：2026-12-30。目標機：**ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / 無觸控螢幕 / 主動散熱**。
 
 本分支的核心最佳化是：**從系統碟建構到使用者空間編譯都不需要另一台 Apple Silicon Mac**。以下只有已在 ASUS 或其 Linux 宿主確認的結果才標為「實測」，並區分「已建置/宿主模擬」與「未移植」。
 
@@ -68,6 +68,8 @@
 2026-12-23 上游 Metal 前端 bundle：已刷新並重建 NativeMetal `f884d7e` + 目前 `NativeMetal-x1e-v59.patch`（補齊末尾缺少的 hunk 上下文）+ `NativeMetal-x1e-compat.patch`，以及 Mesa `85fda3b` + 目前 `mesa-85fda3b-x1e-ir3.patch`。`build-bundle-linux.py` 現在於 Linux 重新產生 AIR/PM4/frontend 原始碼，編譯 AIR 編譯池、pack cache、動態 threadgroup 特化與 A740 blit 改動並連結 bundle；Photos XR 修補已針對新產生的前端重新產生（SHA-256 `77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d`）。已安裝 Photos XR bundle cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`（二進位 SHA-256 `cecf488d1f0ffa00981ffd1b61a5d85f2c45c3e13476baf824d53e96582cc294`），trustcache SHA-256 `e670211cdafbc593be9abc9e0311c65620868ace4e8a432916eb85e6455135ac`（保留舊模組並新增 CDHash）；非 XR 建置 cdhash `0f80311dafd44e07ffb8bdfaaf24b3ecde73fd9c`。ASUS `26B8125` 開機驗證：WindowServer 已載入新 bundle，日誌出現 `CA_FORCE_TRIPLE_BUFFERED_LATENCY set`、`nmv2-cache-init mode=dir`、`nmv2-air-cache ... cold=30`、`nmv2-pass-emit submits=1536`，且 `X1EGpuResets=0`、`X1EGpuRecoveryFailures=0`、`X1EGpuPoisoned=No`、`X1EPresentLatch timeouts=0`、`X1EDpuUnderrunCount=0`；登入視窗階段開機檢查的 GPU 重設為 0；主控台登入並啟動 Photos/Safari/Codex 後，WindowServer 繼續正常繪製，觀察到 1 次已自癒的 GPU 搶占逾時（`X1EGpuResets=1`、`X1EGpuRecoveryFailures=0`、`X1EGpuPoisoned=No`、`X1EGpuPreempt dead=1 tmo=1`、`X1EPresentLatch timeouts=0`、`X1EDpuUnderrunCount=0`），其後數分鐘無崩潰、無新增重設；已登入工作階段中的 Photos 圖庫目視確認及 ASUS Metal 跑分仍待完成。
 
 2026-12-23 天氣深度/模板 mip 修正：Weather 建立 16x16 四級 mip 的 `Depth32Float_Stencil8` TILE6_3 紋理時崩潰（`newTextureWithDescriptor:` 回傳 nil 並報 `tiled63_depth_mips_unsupported`，隨後 VFX `TexturePool.swift:62` fatal error）。`NativeMetal-x1e-weather-depth-mips.patch` 新增 TILE6_3 深度/模板 mip 佈局、D32F/S8 分平面視圖與逐 mip 深度附件定位，並放寬 Rust 視圖校驗以接受子級 D32F/X32_Stencil8 分平面視圖；`build-bundle-linux.py` 現在透過 Linux Rust 工具鏈從原始碼重建 `native-metal-v2-ffi`。重新產生的 Photos XR 修補固定前端 SHA-256 `77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d`。已部署 bundle cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`（二進位 SHA-256 `cecf488d1f0ffa00981ffd1b61a5d85f2c45c3e13476baf824d53e96582cc294`），trustcache SHA-256 `e670211cdafbc593be9abc9e0311c65620868ace4e8a432916eb85e6455135ac`。首個探針（bundle cdhash `c7b3bca9050c42db7a17a31298d85eb41f9b6fec`）已驗證 16x16 D32S8 mip 紋理建立、D32F/X32_Stencil8 分平面視圖及合併深度+模板 mip0 渲染通道，但 mip1 子視圖仍被 Rust 校驗拒絕。帶 Rust 修正的建置與 `06095ac` bundle 已於 02:47 部署；之後重開機主機失聯，最終探針及 Weather 啟動驗證仍待完成。 下一次開機並登入主控台後（2026-12-23 09:07），對 bundle cdhash `06095ac` 的最終探針通過全部 5 級 mip（16x16、8x8、4x4、2x2、1x1；所有命令緩衝 `rc=0`），Weather 啟動並持續執行超過 2 分鐘，未產生新的 DiagnosticReports 崩潰報告。Weather 仍會記錄非致命的 `MTLBinaryArchive is unsupported`（-5）/ renderbox precondition 故障，與上游 main 相同。
+
+2026-12-30 上游同步（原始碼與宿主驗證；ASUS 實機重打待做）：fork 在已合併 PR #1（`4069455`）的基礎上，將上游 `287888c`（相對 `fb2a5dc` 的 73 個提交）合入 `sync/upstream-287888c`。合併保留本分支的 Wi-Fi 事件 15/55、ASUS USB xHCI/DWC3 拓撲、ADT identity 與韌體路徑，以及不啟用 XNU `0026` 和 `dev-no-assertions` 的選擇；同時納入 Metal 修復（Bitcode v1、HEIC 預覽、bicubic→LINEAR、非對齊列拷貝、資源完成/快取/GL 深度與 `loop-fmad`）、執行期 CPU 拓撲與 ADT 校驗、電池策略、USB4 晚枚舉/P0 方向與 xHCI 接收策略。`build-bundle-linux.py` 現在從 NativeMetal `f884d7e` 匯出乾淨原始碼到建置目錄並整套套用 v59/compat/fix-*/weather 補丁，Mesa 只補缺失的 ir3/loop-fmad 並在變動時重編；新產生前端 SHA-256 為 `caf844bf09ed9e04b801026d4201f5a347a7a994f93e3d62b8df3c04ac3e96db`，Photos 補丁已依該真實前端重建並 clean-apply 驗證。`tools/update.py` 事務式更新工具已合入，但對 ASUS 多開機項佈局仍需先唯讀預覽驗證。宿主測試通過：CPU 拓撲、電池策略、Type-C DP、USB poll/Rx、P0 方向（非 ASan 30/30）、Wi-Fi 三組、GPU route/2m/slumber、`tools/test_update.py`、NVMe 晚枚舉模擬、free-wakeup；`test_memlat` 需要 aarch64 宿主，`test_p0_orientation` 的 ASan 執行存在環境性偶發段錯誤。以上均為原始碼合併與宿主驗證，尚未在 ASUS 上重打 KC/GPU bundle 或實機開機；上游未合入的 `fix/panic-wait-and-user-pac` 與 `fix/gpu-firmware-required` 仍列為後續項（後者須改造成尊重 `FWDIR/FW_BOARD_DIR`）。
 
 ## 2. 與上游 Yoga 的硬體差異
 
@@ -227,7 +229,7 @@ ASUS 的 aarch64 Ubuntu 主機使用 DVM 原生 `toolchains/linux-aarch64`；EDK
 ### GPU 外掛
 
 - `tools/build-xnucpu-metal-linux.py`：以 LLVM 21 與 cctools 建 `XnuCpuMetal.bundle` arm64/arm64e slice，並為 arm64e Objective-C metadata 建連結樁。
-- `tools/stage4-native-metal/build-bundle-linux.py`：從合併後的 NativeMetal 原始碼樹重新產生 AIR/PM4/frontend 原始碼，透過 `deps/native-metal/tooling` 的 cargo + `llvm-objcopy` PAC 重新命名重建 arm64e `native-metal-v2-ffi` Rust 靜態庫，用 Linux clang 編譯 C/C++/ObjC++ 單元並透過 `link-bundle-linux.py` 連結 `NativeAdrenoMetalV2`。`--photos-xr` 時套用針對新前端（SHA-256 `77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d`）重新產生、適配 ASUS `&BGA/&RhA` 表面路徑的 Photos Color XR 修補，並在 `26B8125`/`26C60` 對系統照片與 WindowServer 啟用 XR 表面。
+- `tools/stage4-native-metal/build-bundle-linux.py`：從 NativeMetal `f884d7e` 匯出乾淨原始碼到建置目錄並整套套用 v59/compat/fix-*/weather 補丁，再重新產生 AIR/PM4/frontend 原始碼，透過 `deps/native-metal/tooling` 的 cargo + `llvm-objcopy` PAC 重新命名重建 arm64e `native-metal-v2-ffi` Rust 靜態庫，用 Linux clang 編譯 C/C++/ObjC++ 單元並透過 `link-bundle-linux.py` 連結 `NativeAdrenoMetalV2`；Mesa 只補缺失的 ir3/loop-fmad 並在變動時重編。`--photos-xr` 時套用針對新前端（SHA-256 `caf844bf09ed9e04b801026d4201f5a347a7a994f93e3d62b8df3c04ac3e96db`）重新產生、適配 ASUS `&BGA/&RhA` 表面路徑的 Photos Color XR 修補，並在 `26B8125`/`26C60` 對系統照片與 WindowServer 啟用 XR 表面。
 - `tools/stage4-native-metal/link-bundle-linux.py`：以 cctools、Mesa 靜態庫與精確符號樁連結 `NativeAdrenoMetalV2.bundle`，再更新 ad-hoc CodeDirectory。
 - `tools/add-gpu-bundle-trustcache.py`：把所有 Mach-O slice CDHash 加入 KC trustcache 本機模組。
 
@@ -301,6 +303,8 @@ NOP、填充陣列或日誌長度調整。
 5. 重開回 ASUS Ubuntu，從 p20 取得上一輪核心日誌環，再從 APFS 取得 DiagnosticReports 與系統偏好，繼續分析。
 6. 每次實驗至少記錄：提交、開機項、KC/ADT/trustcache SHA-256、p20 日誌摘要、重現步驟與回退版本。
 
+上游新增的 `tools/update.py` 可事務式更新 ESP 與 macOS 使用者空間元件，預設唯讀預覽；在 ASUS 上先確認它保留 `unixnu-asus-vivobook-s15*.toml`、Ubuntu/Windows 開機項與一次性 `BootNext`，確認後再加 `--execute`。
+
 ### 可重現性
 
 儲存庫中的程式、文件、提交史與脫敏日誌摘要構成可重現的權威狀態。每台機器都在自己的 Ubuntu 中產生 `config/machine.env`；不要提交或傳播密碼、私鑰、IP、`machine.env`、韌體或 IPSW。
@@ -315,6 +319,8 @@ NOP、填充陣列或日誌長度調整。
 - **登入後 GPU 搶占逾時自癒（2026-12-23）**：登入視窗階段的開機檢查為 `X1EGpuResets=0`；主控台登入並啟動 Photos、Safari、Codex 後發生 1 次 GPU 搶占逾時（`X1EGpuPreempt dead=1 tmo=1`），自癒後為 `X1EGpuResets=1`、`X1EGpuRecoveryFailures=0`、`X1EGpuPoisoned=No`；WindowServer 繼續繪製，`X1EPresentLatch timeouts=0`、`X1EDpuUnderrunCount=0`，之後重設計數保持 1。這與上游 Yoga 曾出現的已自癒搶占逾時屬於同類現象；持續觀察重建後的 Metal bundle 是否復發。
 
 ## 後續優先順序
+
+首先在 ASUS 上重打 KC/GPU bundle，並用一次性 `BootNext` 驗證本次上游合併，再繼續以下硬體項。
 
 1. 完成 USB-C×2、USB-A×2、TF 與 DP 回歸，並移植 ASUS EC/風扇遙測。
 2. 排查關機卡住問題，並建立 `swap_wait` 與 ASUS 效能/流暢度基準。

@@ -1,13 +1,24 @@
-# ASUS Vivobook S15 task TODO (updated 2026-12-23)
+# ASUS Vivobook S15 task TODO (updated 2026-12-30)
 
 > 自验证优先：只把能在本机通过日志/探针/构建结果验证的修复列入执行项；需要用户登录桌面或上游未修复的项目单独标注为阻塞。
+
+## 2026-12-30 upstream sync (source and host validation; ASUS device validation pending)
+
+- [x] Merged upstream `sqlsec/Snapdragon-Hackintosh` `287888c` (73 commits from `fb2a5dc`) into `sync/upstream-287888c` on top of fork PR #1 (`4069455`); 16 conflicts resolved.
+- [x] Preserved ASUS Wi-Fi events 15/55, ASUS DWC3/USB4 topology, ADT identity/firmware paths, and the deliberate omission of XNU `0026` and `dev-no-assertions`. `patches/xnu-x1e/series` now includes upstream `0046-x1e-reboot-watchdog-intent.patch`.
+- [x] Metal Linux chain: `build-bundle-linux.py` now exports a clean NativeMetal `f884d7e` tree into the build directory and applies the full `v59`/`compat`/`fix-*`/`weather-depth-mips` stack there; Mesa receives any missing `ir3`/`loop-fmad` patch and its static archives are rebuilt with ninja when changed; the new `X1EMipWrite.hpp`/`X1EFreeWakeup.hpp` headers are copied.
+- [x] Rebuilt `photos/frontend.patch` against the actual generated frontend after the v59/compat/fix/weather stack; new generated frontend SHA-256 is `caf844bf09ed9e04b801026d4201f5a347a7a994f93e3d62b8df3c04ac3e96db` (previous deployed bundle used `77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d`). Patch clean-apply verified.
+- [x] Host tests passed: `test_cpugov_topo`, `test_battery_policy`, `test_typec_dp`, `test_iomfb_swap_compat`, `test_usb_poll`, `test_usb_rx`, `test_p0_orientation` (30/30 without ASan; ASan run has environment-flaky crashes), `test_wifi_driver_availability`, `test_wifi_quality`, `test_wifi_scan_cache_notify`, `test_gpu_route2`, `test_gpu_pt_2m`, `test_gpu_slumber`, `tools/test_update.py`, `test_asm_nvme/run.py`, `test_free_wakeup`, plus `frontend.patch` application and `patch` syntax checks. `test_memlat` requires an aarch64 host because it executes ARM barrier instructions.
+- [ ] ASUS device validation: rebuild KC/ADT/trustcache/GPU bundle on ASUS, back up ESP/GPT, deploy with one-shot `BootNext`, then boot-test GPU native, xHCI/USB4, Wi-Fi, sleep and shutdown.
+- [ ] Validate `tools/update.py` in preview mode against the ASUS multi-boot layout before using `--execute`.
+- [ ] Upstream unmerged branches remain out of the merge: `fix/panic-wait-and-user-pac` (rebuild against our series) and `fix/gpu-firmware-required` (adapt to `FWDIR`/`FW_BOARD_DIR`).
 
 ## Active / completed self-verifiable fixes
 
 - [x] **Weather / VFX `Depth32Float_Stencil8` mip 纹理崩溃（GPU bundle）**
   - Root cause: `newTextureWithDescriptor:` rejected TILE6_3 depth/stencil mip pyramids (`tiled63_depth_mips_unsupported`), VFX then hit `TexturePool.swift:62 Fatal error: Unable to allocate render target`.
   - Fix: add `NativeMetal-x1e-weather-depth-mips.patch` (ObjC++ split D32F/S8 TILE6_3 mip layout + plane views + per-mip depth attachment; Rust FFI accepts sub-level D32F/S8 TILE6_3 views).
-  - Build: Ubuntu `build-bundle-linux.py --photos-xr` now builds `native-metal-v2-ffi` from source for `arm64e-apple-darwin`; regenerated Photos patch is pinned to frontend SHA-256 `77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d`.
+  - Build: Ubuntu `build-bundle-linux.py --photos-xr` now builds `native-metal-v2-ffi` from source for `arm64e-apple-darwin`; after the 2026-12-30 sync the regenerated Photos patch is pinned to frontend SHA-256 `caf844bf09ed9e04b801026d4201f5a347a7a994f93e3d62b8df3c04ac3e96db` (the deployed bundle above used the earlier `77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d`).
   - Deployed: Photos XR bundle cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`, binary SHA-256 `cecf488d1f0ffa00981ffd1b61a5d85f2c45c3e13476baf824d53e96582cc294`; trustcache SHA-256 `e670211cdafbc593be9abc9e0311c65620868ace4e8a432916eb85e6455135ac`; ESP backup `build/esp-backup/UniXNU-20261223-024718`; APFS cloneinfo repair backup `build/efi/apfs-backups/20261223-024718/`.
   - Probe: `tools/stage4-native-metal/probes/weather_depth_mips.mm` (16x16 D32S8 5-mip Private texture, per-mip render passes with combined depth+stencil attachments, D32F/X32S plane views).
   - **Verified on ASUS `26B8125` 2026-12-23 09:07**: `/tmp/weather_depth_mips` printed `PASS weather_depth_mips`; levels 0–4 all `ok` (`submit rc=0`, 16x16/8x8/4x4/2x2/1x1); Weather launched via `open -a Weather` and stayed running >2m (PID 6508) with no new DiagnosticReports crash and no `tiled63`/TexturePool errors. `MTLBinaryArchive is unsupported` / renderbox precondition fault is still logged non-fatally (unchanged from upstream main).

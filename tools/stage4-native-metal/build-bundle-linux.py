@@ -3,11 +3,17 @@
 
 Regenerates the upstream AIR, PM4 and Objective-C++ frontend sources from the
 merged NativeMetal tree (including the AIR compiler pool, pack shader cache,
-dynamic threadgroup specialization and A740 blit/UCHE source patches), rebuilds
-the arm64e native-metal-v2-ffi Rust archive from the patched sources via the
-Linux Rust toolchain, compiles the C/C++/ObjC++ units with the Linux
-arm64e-capable clang and links the final arm64e bundle with the pinned Mesa
-static archives via link-bundle-linux.py.
+dynamic threadgroup specialization, A740 blit/UCHE and upstream
+NativeMetal-x1e-fix-* source patches), rebuilds the arm64e
+native-metal-v2-ffi Rust archive from the patched sources via the Linux Rust
+toolchain, compiles the C/C++/ObjC++ units with the Linux arm64e-capable clang
+and links the final arm64e bundle with the pinned Mesa static archives via
+link-bundle-linux.py.
+
+By default the pinned NativeMetal commit is exported into the build directory
+and the complete v59/compat/fix/weather patch stack is applied there, leaving
+the dependency checkout untouched. Mesa receives any missing ir3/loop-fmad
+patch in place, and its static libraries are rebuilt with ninja when needed.
 
 With ``--photos-xr`` the upstream Photos Color XR patch is applied to the
 newly generated frontend; it is pinned to the known-good generated frontend
@@ -36,7 +42,7 @@ CLANGXX = LLVM_BIN / "clang++"
 # upstream AIR compiler pool / pack cache / threadgroup / A740 changes.
 # Pinning it keeps the Photos patch fail-closed.
 FRONTEND_BASE_SHA256 = (
-    "77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d"
+    "caf844bf09ed9e04b801026d4201f5a347a7a994f93e3d62b8df3c04ac3e96db"
 )
 
 HEADERS = (
@@ -47,6 +53,8 @@ HEADERS = (
     "X1EMpsGraphNpuProfile.hpp",
     "X1ESurfaceFence.hpp",
     "X1EThreadgroup.hpp",
+    "X1EMipWrite.hpp",
+    "X1EFreeWakeup.hpp",
 )
 PHOTOS_HEADERS = (
     "Gallery.hpp",
@@ -74,10 +82,111 @@ PM4_UNITS = (
     "sysmem_3d.cpp",
     "ubwc_a740.cpp",
 )
+MESA_NINJA_TARGETS = (
+    "src/c11/impl/libmesa_util_c11.a",
+    "src/compiler/isaspec/libisaspec.a",
+    "src/compiler/libcompiler.a",
+    "src/compiler/nir/libnir.a",
+    "src/freedreno/common/libfreedreno_common.a",
+    "src/freedreno/ir3/libfreedreno_ir3.a",
+    "src/freedreno/isa/libir3decode.a",
+    "src/freedreno/isa/libir3encode.a",
+    "src/util/blake3/libblake3.a",
+    "src/util/libmesa_util.a",
+    "src/util/libmesa_util_simd.a",
+)
+NATIVE_METAL_COMMIT = "f884d7ea60213e366d6b3da4d3427ac151b41ad2"
 
 
 def run(argv: list[str | Path], **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run([str(x) for x in argv], check=True, **kwargs)
+
+
+def patch_state(tree: Path, patch: Path, reverse: bool) -> bool:
+    cmd = ["git", "-C", str(tree), "apply", "--check"]
+    if reverse:
+        cmd.append("--reverse")
+    cmd.append(str(patch))
+    return subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def apply_patch_series(tree: Path, patches: list[Path], label: str) -> None:
+    for patch in patches:
+        if not patch.is_file():
+            raise SystemExit(f"missing {label} patch: {patch}")
+        print(f"==> applying {label} patch: {patch.name}")
+        run(["git", "-C", str(tree), "apply", "--whitespace=nowarn", str(patch)])
+
+
+def export_patched_native_source(native_src: Path, work: Path) -> Path:
+    if not (native_src / ".git").exists():
+        raise SystemExit(
+            f"{native_src} must be a git checkout containing {NATIVE_METAL_COMMIT}; "
+            "pass --no-apply-patches to build from an already prepared tree"
+        )
+    probe = subprocess.run(
+        ["git", "-C", str(native_src), "cat-file", "-e", f"{NATIVE_METAL_COMMIT}^{{commit}}"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if probe.returncode != 0:
+        raise SystemExit(
+            f"{native_src} does not contain NativeMetal commit {NATIVE_METAL_COMMIT}; "
+            "fetch that pinned commit or pass --no-apply-patches"
+        )
+    dest = work / "NativeMetal"
+    dest.mkdir(parents=True)
+    archive = subprocess.Popen(
+        ["git", "-C", str(native_src), "archive", NATIVE_METAL_COMMIT],
+        stdout=subprocess.PIPE,
+    )
+    assert archive.stdout is not None
+    extract = subprocess.Popen(["tar", "-x", "-C", str(dest)], stdin=archive.stdout)
+    archive.stdout.close()
+    extract_rc = extract.wait()
+    archive_rc = archive.wait()
+    if extract_rc != 0 or archive_rc != 0:
+        raise SystemExit("failed to export clean NativeMetal source tree")
+
+    patches = ROOT / "tools/stage4-native-metal/patches"
+    native_series = [
+        patches / "NativeMetal-x1e-v59.patch",
+        patches / "NativeMetal-x1e-compat.patch",
+        *sorted(patches.glob("NativeMetal-x1e-fix-*.patch")),
+        patches / "NativeMetal-x1e-weather-depth-mips.patch",
+    ]
+    apply_patch_series(dest, native_series, "NativeMetal")
+    return dest
+
+
+def prepare_mesa_source(mesa_src: Path, mesa_bld: Path) -> None:
+    patches = ROOT / "tools/stage4-native-metal/patches"
+    ir3 = patches / "mesa-85fda3b-x1e-ir3.patch"
+    loop_fmad = patches / "mesa-85fda3b-loop-fmad.patch"
+    for patch in (ir3, loop_fmad):
+        if not patch.is_file():
+            raise SystemExit(f"missing Mesa patch: {patch}")
+    if patch_state(mesa_src, loop_fmad, reverse=True):
+        return
+    changed = False
+    if not patch_state(mesa_src, ir3, reverse=True):
+        if not patch_state(mesa_src, ir3, reverse=False):
+            raise SystemExit(f"Mesa source tree is not the pinned 85fda3b tree: {mesa_src}")
+        print(f"==> applying Mesa patch: {ir3.name}")
+        run(["git", "-C", str(mesa_src), "apply", "--whitespace=nowarn", str(ir3)])
+        changed = True
+    if not patch_state(mesa_src, loop_fmad, reverse=False):
+        raise SystemExit(f"Mesa loop-fmad patch does not apply to {mesa_src}")
+    print(f"==> applying Mesa patch: {loop_fmad.name}")
+    run(["git", "-C", str(mesa_src), "apply", "--whitespace=nowarn", str(loop_fmad)])
+    changed = True
+    if changed:
+        if shutil.which("ninja") is None:
+            raise SystemExit("Mesa source changed but ninja is not installed")
+        if not (mesa_bld / "build.ninja").is_file():
+            raise SystemExit(f"Mesa source changed but {mesa_bld}/build.ninja is missing")
+        print("==> rebuilding Mesa static archives after source patches")
+        run(["ninja", "-C", str(mesa_bld), *MESA_NINJA_TARGETS])
 
 
 def common_flags(sdk: Path) -> list[str]:
@@ -156,6 +265,11 @@ def main() -> None:
     parser.add_argument("--work-dir", type=Path, default=None)
     parser.add_argument("--out-root", type=Path, default=None)
     parser.add_argument(
+        "--no-apply-patches",
+        action="store_true",
+        help="require the dependency source trees to be prepared already",
+    )
+    parser.add_argument(
         "--photos-xr",
         action="store_true",
         help="apply tools/stage4-native-metal/photos/frontend.patch",
@@ -181,6 +295,11 @@ def main() -> None:
         raise SystemExit(f"refusing to clean work directory outside the repo: {work}")
     if work.exists():
         shutil.rmtree(work)
+    if args.no_apply_patches:
+        compile_src = native_src
+    else:
+        compile_src = export_patched_native_source(native_src, work)
+        prepare_mesa_source(mesa_src, mesa_bld)
     obj = work / "obj"
     air = obj / "air"
     pm4 = obj / "pm4"
@@ -193,7 +312,7 @@ def main() -> None:
         [
             "python3",
             ROOT / "tools/stage4-native-metal/prepare-air-sources.py",
-            native_src / "cpp/air-to-nir/src",
+            compile_src / "cpp/air-to-nir/src",
             air,
         ]
     )
@@ -201,7 +320,7 @@ def main() -> None:
         [
             "python3",
             ROOT / "tools/stage4-native-metal/prepare-pm4-sources.py",
-            native_src / "cpp/pm4-a740/src",
+            compile_src / "cpp/pm4-a740/src",
             pm4,
         ]
     )
@@ -209,7 +328,7 @@ def main() -> None:
         [
             "python3",
             ROOT / "tools/stage4-native-metal/prepare-frontend.py",
-            native_src / "objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm",
+            compile_src / "objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm",
             obj / "NativeAdrenoMetalV2.mm",
         ]
     )
@@ -259,8 +378,8 @@ def main() -> None:
         "-DHAVE_TIMESPEC_GET=1",
         "-DHAVE_STRUCT_TIMESPEC=1",
         f"-I{air}",
-        f"-I{native_src / 'cpp/air-to-nir/include'}",
-        f"-I{native_src / 'cpp/air-to-nir/src'}",
+        f"-I{compile_src / 'cpp/air-to-nir/include'}",
+        f"-I{compile_src / 'cpp/air-to-nir/src'}",
         "-isystem",
         str(mesa_src / "include"),
         "-isystem",
@@ -295,11 +414,11 @@ def main() -> None:
     pm4_flags = common + [
         "-std=c++20",
         "-DNDEBUG",
-        f"-I{native_src / 'schema/include'}",
-        f"-I{native_src / 'cpp/pm4-a740/include'}",
-        f"-I{native_src / 'cpp/pm4-a740/third_party/mesa-registers'}",
-        f"-I{native_src / 'cpp/pm4-a740/third_party/mesa-registers/generated'}",
-        f"-I{native_src / 'cpp/pm4-a740/src'}",
+        f"-I{compile_src / 'schema/include'}",
+        f"-I{compile_src / 'cpp/pm4-a740/include'}",
+        f"-I{compile_src / 'cpp/pm4-a740/third_party/mesa-registers'}",
+        f"-I{compile_src / 'cpp/pm4-a740/third_party/mesa-registers/generated'}",
+        f"-I{compile_src / 'cpp/pm4-a740/src'}",
     ]
     frontend_flags = common + [
         "-std=c++20",
@@ -308,10 +427,10 @@ def main() -> None:
         "-Wno-deprecated-declarations",
         f"-I{obj}",
         f"-I{air}",
-        f"-I{native_src / 'objc/NativeAdrenoMetalV2'}",
-        f"-I{native_src / 'schema/include'}",
-        f"-I{native_src / 'cpp/pm4-a740/include'}",
-        f"-I{native_src / 'cpp/air-to-nir/include'}",
+        f"-I{compile_src / 'objc/NativeAdrenoMetalV2'}",
+        f"-I{compile_src / 'schema/include'}",
+        f"-I{compile_src / 'cpp/pm4-a740/include'}",
+        f"-I{compile_src / 'cpp/air-to-nir/include'}",
         f"-I{tools}",
     ]
 
@@ -319,7 +438,7 @@ def main() -> None:
     for name in AIR_UNITS:
         unit = air / name
         if not unit.is_file():
-            unit = native_src / "cpp/air-to-nir/src" / name
+            unit = compile_src / "cpp/air-to-nir/src" / name
         jobs.append(
             (
                 [str(CLANGXX), *air_flags, "-c", str(unit), "-o", str(obj / f"air_{name[:-4]}.o")],
@@ -329,7 +448,7 @@ def main() -> None:
     for name in PM4_UNITS:
         unit = pm4 / name
         if not unit.is_file():
-            unit = native_src / "cpp/pm4-a740/src" / name
+            unit = compile_src / "cpp/pm4-a740/src" / name
         jobs.append(
             (
                 [str(CLANGXX), *pm4_flags, "-c", str(unit), "-o", str(obj / f"pm4_{name[:-4]}.o")],
@@ -343,7 +462,7 @@ def main() -> None:
                 *common,
                 "-std=c11",
                 "-c",
-                str(native_src / "objc/NativeAdrenoMetalV2/RustPacBoundary.c"),
+                str(compile_src / "objc/NativeAdrenoMetalV2/RustPacBoundary.c"),
                 "-o",
                 str(obj / "RustPacBoundary.o"),
             ],
@@ -375,7 +494,7 @@ def main() -> None:
         if not output.is_file():
             raise SystemExit(f"compiler did not create {output}")
 
-    build_rust_archive(native, native_src, obj / "libnative_metal_v2_ffi_pac.a")
+    build_rust_archive(native, compile_src, obj / "libnative_metal_v2_ffi_pac.a")
 
     out_root = (
         args.out_root

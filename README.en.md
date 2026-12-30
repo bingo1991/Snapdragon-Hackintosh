@@ -17,7 +17,8 @@
   <a href="docs/en/install.md">Install guide</a> ·
   <a href="docs/en/asus-vivobook-s15.md">ASUS port and Linux-only workflow</a> ·
   <a href="docs/en/architecture.md">How it works</a> ·
-  <a href="docs/en/benchmarks.md">Upstream Yoga reference data</a>
+  <a href="docs/en/benchmarks.md">Upstream Yoga reference data</a> ·
+  <a href="docs/en/bringup-pitfalls.md">Upstream bring-up pitfalls</a>
 </p>
 
 ---
@@ -81,7 +82,7 @@ Legend: **measured** = verified on ASUS hardware; **built/simulated** = compiled
 | WorkBuddy, Weather and other apps | Needs regression | Photos and wallpaper now pass; remaining third-party/system apps need individual checks |
 | Bluetooth (WCN7850) | Measured | With `x1e-bluetool` installed instead of stock `BlueTool`, the controller reports `State: On` with a valid address, `bluetoothd` opens `/dev/cu.BLTH`, and BLE/Classic discovery finds nearby devices |
 | Sleep/wake, external displays | Pending | Outside the currently confirmed main path |
-| Apple Account / App Store sign-in | Measured | The signed local MobileActivation bridge (`x1e-absentd`) is in the default build; interactive Apple Account sign-in succeeded and Find My Mac was enabled locally on ASUS (2026-12-22). The bridge remains local-only, not a SEP bypass; App Store sign-in was also verified; SEP/OIC-backed attestation remains limited and possible App Store display/UI anomalies remain to investigate |
+| Apple Account / App Store sign-in | Measured | The signed local MobileActivation bridge (`x1e-absentd`) is in the default build; interactive Apple Account sign-in succeeded and Find My Mac was enabled locally on ASUS (2026-12-22). The bridge remains local-only, not a SEP bypass; App Store sign-in was also verified; SEP/OIC-backed attestation remains limited and possible App Store display/UI anomalies remain to investigate; iOS/iPadOS app launch remains limited by upstream FairPlay `-42004` (#19) |
 | USB4 / Thunderbolt, new upstream Metal frontend | USB4 unvalidated; Metal rebuilt and WindowServer-verified on ASUS | Upstream `c0d3d98` source is merged (optional `X1E_USB4=1`, default off); the ASUS GPU bundle was rebuilt from merged NativeMetal/Mesa sources with the AIR compiler pool, pack cache, dynamic threadgroup and A740 blit/UCHE changes (Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`) and loaded by WindowServer on `26B8125`; logged-in Photos/UI and benchmark validation remain pending |
 
 > [!NOTE]
@@ -128,6 +129,8 @@ Historical Yoga Slim 7x scores and optimization records remain in [benchmarks](d
 ## Lenovo upstream sync
 
 This branch includes upstream updates through `c0d3d98`: the SnapI2CHID lock-order fix, Photos XR/EDR and Metal submission-ordering fixes, experimental Hexagon NPU/CDSP work with [trilingual NPU documentation](docs/en/npu.md), and the optional on-demand Dynamic Island tool; it also brings the optional 3-port USB4/Thunderbolt 4 driver (`X1E_USB4=1`, boot arg `x1e-usb4=7`), the rounded-corners tool, and Metal AIR compiler-pool/disk-pack-cache/A740 blit changes. The ASUS kernel KC was boot-verified on hardware (SHA-256 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`; the current ASUS build with the internal DMIC fix is `b38aaee9b7ecc67fd1478f1015074dc1eb3b37123cecf481461aa628e4bc171f`). USB4 remains unvalidated on ASUS. The new upstream Metal frontend features were rebuilt into the ASUS GPU bundle from merged NativeMetal/Mesa sources (Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`) and loaded by WindowServer on `26B8125`; logged-in Photos/UI validation and ASUS benchmarks remain pending. Yoga measurements for Dynamic Island and NPU do not count as ASUS verification and still require separate on-device testing. Because this fork already uses patch numbers `0043`–`0046`, the upstream `dev-no-assertions` patch is renumbered to `0047-x1e-dev-no-assertions.patch`.
+
+On 2026-12-30 the fork synced again to upstream `287888c` (73 commits from `fb2a5dc`) on `sync/upstream-287888c`: ASUS Wi-Fi, DWC3/USB4 and ADT adaptations are retained, while Metal userspace fixes, runtime CPU topology/ADT validation, battery policy, USB4 late enumeration/P0 orientation, xHCI receive policy and `tools/update.py` are merged. `build-bundle-linux.py` now exports a clean NativeMetal `f884d7e` tree into the build directory and applies the full v59/compat/fix-*/weather stack there; Mesa receives any missing ir3/loop-fmad patch and is rebuilt when changed. The new frontend SHA-256 is `caf844bf09ed9e04b801026d4201f5a347a7a994f93e3d62b8df3c04ac3e96db`, and the Photos patch was rebuilt against it and clean-apply verified. `0026` and `dev-no-assertions` remain disabled, and `series` now includes upstream `0046-x1e-reboot-watchdog-intent.patch`. These are source-merge and host-test results; rebuilding the KC/GPU bundle and boot regression on ASUS are still pending. Upstream unmerged `fix/panic-wait-and-user-pac` and `fix/gpu-firmware-required` remain out of scope for now.
 
 ## Original repository and credits
 

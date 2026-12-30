@@ -52,7 +52,7 @@
 
 | 指標 | 結果 |
 | --- | --- |
-| 原始碼 | NativeMetal `f884d7e` + 目前 v59/compat 修補；Mesa `85fda3b` + 目前 ir3 修補；重新產生前端 SHA-256 `77510bcda14448f3c557326f7edcacb9fe80399c02d910f88646f695d4d2c08d` |
+| 原始碼 | NativeMetal `f884d7e` + 目前 v59/compat/fix-*/weather 修補；Mesa `85fda3b` + 目前 ir3/loop-fmad 修補；重新產生前端 SHA-256 `caf844bf09ed9e04b801026d4201f5a347a7a994f93e3d62b8df3c04ac3e96db` |
 | Photos XR bundle（已安裝到 p19） | cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`；二進位 SHA-256 `cecf488d1f0ffa00981ffd1b61a5d85f2c45c3e13476baf824d53e96582cc294` |
 | 非 XR 建置 | cdhash `0f80311dafd44e07ffb8bdfaaf24b3ecde73fd9c` |
 | Trustcache | SHA-256 `e670211cdafbc593be9abc9e0311c65620868ace4e8a432916eb85e6455135ac`（保留舊模組並新增 CDHash） |
@@ -82,6 +82,32 @@ CPU 成績實測於 12 月 12 日；純 GPU 最高成績為 12 月 14 日不同�
 [分支實機複測](npu.md#retest)在同一外掛上交替測試三組，純 GPU → NPU 協同的中位數為 **20,848 → 22,610 (+8.45%)**。
 
 在[重建核心後的單輪對照](npu.md#kernel-ab)中，候選版純 GPU → NPU 協同為 **20,689 → 22,671 (+9.58%)**。原有自動啟動設定曾出現意外重新啟動。改用[延後啟動並檢查裝置狀態](npu.md#startup-retest)後連續通過 3 次啟動。三輪套件的同緩衝區派送中位耗時（DCVS）為 1.50 → 1.45 ms，底層重設原因未確認。
+
+<a id="release-26c60"></a>
+
+### 12 月 23 日 外接螢幕 3840×2400 120 Hz
+
+以下為 Yoga Slim 7x（26C60）左上連接埠的實測。右側和左下連接埠目前只測過 60 Hz。
+
+| 項目 | 60 Hz | 120 Hz |
+| --- | --- | --- |
+| 時序 | 螢幕宣告的時序 | 解析度和更新率不變，總時序縮短為 3920×2420（1138.4 MHz） |
+| 色彩 | 每通道 8 位元 | 每通道 6 位元加抖動 |
+| 連結 | DisplayPort 四通道 | HBR3 四通道，不壓縮 |
+| 外接螢幕欠載 | 0 | 0 |
+
+- 外接螢幕中斷換算為每秒 **120.0** 次，內建螢幕同時維持 90 Hz。在系統中來回切換 60 / 120 Hz 五次，全部成功。
+- 這台螢幕宣告的 120 Hz 時序需要 588 MHz 的顯示引擎時脈，晶片上限為 575 MHz，直接使用會欠載。縮短消隱區後不再欠載。
+- **應用程式動畫的幀率**　內建螢幕（90 Hz）為主要顯示器時，應用程式在外接螢幕上的動畫幀率取決於它使用的同步介面：
+
+  | 主要顯示器 | 同步介面 | 每秒回呼 | 每秒畫面交換 |
+  | --- | --- | ---: | ---: |
+  | 內建螢幕 90 Hz | `CADisplayLink` | 90.2 | 89.5 |
+  | 內建螢幕 90 Hz | `CVDisplayLink` | 121.7 | 118.7 |
+  | 外接螢幕 120 Hz | `CADisplayLink` | 120.1 | 118.7 |
+
+  只有 `CADisplayLink` 受主要顯示器影響。把外接螢幕設為主要顯示器後，兩種介面都約為每秒 120 次畫面交換。M1 Max 上也觀察到同樣的差別：主螢幕 120 Hz 時，165 Hz 虛擬螢幕上 `CADisplayLink` 為 120.2 次/秒，`CVDisplayLink` 為 165.8 次/秒。推測與 macOS 的多顯示器同步機制有關，具體原因待驗證，尚未用實體外接螢幕在 Mac 上對照。
+- **網頁動畫**　Safari 使用的 WebKit 預設把網頁動畫限制在約 60 幀。內建螢幕作為主要顯示器時，外接螢幕上的 Safari 實測 60.0 幀/秒。同一引擎關閉 `PreferPageRenderingUpdatesNear60FPSEnabled` 後為 119.1 幀/秒，testufo 顯示 118–123 幀，並經現場目視確認。testufo 仍會提示同步失敗，原因待查。
 
 <a id="dec23"></a>
 
@@ -116,7 +142,7 @@ CPU 成績實測於 12 月 12 日；純 GPU 最高成績為 12 月 14 日不同�
 ### 12 月 19 日實機進度
 
 - **照片（Photos XR）與 Color LCD 色彩描述檔**：修復 Color LCD 下零平面 554 路徑的「所有照片 / 月 / 年」圖庫格狀檢視縮圖空白（先發布線性收據再喚醒、依批次限定實際寫者並觸發圖庫切層，搭配 ARM64 NEON 554 寫回 ~2.2–2.4 ms）。在 26C60 完成 TRACE 版與正式版各 3 次冷啟動、30 次圖庫往返、單張檢視、編輯及完整 HDR 開關實測，GPU 重設 `0`。預設仍為 `X1E_PHOTOS_XR=0`（實體螢幕短幀閃爍與 HDR 色準仍建議目視核對）。詳見 [Photos XR 說明](../../tools/stage4-native-metal/photos/README.zh-TW.md)。
-- **靈動島與矮選單列（`compact_menubar.py`）**：原位替換本機 `SystemAppearance.bundle/Contents/Resources/Assets.car` 中的 `Eraserhead_1986` 向量圖，選單列由 `45 pt` 降至 `35 pt` 並保留活躍靈動島（`57×28 pt`、離頂 `4 pt`），不改可執行檔、無需重建信任快取（見[安裝教學 §6.3](install.md#compact-menubar)）。
+- **靈動島與矮選單列（`compact_menubar.py`）** · 在 26C60 上修改本機 `Assets.car` 中的 `Eraserhead_1986` 後，選單列從 45 pt 降至 35 pt，活動卡片約 57×28 pt，離頂 4 pt。社群在 26C62 重新開機後也測得 35 pt 的頂端內縮，該版本的卡片顯示待目視確認。[安裝教學](install.md#compact-menubar) · [社群實測 #65](https://github.com/sqlsec/Snapdragon-Hackintosh/pull/65)
 - **USB4 / Thunderbolt 4（階段里程碑，原始碼已於 12 月 20 日合入儲存庫）**：完成 Port 0/1/2 三埠 Host Router 冷啟動（10,000 次控制讀 0 錯，系統資訊顯示 `Qualcomm 0x05C6:0x0938`）、根治 CL0 硬重設、與 M1 Max MacBook Pro 完成雙向 XDomain 發現（列舉 `Qualcomm / Yoga Slim 7x` 與 `Internet Protocol`）及 ThunderboltIP 網路橋接 `en5`（雙向 `ping` 10/10 0% 遺失，64 MiB TCP Yoga→Mac 實測 **380.13 MiB/s / 3.189 Gbps**）。PCIe/USB3/DP 通道及多埠並發壓測仍在推進中。
 - **社群修復（`6ba03ad`，`#21/#22/#23/#24`）**：`mockfs` 型別號改為 `24`（`vfs.generic.maxtypenum` `1836016492 → 29`，`lsvfs 0.00s`）、6 處 SMMU GR0 `TLBIALLNSNH` 偏移修正（`0x78 → 0x68`）、ELAN `0x04f3:0x3303` 觸控板支援與 `SnapI2CHID` 葉鎖保護環形佇列加固。已於 83ED `26C60` 實機驗收通過（三看門狗與 GPU 重設為 `0`，零新增當機）。
 
@@ -139,6 +165,7 @@ CPU 成績實測於 12 月 12 日；純 GPU 最高成績為 12 月 14 日不同�
 - **電池**。5.55d 冷開機後健康狀態正常、最大容量可讀，`powerd` 重新下發 80% 停充、75% 恢復。啟用 PowerLog 並關閉 SMC 輪詢後，301 秒內 `PerfPowerServices` 平均占用 0.013% CPU，電量紀錄已寫入。24 小時曲線與連續闔蓋喚醒待驗。
 - **相機**。實景 10 秒擷取 294 格。CMIO 延伸功能在 Photo Booth 和 FaceTime 中持續輸出影像，5.52k 在 Photo Booth 兩次撥動開關，關閉時感測器斷電、指示燈熄滅並輸出黑畫面，開啟後恢復。通話與畫質待驗。
 - **Hexagon**。`cr_td` 文字偵測階段耗時 53.7 ms。加入 AIR 中繼資料快取後，兩張樣圖的原況文字暖機後中位數為 837 / 818 ms。再將 `cj_v3` 的 W450 與 W1000 路徑移到 NPU 後為 832 / 816 ms，兩項結果都和逐字基準有差異，仍有錯字。以上是混合執行的端到端耗時。
+- **HEIC 圖片**。預覽程式打開 4032×4032 的 HEIC 原先約 4 秒：VideoToolbox 的著色器超出編譯預算，反覆重試 14 次。提高預算後可以編譯，每個應用程式首次約 2.3 秒，之後讀磁碟快取約 30 ms。旋轉和翻轉共 8 組結果與 M4 Pro 逐位元組一致。
 
 ### 微基準與流暢度
 
@@ -209,3 +236,15 @@ X1E_LAB_KEY=~/.ssh/id_ed25519 tools/perf-suite/run-full-benchmark.sh results/my-
 ### 正確性
 
 改動涉及 GPU 或顯示時，必須同時執行 `tools/stage4-native-metal/probes/pixel_regression.m`，結果須為 21/21 通過。只提升跑分卻破壞繪製正確性的 PR 不會被接受。
+
+要檢查運算著色器寫入不同 mip 層級的結果，請依 `tools/stage4-native-metal/probes/mip_writes.mm` 檔案開頭的指令編譯並執行。測試輪替綁定並切換管線，分別涵蓋 2、4、8 張紋理。12 行結果應全部為 `bad=0`。若第 0 層讀到較高層級的值，請檢查寫入是否仍指向紋理基準層。
+
+下面五個程式針對瀏覽器畫面破損和快取錯誤，編譯指令寫在各檔案開頭。它們自帶標準答案，不需要參考圖，傳回 0 即通過：
+
+| 程式（`tools/stage4-native-metal/probes/`） | 檢查內容 | 通過時的輸出 |
+| --- | --- | --- |
+| `gl_depth_steps.m` | OpenGL 深度逐級寫入和讀回 | 三種格式都是 `correct 1024 of 1024` |
+| `resource_completion.mm` | GPU 還在使用的資源不能回答「已完成」 | 每行 `0 of 20` |
+| `buffer_texture_rows.mm` | 緩衝區與紋理互相複製，含非 64 位元組對齊的列距 | `0 of N copies wrong`，最慢一次應在幾毫秒內 |
+| `random_passes.mm` | 隨機繪製、複製、上傳與 CPU 模型對比 | `0 of N cases wrong` |
+| `depth_reuse.mm` | 重新載入的深度不受先前畫面影響 | `0 cases wrong` |

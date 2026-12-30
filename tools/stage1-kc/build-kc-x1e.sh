@@ -1198,6 +1198,11 @@ ls -lh "$KC_OUT"
 # Stage 5 W4: WCN7850 firmware travels as the DarwinBoot addon (<kernel>.gpuaddon + /chosen/memory-map/GpuAddon).
 # The .gpuaddon must be deployed next to the KC whenever the ADT has the placeholder (WIFI_ADDON=0 builds neither).
 ADT_ADDON=()
+ADT_SOC=()
+# Opt-in SoC/board profile for the ADT (default x1e80100-83ed = 12-core 32 GiB); e.g. X1E_SOC=x1p-64-100-16g.
+if [[ -n "${X1E_SOC:-}" ]]; then
+  ADT_SOC=(--soc "$X1E_SOC")
+fi
 rm -f "$OUT_EFI/kc-x1e${KCONF_SUFFIX}.macho.gpuaddon"
 if [ "${WIFI_ADDON:-1}" = "1" ]; then
   # W5: wpa_supplicant + launchd job + install script ride in the addon (served by X1EWifi as sysctl debug.x1e_wifi_*)
@@ -1208,17 +1213,19 @@ if [ "${WIFI_ADDON:-1}" = "1" ]; then
     "$OUT_EFI/kc-x1e${KCONF_SUFFIX}.macho.gpuaddon"
   ADT_ADDON=(--addon)
 fi
+# X1E_ADT_DISPLAY_GAMUT (fork spelling) and X1E_ADT_GAMUT (upstream spelling)
+# opt in to an explicit artwork-display-gamut. Unset keeps the identity profile
+# default (ASUS MacBookPro17,1 is sRGB; Mac17,11 on 27.3 is Rec2020).
+ADT_GAMUT_VALUE="${X1E_ADT_DISPLAY_GAMUT:-${X1E_ADT_GAMUT:-}}"
 ADT_GAMUT_ARGS=()
-if [[ -n "${X1E_ADT_DISPLAY_GAMUT:-}" ]]; then
-  ADT_GAMUT_ARGS=(--display-gamut "${X1E_ADT_DISPLAY_GAMUT}")
-fi
+[[ -z "$ADT_GAMUT_VALUE" ]] || ADT_GAMUT_ARGS=(--display-gamut "$ADT_GAMUT_VALUE")
 if [[ -z "${X1E_ADT_IDENTITY:-}" ]]; then
   case "$X1E_MACHINE" in
     asus-vivobook-s15) X1E_ADT_IDENTITY="MacBookPro17,1" ;;
     *) X1E_ADT_IDENTITY="Mac17,11" ;;
   esac
 fi
-python3 "$ROOT/tools/stage1-kernel/build_x1e_adt.py" --for-kc --no-ramdisk --window-gib 8 --lp-sip0 0x803 --identity "$X1E_ADT_IDENTITY" "${ADT_ADDON[@]}" "${ADT_GAMUT_ARGS[@]}" --output "$OUT_EFI/kc-x1e${KCONF_SUFFIX}.macho.adt"
+python3 "$ROOT/tools/stage1-kernel/build_x1e_adt.py" --for-kc --no-ramdisk --window-gib 8 --lp-sip0 0x803 --identity "$X1E_ADT_IDENTITY" "${ADT_SOC[@]}" "${ADT_GAMUT_ARGS[@]}" "${ADT_ADDON[@]}" --output "$OUT_EFI/kc-x1e${KCONF_SUFFIX}.macho.adt"
 llvm-nm -n --defined-only "$KC_KERNEL" > "$WORK/kc-x1e${KCONF_SUFFIX}.nm"
 if [[ "$DARWIN_VERSION" == 27.3.0 ]]; then
   verify_args=(--apple-kc "$KC27_BIN")
