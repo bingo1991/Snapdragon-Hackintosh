@@ -1,0 +1,4 @@
+# ASUS Vivobook S 15 S5507: stable access to the Hamoa EC at 0x76 on QUP0 SE5.
+# uaccess grants only the active local desktop session, so indicator-sysmonitor
+# can read the two fan tachometers without a root daemon or broad i2c group.
+SUBSYSTEM=="i2c-dev", KERNELS=="b94000.i2c", SYMLINK+="asus-ec", TAG+="uaccess", GROUP="plugdev", MODE="0660"

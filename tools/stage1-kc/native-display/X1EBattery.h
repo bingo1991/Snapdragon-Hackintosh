@@ -310,7 +310,7 @@ static inline OSDictionary *createBatteryData(const BattSnapshot &s)
     const uint32_t remaining = capacityMah(s.curCap, s.powerUnit);
     const uint32_t maximum = capacityMah(s.fullCap, s.powerUnit);
     const uint32_t design = capacityMah(s.designCap, s.powerUnit);
-    const uint32_t timeToEmptyMin = s.timeToEmptyValid ? (s.timeToEmptySec + 59u) / 60u : 65535u;
+    const uint32_t timeToEmptyMin = x1e_batt_policy::secondsToMinutes(s.times.tteSec);
     bool ok = dictionarySetString(data, "Serial", s.stableSerial[0] ? s.stableSerial : "X1E-BATTERY") &&
         dictionarySetNumber(data, "RemainingCapacity", remaining) &&
         dictionarySetNumber(data, "MaxCapacity", maximum) &&

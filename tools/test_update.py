@@ -353,6 +353,8 @@ def test_macos_userland_update_and_rollback():
         plist_v1 = fake_repo / "tools" / "stage5-bt"
         plist_v1.mkdir(parents=True)
         (plist_v1 / "org.x1e.bluetool.plist").write_text("<plist>v1</plist>\n", encoding="utf-8")
+        (plist_v1 / "x1e-bluetooth-boot.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+        (plist_v1 / "org.x1e.bluetooth-boot.plist").write_text("<plist>boot</plist>\n", encoding="utf-8")
 
         # Read-only preview writes nothing.
         assert (

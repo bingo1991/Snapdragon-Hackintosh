@@ -276,9 +276,11 @@ sudo efibootmgr --bootnext <UniXNU 四位編號>
 
 重開機後：
 
-1. 第 1 項 **macOS 27 (native GPU)** 是目前實機驗證目標。
-2. 第 2 項 **macOS 27 (CPU graphics, 60 Hz)** 是回退。
-3. Ubuntu 與 Windows 仍由原 ESP 檔案鏈式啟動。
+1. 第 1 項 **Windows Boot Manager** 是預設選取項目。
+2. 第 2 項 **Ubuntu Linux** 由原 ESP 檔案鏈式啟動。
+3. 第 3 項 **macOS 27 (native GPU)** 是目前實機驗證的 macOS 目標。
+4. 第 4 項 **macOS 27 (CPU graphics, 60 Hz)** 是回退。
+5. 第 5 項 **macOS 27 (native GPU, USB4/TB4)** 是可選 USB4 設定。
 
 若新 KC 進不到桌面，直接從 Linux 還原上一份穩定 KC/ADT/trustcache，不要反覆改寫其他分割區。
 
@@ -333,13 +335,21 @@ sudo /usr/local/libexec/x1e-camera-setup.sh
 
 ### 藍牙
 
-用 `tools/stage5-bt/build-bluetool-macos.sh` 建置 `x1e-bluetool`，將產生的 `build/stage5-bt/x1e-bluetool` 複製到 macOS 資料卷；若於 Linux 交叉編譯，需在 macOS 上補做 ad-hoc 簽署：
+在 ASUS Ubuntu 主機上，將已驗證的 BlueTool 替代服務與開機 handoff 直接寫入離線 macOS 資料卷：
 
 ```bash
-bash tools/stage5-bt/build-bluetool-macos.sh
+sudo tools/stage5-bt/deploy-offline.sh --image /dev/nvme0n1p19
+```
+
+指令碼會建置並簽署 `x1e-bluetool`，安裝 `org.x1e.bluetool.plist`，並安裝 `x1e-bluetooth-boot.sh` 與 `org.x1e.bluetooth-boot.plist`。核心驅動發佈 `/dev/cu.BLTH` 且 `debug.x1e_bt_stats` 回報 `status=2 err=0` 後，開機作業會停用並卸載 stock `com.apple.BlueTool`，啟用並啟動 `org.x1e.bluetool`，再重新啟動 `com.apple.bluetoothd`；接管失敗時恢復 stock 服務。
+
+手動於 macOS 安裝時，將二進位檔、兩個 plist 與開機指令碼安裝至 `/usr/local/libexec` 與 `/Library/LaunchDaemons`：
+
+```bash
 sudo install -o root -g wheel -m 755 build/stage5-bt/x1e-bluetool /usr/local/libexec/x1e-bluetool
-sudo codesign --force --sign - --timestamp=none /usr/local/libexec/x1e-bluetool
 sudo install -o root -g wheel -m 644 tools/stage5-bt/org.x1e.bluetool.plist /Library/LaunchDaemons/org.x1e.bluetool.plist
+sudo install -o root -g wheel -m 755 tools/stage5-bt/x1e-bluetooth-boot.sh /usr/local/libexec/x1e-bluetooth-boot.sh
+sudo install -o root -g wheel -m 644 tools/stage5-bt/org.x1e.bluetooth-boot.plist /Library/LaunchDaemons/org.x1e.bluetooth-boot.plist
 sudo launchctl disable system/com.apple.BlueTool
 sudo launchctl bootout system /System/Library/LaunchDaemons/com.apple.BlueTool.plist 2>/dev/null || true
 sudo launchctl enable system/org.x1e.bluetool

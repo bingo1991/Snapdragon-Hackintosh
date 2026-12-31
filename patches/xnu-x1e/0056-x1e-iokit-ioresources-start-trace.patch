@@ -1,0 +1,43 @@
+--- a/iokit/Kernel/IOService.cpp
++++ b/iokit/Kernel/IOService.cpp
+@@ -5114,5 +5114,24 @@
+ 	bool recordTime = (kIOLogStart & gIOKitDebug) != 0;
+ 
++#if defined(BCM2837)
++	/*
++	 * Optional IOResources startup-barrier trace.  Normal boot suppresses
++	 * these redundant success lines; boot with x1e-io-trace=1 when a
++	 * stalled child needs to be identified by the last unmatched begin.
++	 */
++	int io_trace = 0;
++	bool traceResourceStart = (this == gIOResources) &&
++	    PE_parse_boot_argn("x1e-io-trace", &io_trace, sizeof(io_trace)) &&
++	    io_trace != 0;
++	if (traceResourceStart) {
++		const char *className = service->getMetaClass()->getClassName();
++		const char *serviceName = service->getName();
++		IOLog("[x1e-iokit] start begin %s[0x%llx] name=%s provider=%s busy=%u\n",
++		    className ? className : "?", (unsigned long long)service->getRegistryEntryID(),
++		    serviceName ? serviceName : "?", getName(), this->getBusyState());
++	}
++#endif
++
+ 	if (recordTime) {
+ 		clock_get_uptime(&startTime);
+ 	}
+@@ -5123,6 +5141,15 @@
+ 
+ 	ok = service->start(this);
+ 
++#if defined(BCM2837)
++	if (traceResourceStart) {
++		const char *className = service->getMetaClass()->getClassName();
++		IOLog("[x1e-iokit] start end   %s[0x%llx] ok=%d provider=%s busy=%u\n",
++		    className ? className : "?", (unsigned long long)service->getRegistryEntryID(),
++		    ok ? 1 : 0, getName(), this->getBusyState());
++	}
++#endif
++
+ 	if (recordTime) {
+ 		clock_get_uptime(&endTime);
+ 

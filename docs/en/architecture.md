@@ -20,11 +20,14 @@ Power on
                                 └─ launchd → WindowServer → desktop
 ```
 
-The UniXNU menu retains:
+The UniXNU menu uses:
 
-1. `macOS 27 (native GPU)`: the ASUS hardware-verified desktop path.
-2. `macOS 27 (CPU graphics, 120 Hz)`: fallback and diagnostic path.
-3. Ubuntu / Windows chainload entries: existing ESP files are used unchanged.
+1. `Windows Boot Manager`: default entry, chainloaded from its existing ESP file.
+2. `Ubuntu Linux`: chainloaded from its existing ESP file.
+3. `macOS 27 (native GPU)`: the ASUS hardware-verified desktop path.
+4. `macOS 27 (CPU graphics, 60 Hz)`: reduced-rate fallback and diagnostic path.
+5. `macOS 27 (native GPU, USB4/TB4)`: optional USB4 profile, enabled after building with `X1E_USB4=1`.
+6. Firmware boot-manager exit and restart actions.
 
 ## Machine-specific layer
 

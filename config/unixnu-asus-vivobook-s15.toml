@@ -43,10 +43,10 @@ enabled = true
 # First boot / fallback: CPU-rendered Metal, fewer optional drivers.
 [[entry]]
 id = "macos-safe"
-title = "macOS 27 (safe: CPU graphics, 120 Hz)"
+title = "macOS 27 (safe: CPU graphics, 60 Hz)"
 type = "xnu"
 path = "Payloads/kc-x1e.macho"
-args = "-v vc-text=1 vc-scale=2 cpus=12 sheng-smp=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 rootauth=0 amfi_get_out_of_my_way=1 acm_fastsim=1 lp-sip0=2051 droidvm-display-hz=120 droidvm-timebase-hz=24000000 x1e-panic-wait=25 k27-deny-exec=/usr/libexec/mobileactivationd,/usr/libexec/ospredictiond x1e-fb-bgra=1 x1e-dpu-irq=1 x1e-dpu-flip=2 x1e-scale=1 x1e-dpu-pcc=1 x1e-dpu-10bit=1 x1e-iomfb-hwscale=2 x1e-wifi=1 x1e-wifi-irq=1 x1e-wifi-aj=0 x1e-bt=4 x1e-bt-irq=1 x1e-bt-vsc-shim=1 x1e-bt-lemask=1 x1e-hid-irq=2 x1e-batt=1 x1e-backlight=1 x1e-cpufreq=3 snap_i2c_fnkeys=0x13 stderr-log=1 stderr-name=WindowServer crash-log=1 shared-region-unnest-logging=0 x1e-usb-diag=0 x1e-hid-debug=0 x1e-audio=1 x1e-rtc-offset=1785720245 vc-no-paint=1"
+args = "-v vc-text=1 vc-scale=2 cpus=12 sheng-smp=1 armcpu-spi-ipi=1 armcpu-self-ipi=1 rootauth=0 amfi_get_out_of_my_way=1 acm_fastsim=1 lp-sip0=2051 droidvm-display-hz=60 droidvm-timebase-hz=24000000 x1e-panic-wait=25 k27-deny-exec=/usr/libexec/mobileactivationd,/usr/libexec/ospredictiond x1e-fb-bgra=1 x1e-dpu-irq=1 x1e-dpu-flip=2 x1e-scale=1 x1e-dpu-pcc=1 x1e-dpu-10bit=1 x1e-iomfb-hwscale=2 x1e-wifi=1 x1e-wifi-irq=1 x1e-wifi-aj=0 x1e-bt=4 x1e-bt-irq=1 x1e-bt-vsc-shim=1 x1e-bt-lemask=1 x1e-hid-irq=2 x1e-batt=1 x1e-backlight=1 x1e-cpufreq=3 snap_i2c_fnkeys=0x13 stderr-log=1 stderr-name=WindowServer crash-log=1 shared-region-unnest-logging=0 x1e-usb-diag=0 x1e-hid-debug=0 x1e-audio=1 x1e-rtc-offset=1785720245 vc-no-paint=1"
 enabled = true
 
 [[entry]]

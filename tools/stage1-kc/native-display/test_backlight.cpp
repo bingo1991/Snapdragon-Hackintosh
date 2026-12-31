@@ -68,7 +68,8 @@ static void testActiveFloorClamp()
         uint64_t mq = static_cast<uint64_t>(kMinNitsDefault) << 16;
         uint64_t fq = levelToNitsQ16(fl, maxNits, mr);
         if (fq > mq) mq = fq;
-        for (uint64_t nq : { 0ULL, 1ULL, mq / 2ULL, mq, 50ULL << 16, 250ULL << 16, maxQ16, maxQ16 * 2ULL }) {
+        for (uint64_t nq : std::initializer_list<uint64_t>{
+                 0, 1, mq / 2, mq, 50ULL << 16, 250ULL << 16, maxQ16, maxQ16 * 2ULL }) {
             uint32_t lvl = resolveRequestLevel(nq, mq, maxNits, fl, mr, false);
             CHECK(lvl >= fl && lvl <= mr);
         }

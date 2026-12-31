@@ -276,9 +276,11 @@ sudo efibootmgr --bootnext <four-digit UniXNU entry>
 
 On reboot:
 
-1. Entry 1, **macOS 27 (native GPU)**, is the currently hardware-verified target.
-2. Entry 2, **macOS 27 (CPU graphics, 60 Hz)**, is the fallback.
-3. Ubuntu and Windows continue chainloading from their existing ESP files.
+1. Entry 1, **Windows Boot Manager**, is the default selection.
+2. Entry 2, **Ubuntu Linux**, chainloads its existing ESP bootloader.
+3. Entry 3, **macOS 27 (native GPU)**, is the hardware-verified macOS target.
+4. Entry 4, **macOS 27 (CPU graphics, 60 Hz)**, is the fallback.
+5. Entry 5, **macOS 27 (native GPU, USB4/TB4)**, is the opt-in USB4 profile.
 
 If a new KC does not reach the desktop, restore the last known-good KC/ADT/trustcache from Linux instead of repeatedly writing other partitions.
 
@@ -333,13 +335,21 @@ The KC now includes `X1ECamera` as the final fileset. The default GPU entry alre
 
 ### Bluetooth
 
-Build `x1e-bluetool` with `tools/stage5-bt/build-bluetool-macos.sh`, copy the resulting `build/stage5-bt/x1e-bluetool` to the macOS Data volume, and ad-hoc sign it there if it was cross-compiled on Linux:
+On the ASUS Ubuntu host, install the tested BlueTool replacement and its boot-time launchd handoff directly into the offline macOS Data volume:
 
 ```bash
-bash tools/stage5-bt/build-bluetool-macos.sh
+sudo tools/stage5-bt/deploy-offline.sh --image /dev/nvme0n1p19
+```
+
+The script builds and signs `x1e-bluetool`, installs `org.x1e.bluetool.plist`, and installs `x1e-bluetooth-boot.sh` with `org.x1e.bluetooth-boot.plist`. Once the kernel driver publishes `/dev/cu.BLTH` and `debug.x1e_bt_stats` reports `status=2 err=0`, the boot job disables and unloads stock `com.apple.BlueTool`, enables and starts `org.x1e.bluetool`, and restarts `com.apple.bluetoothd`. A failed handoff restores the stock services.
+
+For a manual macOS install, install the binary, both plists, and the boot script under `/usr/local/libexec` and `/Library/LaunchDaemons`:
+
+```bash
 sudo install -o root -g wheel -m 755 build/stage5-bt/x1e-bluetool /usr/local/libexec/x1e-bluetool
-sudo codesign --force --sign - --timestamp=none /usr/local/libexec/x1e-bluetool
 sudo install -o root -g wheel -m 644 tools/stage5-bt/org.x1e.bluetool.plist /Library/LaunchDaemons/org.x1e.bluetool.plist
+sudo install -o root -g wheel -m 755 tools/stage5-bt/x1e-bluetooth-boot.sh /usr/local/libexec/x1e-bluetooth-boot.sh
+sudo install -o root -g wheel -m 644 tools/stage5-bt/org.x1e.bluetooth-boot.plist /Library/LaunchDaemons/org.x1e.bluetooth-boot.plist
 sudo launchctl disable system/com.apple.BlueTool
 sudo launchctl bootout system /System/Library/LaunchDaemons/com.apple.BlueTool.plist 2>/dev/null || true
 sudo launchctl enable system/org.x1e.bluetool

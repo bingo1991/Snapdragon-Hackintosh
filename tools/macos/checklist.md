@@ -2,7 +2,7 @@
 
 适用机型：ASUS Vivobook S 15 S5507QAD（Snapdragon X Elite X1E-78-100，32 GB，2880×1620，无触控屏）。
 
-建议从默认启动项 **macOS 27 (native GPU)** 进入；如果这一步失败，再选中第 2 项 **macOS 27 (CPU graphics, 120 Hz)** 做对照。每次只改变一个外部条件，方便定位问题。
+UniXNU 菜单第 1 项是默认的 Windows，第 2 项是 Ubuntu。验证 macOS 时选第 3 项 **macOS 27 (native GPU)**；如果这一步失败，再选第 4 项 **macOS 27 (CPU graphics, 60 Hz)** 做对照。每次只改变一个外部条件，方便定位问题。
 
 ## 开始前
 
@@ -30,13 +30,13 @@
 
 ## 1. 启动与基础稳定性
 
-- [ ] 默认 native GPU 启动项能够进入桌面
+- [ ] 第 3 项 GPU Native 启动项能够进入桌面
 - [ ] `-v` 跑码界面亮度明显降低，夜里看白字不刺眼
 - [ ] 进入桌面后仍可通过系统亮度滑块正常调整亮度
 - [ ] 登录后桌面图形加速正常，Dock、窗口拖动和动画基本可用
 - [ ] 连续使用至少 5–10 分钟，没有 panic、自动重启或黑屏
 - [ ] 键盘、触控板和鼠标输入正常
-- [ ] 如果启动失败，记录卡住的最后一行，并改用第 2 项 CPU graphics 对照
+- [ ] 如果启动失败，记录卡住的最后一行，并改用第 4 项 CPU graphics (60 Hz) 对照
 
 启动跑码的默认白色文字在 XNU 颜色表中固定压到原亮度的 25%，只改常量数据，不增加内核代码，也不改 OLED/eDP 面板背光；该值由 `patches/xnu-x1e/0046-x1e-console-text-brightness.patch` 控制。
 
@@ -92,7 +92,7 @@ tail -n 100 /var/log/x1e-dp0.log
 - [ ] 用一台已开启蓝牙的手机搜索这台电脑，或反过来搜索手机
 - [ ] 至少完成一次设备扫描；配对不是本轮必须项
 
-若蓝牙停留在 `State: Off`，先确认已安装 `/usr/local/libexec/x1e-bluetool` 并在 `系统设置 → 通用 → 登录项与扩展` 之外由 launchd 启用 `org.x1e.bluetool`、禁用 `com.apple.BlueTool`。如果仍失败，请保留验证包中的：
+若蓝牙停留在 `State: Off`，先确认 `/usr/local/libexec/x1e-bluetool`、`/usr/local/libexec/x1e-bluetooth-boot.sh` 和两个 LaunchDaemon 已安装，并检查 `/private/var/log/x1e-bluetooth-boot.log`。正常状态应是 launchd 启用 `org.x1e.bluetool`、禁用 `com.apple.BlueTool`。如果仍失败，请保留验证包中的：
 
 ```text
 bt-x1e-stats.txt

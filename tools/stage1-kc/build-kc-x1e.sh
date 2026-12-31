@@ -1158,7 +1158,25 @@ PY
 
 echo "==> [5/5] Assembling MH_FILESET Kernel Collection in $OUT_EFI..."
 # 保留核心 kext 闭包（corecrypto、pthread、AppleImage4、AMFI、sandbox、quarantine、apfs、hfs 等）
-mapfile -t KEEP_KEXTS < <(grep -v '^#' "$ROOT/tools/stage1-kc/kc-keep-x1e.txt")
+# On legacy kc27.bin, the growing DEVELOPMENT kernel __TEXT_EXEC can overlap
+# smbfs/nfs (and FairPlay can split the remaining __DATA gap). Keep the
+# known-good legacy filter from upstream 63c389c; opt in explicitly when the
+# layout fits without overlap.
+KEEP_FILTER_FAIRPLAY=0
+if [[ "${X1E_KC_PROFILE:-legacy}" != "26C60" && "${X1E_KEEP_FAIRPLAY:-0}" != "1" ]]; then
+  KEEP_FILTER_FAIRPLAY=1
+fi
+KEEP_FILTER_NETFS=0
+if [[ "${X1E_KC_PROFILE:-legacy}" != "26C60" && "${X1E_KEEP_NETFS:-0}" != "1" ]]; then
+  KEEP_FILTER_NETFS=1
+  echo "==> Filtering com.apple.filesystems.{smbfs,nfs}: legacy kc27.bin __TEXT_EXEC can overlap smbfs/nfs; set X1E_KEEP_NETFS=1 only if the layout fits"
+fi
+mapfile -t KEEP_KEXTS < <(
+  grep -v '^#' "$ROOT/tools/stage1-kc/kc-keep-x1e.txt" | \
+    awk 'NF' | \
+    if [ "$KEEP_FILTER_FAIRPLAY" = "1" ]; then grep -vx 'com\.apple\.driver\.FairPlayIOKit'; else cat; fi | \
+    if [ "$KEEP_FILTER_NETFS" = "1" ]; then grep -vxE 'com\.apple\.filesystems\.(smbfs|nfs)'; else cat; fi
+)
 EXTRA_DI=(
   com.apple.driver.DiskImages
   com.apple.driver.DiskImages.FileBackingStore

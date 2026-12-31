@@ -26,5 +26,8 @@ else
   export PATH="$LLVM_BIN:$PATH"
   "$CLANG" -target arm64-apple-macos15.0 -isysroot "$SDK" -fuse-ld=lld -Os -Wall -Wextra -Werror -fblocks \
     -o "$OUT/x1e-bluetool" "$ROOT/tools/stage5-bt/x1e-bluetool.c"
+  python3 "$ROOT/tools/macos/sign-macho-linux.py" "$OUT/x1e-bluetool" \
+    --identifier org.x1e.bluetool
+  python3 "$ROOT/tools/macos/sign-macho-linux.py" "$OUT/x1e-bluetool" --verify-only
 fi
-file "$OUT/x1e-bluetool"
+file "$OUT/x1e-bluetool" | grep -q "Mach-O 64-bit arm64 executable"

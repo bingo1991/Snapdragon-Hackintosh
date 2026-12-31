@@ -20,11 +20,14 @@
                                 └─ launchd → WindowServer → 桌面
 ```
 
-UniXNU 菜单保留：
+UniXNU 菜单使用以下顺序：
 
-1. `macOS 27 (native GPU)`：当前 ASUS 实机验证的桌面路径。
-2. `macOS 27 (CPU graphics, 120 Hz)`：回退与排错路径。
-3. Ubuntu / Windows 链式启动项：继续使用原 ESP 上的文件，不改写它们。
+1. `Windows Boot Manager`：默认项，继续链式启动原 ESP 上的 Windows 引导器。
+2. `Ubuntu Linux`：继续链式启动原 ESP 上的 Ubuntu 引导器。
+3. `macOS 27 (native GPU)`：当前 ASUS 实机验证的桌面路径。
+4. `macOS 27 (CPU graphics, 60 Hz)`：60 帧回退与排错路径。
+5. `macOS 27 (native GPU, USB4/TB4)`：可选 USB4 配置，需先以 `X1E_USB4=1` 构建。
+6. 退出到固件启动管理器与重启操作。
 
 ## 机型适配层
 

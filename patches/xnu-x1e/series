@@ -52,3 +52,4 @@
 0053-x1e-cs-native4k-threads-and-skip.patch
 0054-x1e-cs-native4k-skip-published-only.patch
 0055-x1e-quiet-early-boot-screen.patch
+0056-x1e-iokit-ioresources-start-trace.patch

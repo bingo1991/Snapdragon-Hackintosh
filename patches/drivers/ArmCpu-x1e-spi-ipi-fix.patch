@@ -42,8 +42,7 @@ with 7.  With 12 online CPUs the mask routed IPIs for cores 8..11 to cores
    unsigned diagnostic = 0;
    PE_parse_boot_argn("armcpu-diagnostics", &diagnostic, sizeof(diagnostic));
    diagnosePower=diagnostic==1;
-@@ -575,19 +580,19 @@
-     if(diagnosePower && ++drained>128)panic("ArmCpu: IRQ drain exceeds 128 id=%llx timer=%llu IPI=%llu",id,armcpu_timer_interrupts,armcpu_ipi_interrupts);
+@@ -581,6 +581,6 @@
      if ((id & 0xffffff) == 27) {
        armcpu_timer_interrupts = armcpu_timer_interrupts + 1;
 -      armcpu_core_timer[logicalId & 7] = armcpu_core_timer[logicalId & 7] + 1;
@@ -51,6 +50,7 @@ with 7.  With 12 online CPUs the mask routed IPIs for cores 8..11 to cores
        armcpu_irq_phase=2;
        rtclock_intr (0);
        armcpu_irq_phase=3;
+@@ -587,6 +587,6 @@
      } else if ((id & 0xffffff) == 0) {
        armcpu_ipi_interrupts = armcpu_ipi_interrupts + 1;
 -      armcpu_core_sgi[logicalId & 7] = armcpu_core_sgi[logicalId & 7] + 1;
@@ -58,7 +58,7 @@ with 7.  With 12 online CPUs the mask routed IPIs for cores 8..11 to cores
        armcpu_irq_phase=4;
        if (ipi_handler != nullptr) { ipi_handler (); }
        armcpu_irq_phase=5;
-     } else if (gSpiIpi && (id & 0xffffff) >= kIpiSpiBase && (id & 0xffffff) < kIpiSpiBase + ARMCPU_SMP_SLOTS) {
+@@ -599,5 +599,5 @@
        armcpu_ipi_interrupts = armcpu_ipi_interrupts + 1;
 -      armcpu_core_sgi[logicalId & 7] = armcpu_core_sgi[logicalId & 7] + 1;
 +      armcpu_core_sgi[logicalId] = armcpu_core_sgi[logicalId] + 1;

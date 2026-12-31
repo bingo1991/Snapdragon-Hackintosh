@@ -36,6 +36,20 @@ extern "C" void x1e_klog_flush_now(void);
 }
 
 namespace {
+int gTraceNvmeIo = -1;
+
+bool nvmeTraceEnabled()
+{
+    int enabled = __atomic_load_n(&gTraceNvmeIo, __ATOMIC_ACQUIRE);
+    if (enabled < 0) {
+        int boot_value = 0;
+        enabled = (PE_parse_boot_argn("x1e-nvme-trace", &boot_value, sizeof(boot_value)) &&
+                   boot_value != 0) ? 1 : 0;
+        __atomic_store_n(&gTraceNvmeIo, enabled, __ATOMIC_RELEASE);
+    }
+    return enabled != 0;
+}
+
 constexpr uint64_t kEcamRootPort = 0x70000000ULL;   // PCIe segment 6, bus 0
 constexpr uint64_t kEcamSSD = 0x70100000ULL;        // PCIe segment 6, bus 1, dev 0, fn 0
 constexpr unsigned kAdminEntries = 16;
@@ -211,6 +225,7 @@ private:
     UInt64 block_size_ = 512;
     uint64_t read_ops_ = 0;
     uint64_t write_ops_ = 0;
+    uint64_t io_seq_ = 0;
     struct WriteRange {
         uint64_t first_lba = 0;
         uint64_t last_lba = 0;
@@ -434,6 +449,10 @@ X1ENVMeBlock::submit(Queue &q, SQE cmd, uint32_t *dw0_out)
             bar_.w32(doorbell(q.qid, true), q.head);
             if (got_cid != cid) {
                 IOLog("[x1e-nvme] completion cid %u != submitted %u\n", got_cid, cid);
+            }
+            if (us >= 100000) {
+                IOLog("[x1e-nvme] slow completion opc=0x%02x qid=%u cid=%u head=%u tail=%u phase=%u elapsed=%u us\n",
+                    cmd.cdw0 & 0xff, q.qid, cid, q.head, q.tail, q.phase, us);
             }
             return (st >> 1) & 0x7fff;
         }
@@ -709,12 +728,20 @@ X1ENVMeBlock::doSynchronize(UInt64, UInt64, IOStorageSynchronizeOptions)
     if (!write_enabled_) {
         return kIOReturnSuccess;
     }
+    const uint64_t seq = ++io_seq_;
+    const bool trace = nvmeTraceEnabled() && seq <= 128;
+    if (trace) {
+        IOLog("[x1e-nvme] io#%llu flush begin\n", seq);
+    }
     IOLockLock(io_lock_);
     SQE c = {};
     c.cdw0 = 0x00;   // NVMe Flush
     c.nsid = 1;
     int st = submit(io_, c, nullptr);
     IOLockUnlock(io_lock_);
+    if (trace) {
+        IOLog("[x1e-nvme] io#%llu flush end st=%d\n", seq, st);
+    }
     return (st == 0) ? kIOReturnSuccess : kIOReturnIOError;
 }
 
@@ -728,11 +755,20 @@ X1ENVMeBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block, UInt64 
     }
 
     const bool write = (buffer->getDirection() == kIODirectionOut);
+    const uint64_t seq = ++io_seq_;
+    const bool trace = nvmeTraceEnabled() && seq <= 128;
+    if (trace) {
+        IOLog("[x1e-nvme] io#%llu begin %s lba=%llu nblks=%llu\n",
+            seq, write ? "write" : "read", block, nblks);
+    }
     if (write) {
         if (!is_write_allowed(block, nblks)) {
             if (!write_warned_) {
                 write_warned_ = true;
                 IOLog("[x1e-nvme] BLOCKED out-of-whitelist write: lba=%llu nblks=%llu\n", block, nblks);
+            }
+            if (trace) {
+                IOLog("[x1e-nvme] io#%llu end denied\n", seq);
             }
             IOStorage::complete(completion, kIOReturnNotWritable, 0);
             return kIOReturnSuccess;
@@ -745,6 +781,9 @@ X1ENVMeBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block, UInt64 
 
     IOReturn status = buffer->prepare();
     if (status == kIOReturnSuccess) {
+        if (trace) {
+            IOLog("[x1e-nvme] io#%llu lock wait\n", seq);
+        }
         IOLockLock(io_lock_);
         const uint32_t csts = bar_.r32(kCSTS);
         if (csts == 0xffffffffu || (csts & kCSTS_CFS) || !(csts & kCSTS_RDY)) {
@@ -752,6 +791,9 @@ X1ENVMeBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block, UInt64 
             IOLockUnlock(io_lock_);
             buffer->complete();
             IOStorage::complete(completion, kIOReturnIOError, 0);
+            if (trace) {
+                IOLog("[x1e-nvme] io#%llu end ctrl-not-ready\n", seq);
+            }
             return kIOReturnSuccess;
         }
         UInt64 cur_lba = block;
@@ -781,6 +823,10 @@ X1ENVMeBlock::doAsyncReadWrite(IOMemoryDescriptor *buffer, UInt64 block, UInt64 
         buffer->complete();
     }
 
+    if (trace) {
+        IOLog("[x1e-nvme] io#%llu end status=0x%x done=%llu/%llu\n",
+            seq, status, done, total);
+    }
     IOStorage::complete(completion, status, (status == kIOReturnSuccess) ? total : done);
     return kIOReturnSuccess;
 }
@@ -789,9 +835,11 @@ void
 X1ENVMeBlock::publishAfterBSD(void *arg, wait_result_t)
 {
     auto *self = static_cast<X1ENVMeBlock *>(arg);
+    IOLog("[x1e-nvme] waiting for IOResources/IOBSD match barrier\n");
     OSDictionary *match = IOService::resourceMatching("IOBSD");
     IOService *bsd = match ? IOService::waitForMatchingService(match) : nullptr;
     OSSafeReleaseNULL(match);
+    IOLog("[x1e-nvme] IOBSD match barrier released (%s)\n", bsd ? "matched" : "no-match");
     OSSafeReleaseNULL(bsd);
     self->registerService();
     IOLog("[x1e-nvme] X1ENVMeBlock published to IOStorageFamily after IOBSD\n");

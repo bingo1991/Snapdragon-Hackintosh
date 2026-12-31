@@ -2162,6 +2162,20 @@ MACOS_COMPONENTS: Tuple[MacComponentSpec, ...] = (
         mode=0o644,
     ),
     MacComponentSpec(
+        name="bluetool-boot",
+        src_rel="tools/stage5-bt/x1e-bluetooth-boot.sh",
+        dst_rel="usr/local/libexec/x1e-bluetooth-boot.sh",
+        is_dir=False,
+        mode=0o755,
+    ),
+    MacComponentSpec(
+        name="bluetool-boot-plist",
+        src_rel="tools/stage5-bt/org.x1e.bluetooth-boot.plist",
+        dst_rel="Library/LaunchDaemons/org.x1e.bluetooth-boot.plist",
+        is_dir=False,
+        mode=0o644,
+    ),
+    MacComponentSpec(
         name="absentd",
         src_rel="build/stage4-absentd/x1e-absentd",
         dst_rel="usr/local/libexec/x1e-absentd",
