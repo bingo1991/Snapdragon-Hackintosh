@@ -25,3 +25,4 @@ run_cpp host "$cdsp/test_cdsp_host.cpp" "$tmp/cdsp.o" "$tmp/rpc.o"
 run_cpp compare test_compare.cpp
 python3 test_measure.py
 python3 test_boot.py
+python3 test_autostart.py
