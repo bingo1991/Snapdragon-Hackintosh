@@ -19,14 +19,14 @@ base=$(git -C "$XNU_SRC" rev-parse --short HEAD 2>/dev/null || echo unknown)
 
 rm -rf "$WORK/xnu" "$WORK/platform"
 mkdir -p "$WORK/xnu" "$WORK/platform"
-git -C "$XNU_SRC" archive HEAD | tar -x -C "$WORK/xnu"
+git -C "$XNU_SRC" archive HEAD | tar -x -m -C "$WORK/xnu"
 while read -r p; do
   [ -n "$p" ] || continue
   echo "  xnu  <- $p"
   patch -s -p1 -d "$WORK/xnu" < "$ROOT/patches/xnu-x1e/$p"
 done < "$ROOT/patches/xnu-x1e/series"
 
-cp -a "$PLAT_SRC/ArmCpu" "$PLAT_SRC/ArmDTPlatform" "$WORK/platform/"
+cp -a --no-preserve=timestamps "$PLAT_SRC/ArmCpu" "$PLAT_SRC/ArmDTPlatform" "$WORK/platform/"
 rm -f "$WORK/platform"/*/*.o "$WORK/platform"/*/*.a
 for p in "$ROOT"/patches/drivers/ArmCpu-*.patch "$ROOT"/patches/drivers/ArmDTPlatform-*.patch; do
   echo "  plat <- $(basename "$p")"
