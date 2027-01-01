@@ -20,7 +20,7 @@ The core optimization of this fork is that **neither system-disk construction no
 | --- | :---: | --- |
 | GPU Native reaches desktop | ASUS measured | Default entry 1 reaches the desktop with graphics acceleration |
 | 32 GB memory | ASUS measured | System Information reports 32 GB |
-| 2880×1620 OLED and display modes | ASUS measured | Physical 2880×1620@120 panel; only two modes remain: default 1440×810 exact 2× HiDPI (2880×1620 backing, 120 Hz) and native 2880×1620 1× (no scaling; may require System Settings > Displays > Advanced… > "Show all resolutions"); non-integer 1.8× 1600×900 caused font/glyph distortion and was removed, as were non-native 1366×768/1280×720/2560×1440/2732×1536 and earlier 1920×1080/2K/4K modes; LaunchAgent default is `--ensure 1440 810` |
+| 2880×1620 OLED and display modes | ASUS measured | Physical 2880×1620@120 panel; three modes remain: default 1440×810 exact 2× HiDPI (2880×1620 backing), 1600×900 (3200×1800 backing), and native 2880×1620 1× (no scaling; may require System Settings > Displays > Advanced… > "Show all resolutions"); 1920×1080, 2048×1152, 2304×1296, and 1366×768/1280×720/2560×1440/2732×1536 are not exposed; LaunchAgent default is `--ensure 1440 810` |
 | Visible device/CPU branding | ASUS measured | The About This Mac title and System Information Chip field show ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100; the compatibility model is the notch-free MacBookPro17,1 |
 | Internal NVMe p19/p20 boot | ASUS measured | p19 APFS root and p20 iSC; p1–p18 untouched |
 | Keyboard and pointer | ASUS measured | GENI I²C streaming fix makes basic keyboard and pointer input usable; touchpad gestures were manually verified normal; Fn brightness/volume keys and keyboard backlight were manually verified normal |
@@ -77,7 +77,7 @@ The 2026-12-21 upstream sync merged `sqlsec/Snapdragon-Hackintosh` at `c0d3d98` 
 
 | Subsystem | ASUS S5507QAD | Upstream Yoga Slim 7x |
 | --- | --- | --- |
-| Panel | 2880×1620, 340×190 mm, no notch or touch; only default 1440×810 exact 2× HiDPI and native 2880×1620 1× are exposed (the native mode may require "Show all resolutions") | 2944×1840, 90 Hz, touch and notch |
+| Panel | 2880×1620, 340×190 mm, no notch or touch; 1440×810, 1600×900, and native 2880×1620 are exposed (the native mode may require "Show all resolutions") | 2944×1840, 90 Hz, touch and notch |
 | Keyboard | GENI `0x00B94000`, address `0x3A`, 0B05:4543, HID reports `0x36/0x37` | GENI `0x00B80000`, 048D:8987, `0x32/0x33` |
 | Touchpad | GENI `0x00B80000`, address `0x15`, 093A:3016, desc reg `0x01` | Same bus, address `0x2C`, desc reg `0x20` |
 | Touchscreen | Absent on this SKU; no ADT node | Goodix 27C6:0123 |

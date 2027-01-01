@@ -21,10 +21,13 @@ bash "$ROOT/tools/stage5-bt/build-bluetool-macos.sh"
 
 python3 "$ROOT/tools/qemu-apfs-install-files.py" \
   --image "$IMAGE" \
+  --move-optional "/Library/LaunchDaemons/org.x1e.bluetool.plist=/Library/LaunchDaemons/org.x1e.bluetool.plist.disabled-20270101" \
+  --move-optional "/usr/local/etc/x1e-bluetool.plist=/usr/local/etc/x1e-bluetool.plist.disabled-20270101" \
   --file "$ROOT/build/stage5-bt/x1e-bluetool=/usr/local/libexec/x1e-bluetool:0755" \
-  --file "$ROOT/tools/stage5-bt/org.x1e.bluetool.plist=/Library/LaunchDaemons/org.x1e.bluetool.plist:0644" \
+  --file "$ROOT/tools/stage5-bt/org.x1e.bluetool.plist=/usr/local/libexec/org.x1e.bluetool.plist:0644" \
   --file "$ROOT/tools/stage5-bt/x1e-bluetooth-boot.sh=/usr/local/libexec/x1e-bluetooth-boot.sh:0755" \
-  --file "$ROOT/tools/stage5-bt/org.x1e.bluetooth-boot.plist=/Library/LaunchDaemons/org.x1e.bluetooth-boot.plist:0644"
+  --file "$ROOT/tools/stage5-bt/org.x1e.bluetooth-boot.plist=/Library/LaunchDaemons/org.x1e.bluetooth-boot.plist:0644" \
+  --file "$ROOT/tools/stage5-bt/com.apple.MobileBluetooth.debug.plist=/Library/Preferences/com.apple.MobileBluetooth.debug.plist:0644"
 
 python3 "$ROOT/tools/apfs-repair-cloneinfo.py" "$IMAGE" --repair
 python3 "$ROOT/tools/apfs-repair-cloneinfo.py" "$IMAGE"

@@ -9,21 +9,31 @@ set +u
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/usr/local/sbin:${PATH:-}"
 
 STAMP="$(date +%Y%m%d-%H%M%S)"
+DEEP_LOGS="${X1E_VERIFY_DEEP_LOGS:-0}"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/x1e-verify.XXXXXX")" || exit 1
 LOGS="$TMP/logs"
 REPORT="$TMP/x1e-verify-$STAMP.txt"
 DESKTOP="$HOME/Desktop"
 ARCHIVE="$DESKTOP/x1e-verify-$STAMP.tar.gz"
 DESKTOP_REPORT="$DESKTOP/x1e-verify-$STAMP.txt"
+PROGRESS_MARK="$DESKTOP/x1e-verify-progress-$STAMP.log"
 mkdir -p "$LOGS" "$DESKTOP"
 : > "$REPORT"
+printf 'start %s pid=%s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$$" > "$PROGRESS_MARK"
 
 PASS=0
 FAIL=0
 WARN=0
 SKIP=0
 
+mark() {
+    # This file is intentionally outside $TMP so a hard reset still leaves
+    # the last completed probe on disk for the next Linux-side audit.
+    printf '%s %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*" >> "$PROGRESS_MARK"
+}
+
 section() {
+    mark "section: $*"
     printf '\n================================================================\n' | tee -a "$REPORT"
     printf '== %s\n' "$*" | tee -a "$REPORT"
     printf '================================================================\n' | tee -a "$REPORT"
@@ -48,20 +58,43 @@ result() {
 capture() {
     local name="$1"
     shift
+    local command_name="${1##*/}"
+    if [ "$DEEP_LOGS" != 1 ] && [ "$command_name" = log ]; then
+        mark "probe-skip-fast: $name"
+        : >"$LOGS/$name.txt"
+        return 0
+    fi
+    mark "probe-begin: $name"
     "$@" >"$LOGS/$name.txt" 2>&1
+    local rc=$?
+    mark "probe-end: $name rc=$rc"
+    return "$rc"
 }
 
 capture_pipe() {
     local name="$1"
     shift
+    mark "probe-begin: $name"
     ( "$@" ) >"$LOGS/$name.txt" 2>&1
+    local rc=$?
+    mark "probe-end: $name rc=$rc"
+    return "$rc"
 }
 
 log_show() {
     local name="$1"
     local predicate="$2"
+    if [ "$DEEP_LOGS" != 1 ]; then
+        mark "probe-skip-fast: $name"
+        : >"$LOGS/$name.txt"
+        return 0
+    fi
+    mark "probe-begin: $name"
     /usr/bin/log show --last 10m --style compact --info --debug \
         --predicate "$predicate" >"$LOGS/$name.txt" 2>&1
+    local rc=$?
+    mark "probe-end: $name rc=$rc"
+    return "$rc"
 }
 
 has_cmd() {
@@ -84,10 +117,46 @@ BOOT_ARGS="$(/usr/sbin/sysctl -n kern.bootargs 2>/dev/null || true)"
 if [ -z "$BOOT_ARGS" ]; then
     BOOT_ARGS="$(/usr/sbin/nvram boot-args 2>/dev/null || true)"
 fi
+BOOT_EPOCH="$(/usr/sbin/sysctl -n kern.boottime 2>/dev/null |
+    sed -nE 's/.*sec = ([0-9]+).*/\1/p')"
+BOOT_UTC=""
+BOOT_DATE=""
+BOOT_TIME_UTC=""
+if [ -n "$BOOT_EPOCH" ]; then
+    # log(1) is timezone-sensitive and this machine's clock can be shifted at
+    # boot.  Keep every boot-scoped check in UTC and filter the captured lines
+    # again against kern.boottime; --last alone can include older boots whose
+    # timestamps were rewritten by RTC synchronisation.
+    BOOT_UTC="$(/bin/date -u -r "$BOOT_EPOCH" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || true)"
+    BOOT_DATE="${BOOT_UTC%% *}"
+    BOOT_TIME_UTC="${BOOT_UTC#* }"
+fi
+
+filter_boot_log() {
+    local src="$1"
+    local dst="$2"
+    if [ -z "$BOOT_DATE" ] || [ -z "$BOOT_TIME_UTC" ]; then
+        cp "$src" "$dst"
+        return 0
+    fi
+    # Compare elapsed seconds numerically.  String comparison depends on awk
+    # locale/type coercion and silently emptied every boot log on the target.
+    /usr/bin/awk -v d="$BOOT_DATE" -v t="$BOOT_TIME_UTC" '
+        function seconds(value, p) {
+            split(value, p, ":")
+            return (p[1] * 3600) + (p[2] * 60) + (p[3] + 0)
+        }
+        BEGIN { boot_seconds = seconds(t) }
+        /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] / {
+            if ($1 == d && seconds($2) >= boot_seconds) print
+        }' "$src" >"$dst"
+}
 info "macOS: $(/usr/bin/sw_vers -productVersion 2>/dev/null) ($(/usr/bin/sw_vers -buildVersion 2>/dev/null))"
 info "Kernel: $(/usr/bin/uname -a 2>/dev/null)"
 info "Boot args: ${BOOT_ARGS:-unavailable}"
 info "Command Line Tools: $(/usr/bin/xcode-select -p 2>/dev/null || echo not-installed)"
+info "Unified-log scan: $([ "$DEEP_LOGS" = 1 ] && echo deep || echo fast)"
+mark "boot-window: ${BOOT_UTC:-unavailable} epoch=${BOOT_EPOCH:-unavailable}"
 
 # ---------------------------------------------------------------------------
 # Keyboard/media/brightness
@@ -101,25 +170,41 @@ case "$BOOT_ARGS" in
     *)
         result FAIL "snap_i2c_fnkeys is absent; ASUS Fn-key translation is disabled" ;;
 esac
-capture log-keyboard /usr/bin/log show --last 20m --style compact --info \
+capture log-keyboard /usr/bin/log show --last 20m --timezone UTC --style compact --info \
     --predicate 'eventMessage CONTAINS[c] "SnapI2CHID" OR eventMessage CONTAINS[c] "brightness HID" OR eventMessage CONTAINS[c] "ASUS EC" OR eventMessage CONTAINS[c] "ASUS host"'
-if grep -q 'ASUS EC ready' "$LOGS/log-keyboard.txt" 2>/dev/null; then
+filter_boot_log "$LOGS/log-keyboard.txt" "$LOGS/log-keyboard-boot.txt"
+capture log-ksa /usr/bin/log show --last 40m --timezone UTC --style compact --info \
+    --predicate 'process == "KeyboardSetupAssistant" OR process == "KeyboardSetup" OR eventMessage CONTAINS[c] "keyboardtype" OR eventMessage CONTAINS[c] "Keyboard Setup Assistant"'
+filter_boot_log "$LOGS/log-ksa.txt" "$LOGS/log-ksa-boot.txt"
+if grep -q 'ASUS EC ready' "$LOGS/log-keyboard-boot.txt" 2>/dev/null; then
     result PASS "ASUS EC keyboard/backlight init succeeded"
+elif grep -q 'SnapI2CHIDKeyboard' "$LOGS/ioreg.txt" 2>/dev/null; then
+    result PASS "SnapI2CHID keyboard service is published (boot I/O log may be outside unified log)"
 else
-    result FAIL "No successful ASUS EC ready record in the last 20m"
+    result FAIL "No ASUS keyboard service or EC-ready record found"
 fi
-if grep -q 'brightness HID' "$LOGS/log-keyboard.txt" 2>/dev/null; then
+if grep -q 'brightness HID' "$LOGS/log-keyboard-boot.txt" 2>/dev/null; then
     result PASS "Brightness events reached the macOS HID event system"
 else
     result WARN "No brightness HID event in the last 20m; press F5/F6 and rerun"
+fi
+if grep -Eq '([[:space:]]|/)KeyboardSetupAssistant([[:space:]]|$)' "$LOGS/ps.txt" 2>/dev/null; then
+    result FAIL "KeyboardSetupAssistant is still running for this boot"
+elif [ "$DEEP_LOGS" = 1 ] && grep -Eq 'KeyboardSetupAssistant\[' "$LOGS/log-ksa-boot.txt" 2>/dev/null; then
+    result FAIL "KeyboardSetupAssistant ran during this boot"
+elif [ "$DEEP_LOGS" = 1 ]; then
+    result PASS "KeyboardSetupAssistant did not run during this boot"
+else
+    result SKIP "KeyboardSetupAssistant is not running; historical boot scan needs X1E_VERIFY_DEEP_LOGS=1"
 fi
 
 # ---------------------------------------------------------------------------
 # Apple Account readiness
 # ---------------------------------------------------------------------------
 section "Apple Account / activation readiness"
-capture log-account /usr/bin/log show --last 15m --style compact --info \
-    --predicate 'process == "mobileactivationd" OR process == "x1e-absentd" OR process == "adid" OR process == "akd" OR process == "identityservicesd" OR process == "appleaccountd" OR process == "fairplaydeviceidentityd" OR eventMessage CONTAINS[c] "mobileactivationd" OR eventMessage CONTAINS[c] "DeviceIdentity" OR eventMessage CONTAINS[c] "Anisette" OR eventMessage CONTAINS[c] "ADIProvisioningEnd" OR eventMessage CONTAINS[c] "AKAnisetteError"'
+capture log-account /usr/bin/log show --last 20m --timezone UTC --style compact --info \
+    --predicate 'process == "mobileactivationd" OR process == "x1e-absentd" OR process == "adid" OR process == "accountsd" OR process == "akd" OR process == "identityservicesd" OR process == "appleaccountd" OR process == "fairplaydeviceidentityd" OR process == "System Settings" OR subsystem BEGINSWITH "com.apple.AuthKit" OR subsystem CONTAINS[c] "AppleAccount" OR eventMessage CONTAINS[c] "mobileactivationd" OR eventMessage CONTAINS[c] "DeviceIdentity" OR eventMessage CONTAINS[c] "Anisette" OR eventMessage CONTAINS[c] "ADIProvisioningEnd" OR eventMessage CONTAINS[c] "AKAnisetteError"'
+filter_boot_log "$LOGS/log-account.txt" "$LOGS/log-account-boot.txt"
 capture log-bridge-job /bin/launchctl print system/com.apple.mobileactivationd
 DENIED=0
 case "$BOOT_ARGS" in
@@ -149,7 +234,7 @@ if [ -r /private/var/tmp/x1e-mobileactivationd-bridge.log ] &&
     grep -q 'listener ready' /private/var/tmp/x1e-mobileactivationd-bridge.log; then
     BRIDGE_READY=1
 fi
-grep -q 'Mobile Activation Startup' "$LOGS/log-account.txt" 2>/dev/null && ACT_SEEN_RECENTLY=1
+grep -q 'Mobile Activation Startup' "$LOGS/log-account-boot.txt" 2>/dev/null && ACT_SEEN_RECENTLY=1
 if [ "$DENIED" = 1 ] && { [ "$BRIDGE_READY" = 1 ] || [ "$ABSENT_ACT" = 1 ] || [ "$BRIDGE_JOB_RUNNING" = 1 ]; }; then
     result PASS "signed MobileActivation bridge is serving the launchd job"
 elif [ "$REAL_ACT" = 1 ] && [ "$DENIED" = 0 ]; then
@@ -166,14 +251,22 @@ if grep -Eq '(^|[[:space:]])akd([[:space:]]|$)' "$LOGS/ps.txt" 2>/dev/null; then
 else
     result WARN "akd is not running; authenticate once and rerun before collecting logs"
 fi
-if [ "$DENIED" = 1 ] && grep -Eqi 'bootpolicy_get_oic:.*(SEP|Failed)|SEP command [0-9]+ returned|Failed to retrieve OIC' "$LOGS/log-account.txt" 2>/dev/null; then
+if [ "$DEEP_LOGS" != 1 ]; then
+    result WARN "Apple Account unified-log scan skipped; use X1E_VERIFY_DEEP_LOGS=1 for a live login capture"
+elif [ "$DENIED" = 1 ] && grep -Eqi 'bootpolicy_get_oic:.*(SEP|Failed)|SEP command [0-9]+ returned|Failed to retrieve OIC' "$LOGS/log-account-boot.txt" 2>/dev/null; then
     result FAIL "stock mobileactivationd still ran and hit the SEP/OIC trap"
-elif [ "$DENIED" = 0 ] && grep -Eqi 'bootpolicy_get_oic:.*(SEP|Failed)|SEP command [0-9]+ returned|Failed to retrieve OIC' "$LOGS/log-account.txt" 2>/dev/null; then
+elif [ "$DENIED" = 0 ] && grep -Eqi 'bootpolicy_get_oic:.*(SEP|Failed)|SEP command [0-9]+ returned|Failed to retrieve OIC' "$LOGS/log-account-boot.txt" 2>/dev/null; then
     result WARN "stock mobileactivationd hit its expected SEP/OIC trap; install the signed local bridge"
-elif grep -Eqi 'ADIProvisioningEnd.*-43004|AKAnisetteError.*-8004|DeviceIdentity.*(fail|denied|unavailable)|anisette.*fail' "$LOGS/log-account.txt" 2>/dev/null; then
-    result WARN "Account readiness logs contain an identity/Anisette failure"
+elif grep -Eqi 'ADIProvisioningEnd.*-43004|AKAnisetteError.*-8004' "$LOGS/log-account-boot.txt" 2>/dev/null; then
+    result FAIL "FairPlay/Anisette still reports -43004/-8004 in this boot"
+elif grep -Eqi 'Could not find encrypted token key|continuation-key token is missing|AKAuthenticationError.*-7007' "$LOGS/log-account-boot.txt" 2>/dev/null; then
+    result FAIL "Apple Account local token-key stage still fails (-7007)"
+elif grep -Eq 'MobileActivation.ErrorDomain Code=-1' "$LOGS/log-account-boot.txt" 2>/dev/null; then
+    result WARN "BAA/device attestation is unavailable on the local bridge (expected without SEP)"
+elif grep -Eqi 'Authenticate|auth.*fail|AccountUpdate.*error|Password is bad' "$LOGS/log-account-boot.txt" 2>/dev/null; then
+    result WARN "Apple Account logs contain an authentication failure; check the live login capture"
 else
-    result PASS "No device-identity/Anisette failure found in the last 15m"
+    result PASS "No FairPlay, Anisette or Apple Account token-key failure found for this boot"
 fi
 
 # ---------------------------------------------------------------------------
@@ -243,6 +336,11 @@ if [ "$VIDEO_DAEMON" = 1 ]; then
 else
     result WARN "x1e-vt-encoderd is not running in this snapshot; play a local H.264/HEVC video and rerun from that desktop session"
 fi
+if [ -e /private/var/db/x1e-vtpv-dec-disabled ]; then
+    result WARN "Hardware VideoToolbox decode is disabled by the crash-safety marker; software fallback only"
+else
+    result PASS "Hardware VideoToolbox decode is not marked disabled"
+fi
 VT_PROBE=""
 if [ -x /usr/local/libexec/x1e-vt-probe ]; then
     VT_PROBE=/usr/local/libexec/x1e-vt-probe
@@ -274,6 +372,17 @@ if [ -n "$VT_PROBE" ]; then
 else
     result WARN "No CLT/VT probe binary; cannot call VTIsHardwareDecodeSupported. Rerun with /usr/local/libexec/x1e-vt-probe installed"
 fi
+if [ -r /var/log/x1e-vt-encoderd.log ]; then
+    /usr/bin/tail -n 4000 /var/log/x1e-vt-encoderd.log >"$LOGS/vt-encoderd-log.txt" 2>&1
+    /usr/bin/awk '
+        /starting x1e-vt-encoderd/ { buf = "" }
+        { buf = buf $0 "\n" }
+        END { printf "%s", buf }
+    ' "$LOGS/vt-encoderd-log.txt" >"$LOGS/vt-encoderd-boot.txt"
+else
+    : >"$LOGS/vt-encoderd-log.txt"
+    : >"$LOGS/vt-encoderd-boot.txt"
+fi
 if grep -Eq '^debug\.x1e_vtpv_status:' "$LOGS/vtpv-status.txt" 2>/dev/null; then
     VTPV_STATUS="$(sed -n 's/^debug\.x1e_vtpv_status: //p' "$LOGS/vtpv-status.txt" | head -n 1)"
     VPU_STATUS="$(sed -n 's/^debug\.x1e_vpu_status: //p' "$LOGS/vtpv-status.txt" | head -n 1)"
@@ -282,10 +391,13 @@ if grep -Eq '^debug\.x1e_vtpv_status:' "$LOGS/vtpv-status.txt" 2>/dev/null; then
     VTPV_HOST="$(printf '%s\n' "$VTPV_STATUS" | sed -nE 's/.*(^| )host=([0-9]+).*/\2/p')"
     VTPV_DEC="$(printf '%s\n' "$VTPV_STATUS" | sed -nE 's/.*(^| )dec=([0-9]+).*/\2/p')"
     VTPV_FB="$(printf '%s\n' "$VTPV_STATUS" | sed -nE 's/.*(^| )fb=([0-9]+).*/\2/p')"
+    VTPV_SURF="$(printf '%s\n' "$VTPV_STATUS" | sed -nE 's/.*(^| )surf=([0-9]+).*/\2/p')"
+    VTPV_OPEN="$(printf '%s\n' "$VTPV_STATUS" | sed -nE 's/.*(^| )opens=([0-9]+).*/\2/p')"
     VPU_DEC_FRAMES="$(printf '%s\n' "$VPU_STATUS" | sed -nE 's/.*(^| )dec=([0-9]+).*/\2/p')"
-    if { [ "${VTPV_HOST:-0}" -gt 0 ] && [ "${VTPV_DEC:-0}" -gt 0 ]; } ||
-       [ "${VPU_DEC_FRAMES:-0}" -gt 0 ]; then
-        result PASS "VPU33 hardware decode has active/session evidence (host=${VTPV_HOST:-0}, decEnabled=${VTPV_DEC:-0}, decodedFrames=${VPU_DEC_FRAMES:-0})"
+    if [ "${VPU_DEC_FRAMES:-0}" -gt 0 ] || [ "${VTPV_SURF:-0}" -gt 0 ]; then
+        result PASS "VPU33 hardware decode produced frames (VPU decodedFrames=${VPU_DEC_FRAMES:-0}, VTPV surfaces=${VTPV_SURF:-0})"
+    elif [ "${VTPV_HOST:-0}" -gt 0 ] && [ "${VTPV_DEC:-0}" -gt 0 ]; then
+        result WARN "VPU33 decoder session exists but no decoded frame was observed (opens=${VTPV_OPEN:-0}, surfaces=${VTPV_SURF:-0}); capture while playback is visibly active"
     elif [ "${VTPV_FB:-0}" -gt 0 ]; then
         result WARN "This snapshot is not during an active hardware-decoded video: VTPV host=${VTPV_HOST:-0}, fallbacks=${VTPV_FB:-0}, VPU decodedFrames=${VPU_DEC_FRAMES:-0}"
     else
@@ -294,8 +406,24 @@ if grep -Eq '^debug\.x1e_vtpv_status:' "$LOGS/vtpv-status.txt" 2>/dev/null; then
 else
     result WARN "VTPV/VPU sysctl telemetry is unavailable"
 fi
-capture log-video /usr/bin/log show --last 15m --style compact --info \
-    --predicate 'process == "x1e-vt-encoderd" OR process == "VTDecoderXPCService" OR eventMessage CONTAINS[c] "X1EVideoParavirt" OR eventMessage CONTAINS[c] "x1e-vpu" OR eventMessage CONTAINS[c] "VPU33" OR eventMessage CONTAINS[c] "UsingHardwareAcceleratedVideoDecoder"'
+VT_DEC_REQUESTS="$(grep -c ' +dec ' "$LOGS/vt-encoderd-boot.txt" 2>/dev/null || true)"
+VT_DEC_DSTA="$(grep -c '\[x1e-vt-dec\] dsta' "$LOGS/vt-encoderd-boot.txt" 2>/dev/null || true)"
+VT_DEC_DFRM="$(grep -c '\[x1e-vt-dec\] dfrm accepted' "$LOGS/vt-encoderd-boot.txt" 2>/dev/null || true)"
+VT_DEC_DONE="$(grep -c '\[x1e-vt-dec\] decoded' "$LOGS/vt-encoderd-boot.txt" 2>/dev/null || true)"
+if [ "${VT_DEC_REQUESTS:-0}" -gt 0 ]; then
+    if [ "${VT_DEC_DONE:-0}" -gt 0 ]; then
+        result PASS "x1e-vt-encoderd completed VPU decode work (requests=${VT_DEC_REQUESTS}, dsta=${VT_DEC_DSTA}, dfrm=${VT_DEC_DFRM}, decodedEvents=${VT_DEC_DONE})"
+    elif [ "${VT_DEC_DSTA:-0}" -gt 0 ] && [ "${VT_DEC_DFRM:-0}" -gt 0 ]; then
+        result WARN "decoder accepted frames but no VPU completion was logged (requests=${VT_DEC_REQUESTS}, dsta=${VT_DEC_DSTA}, dfrm=${VT_DEC_DFRM})"
+    elif [ "${VT_DEC_DSTA:-0}" -gt 0 ]; then
+        result FAIL "VPU decoder session started but no compressed frame reached it (requests=${VT_DEC_REQUESTS}, dsta=${VT_DEC_DSTA})"
+    else
+        result FAIL "VideoToolbox requested a paravirtual decoder, but x1e-vt-encoderd never started it (requests=${VT_DEC_REQUESTS})"
+    fi
+fi
+capture log-video /usr/bin/log show --last 15m --timezone UTC --style compact --info \
+    --predicate 'process == "x1e-vt-encoderd" OR process == "VTDecoderXPCService" OR eventMessage CONTAINS[c] "X1EVideoParavirt" OR eventMessage CONTAINS[c] "x1e-vpu" OR eventMessage CONTAINS[c] "VPU33" OR eventMessage CONTAINS[c] "UsingHardwareAcceleratedVideoDecoder" OR eventMessage CONTAINS[c] "nm_v2_batch_commit" OR eventMessage CONTAINS[c] "iosurface_unsupported"'
+filter_boot_log "$LOGS/log-video.txt" "$LOGS/log-video-boot.txt"
 
 # ---------------------------------------------------------------------------
 # Bluetooth
@@ -303,10 +431,16 @@ capture log-video /usr/bin/log show --last 15m --style compact --info \
 section "Bluetooth"
 capture bluetooth /usr/sbin/system_profiler SPBluetoothDataType -detailLevel full
 capture bluetooth-ioreg /usr/sbin/ioreg -l -w0 -r -c IOBluetoothHCIController
+# Keep the pre-crash calling convention.  These custom sysctls return text,
+# not a packed binary structure; -b also made a driver read a suspect change
+# immediately before the first observed hard reset.
 capture bt-x1e-stats /usr/sbin/sysctl debug.x1e_bt_stats
 capture bt-x1e-log /usr/sbin/sysctl debug.x1e_bt_log
-capture log-bluetooth /usr/bin/log show --last 10m --style compact --info \
-    --predicate 'process == "bluetoothd" OR eventMessage CONTAINS[c] "X1EBluetooth" OR eventMessage CONTAINS[c] "bluetooth IOService"'
+capture bt-multi-adv /usr/bin/plutil -extract LE.SupportsMultipleAdvertising raw -o - /Library/Preferences/com.apple.MobileBluetooth.debug.plist
+capture log-bluetooth /usr/bin/log show --last 10m --timezone UTC --style compact --info \
+    --predicate 'process == "bluetoothd" AND (eventMessage CONTAINS[c] "status 712" OR eventMessage CONTAINS[c] "Overriding Multiple Advertising" OR eventMessage CONTAINS[c] "single advertising" OR eventMessage CONTAINS[c] "stackDidStart" OR eventMessage CONTAINS[c] "LinkKey" OR eventMessage CONTAINS[c] "LinkKeys" OR eventMessage CONTAINS[c] "CBMsgIdConnect" OR eventMessage CONTAINS[c] "CBMsgIdDisconnect" OR eventMessage CONTAINS[c] "ConnectDevice" OR eventMessage CONTAINS[c] "Pairing failed" OR eventMessage CONTAINS[c] "Failed to connect")'
+filter_boot_log "$LOGS/log-bluetooth.txt" "$LOGS/log-bluetooth-boot.txt"
+( /usr/bin/grep -c 'status 712' "$LOGS/log-bluetooth-boot.txt" 2>/dev/null || true ) >"$LOGS/bt-status712-count.txt"
 if grep -q 'X1EBluetooth' "$LOGS/ioreg.txt" 2>/dev/null || grep -q 'IOBluetoothHCIController' "$LOGS/ioreg.txt" 2>/dev/null; then
     result PASS "Bluetooth HCI controller is published"
 else
@@ -336,16 +470,48 @@ if grep -Eq '^[[:space:]]*Address:[[:space:]]*[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2})
 else
     result FAIL "Bluetooth controller address is NULL or missing"
 fi
-if grep -Eq 'Stack is not ready|Returning bluetooth power state: deadbeef|Daemon central manager isn.t powered on|state is "(Unknown|Unsupported)"' "$LOGS/log-bluetooth.txt" 2>/dev/null; then
+if [ "$DEEP_LOGS" != 1 ]; then
+    result SKIP "Bluetooth unified-log failure scan skipped in fast mode"
+elif grep -Eq 'Stack is not ready|Returning bluetooth power state: deadbeef|Daemon central manager isn.t powered on|state is "(Unknown|Unsupported)"' "$LOGS/log-bluetooth-boot.txt" 2>/dev/null; then
     if grep -Eq '^[[:space:]]*State:[[:space:]]*On([[:space:]]|$)' "$LOGS/bluetooth.txt" 2>/dev/null && [ "$BT_ADDRESS_OK" = 1 ]; then
         result PASS "Bluetooth controller is initialized (startup log keywords are stale)"
     else
         result FAIL "Bluetooth HCI is published, but controller power-up/initialization has not completed"
     fi
-elif grep -Eqi 'CRITICAL|firmware.*fail|download.*fail' "$LOGS/log-bluetooth.txt" 2>/dev/null; then
+elif grep -Eqi 'CRITICAL|firmware.*fail|download.*fail' "$LOGS/log-bluetooth-boot.txt" 2>/dev/null; then
     result WARN "Bluetooth logs contain a failure; see bundle"
 else
     result PASS "No Bluetooth failure keyword in the last 10m"
+fi
+if grep -qx 'false' "$LOGS/bt-multi-adv.txt" 2>/dev/null; then
+    result PASS "Bluetooth LE multi-instance advertising is disabled for WCN7850"
+else
+    result FAIL "WCN7850 will loop on unsupported Apple multi-instance LE advertising"
+fi
+if [ "$DEEP_LOGS" != 1 ]; then
+    result SKIP "bluetoothd override log check needs X1E_VERIFY_DEEP_LOGS=1"
+elif grep -q 'Overriding Multiple Advertising support - disabled' "$LOGS/log-bluetooth-boot.txt" 2>/dev/null &&
+   grep -q 'Using a single advertising instance' "$LOGS/log-bluetooth-boot.txt" 2>/dev/null; then
+    result PASS "bluetoothd accepted the single-instance advertising override"
+else
+    result FAIL "bluetoothd did not report the single-instance advertising override"
+fi
+BT_712_COUNT="$(cat "$LOGS/bt-status712-count.txt" 2>/dev/null || echo 0)"
+if [ "$DEEP_LOGS" != 1 ]; then
+    result SKIP "Bluetooth STATUS 712 log check needs X1E_VERIFY_DEEP_LOGS=1"
+elif [ "${BT_712_COUNT:-0}" = 0 ]; then
+    result PASS "No Bluetooth STATUS 712 failures in this boot"
+else
+    result FAIL "Bluetooth logged ${BT_712_COUNT} STATUS 712 failure(s) in this boot"
+fi
+if [ "$DEEP_LOGS" != 1 ]; then
+    result SKIP "Bluetooth Connect/Pair log check needs X1E_VERIFY_DEEP_LOGS=1"
+elif grep -Eqi 'Pairing failed|Failed to connect' "$LOGS/log-bluetooth-boot.txt" 2>/dev/null; then
+    result FAIL "Bluetooth connect/pair failure was recorded in this boot"
+elif grep -Eq 'CBMsgIdConnect|ConnectDevice|LinkKeyNotification|LinkKeyRequest' "$LOGS/log-bluetooth-boot.txt" 2>/dev/null; then
+    result PASS "Bluetooth connect/pair activity was recorded in this boot"
+else
+    result WARN "No Bluetooth Connect/Pair request was captured; perform pair -> disconnect -> reconnect while logging"
 fi
 
 # ---------------------------------------------------------------------------
@@ -436,10 +602,12 @@ fi
 # USB / TF
 # ---------------------------------------------------------------------------
 section "USB, USB-C and card readers"
-capture usb /usr/sbin/system_profiler SPUSBDataType
 capture usb-ioreg /usr/sbin/ioreg -l -w0 -p IOUSB
 capture usb-x1e-log /usr/bin/log show --last 20m --style compact --info --debug \
     --predicate 'eventMessage CONTAINS[c] "[x1e-usb]"'
+capture usb-host-log /usr/bin/log show --last 20m --timezone UTC --style compact --info --debug \
+    --predicate 'subsystem == "com.apple.usb" AND (eventMessage CONTAINS[c] "X1EUsbXhci" OR eventMessage CONTAINS[c] "usb-host-tf")'
+filter_boot_log "$LOGS/usb-host-log.txt" "$LOGS/usb-host-log-boot.txt"
 capture disks /usr/sbin/diskutil list
 if grep -q 'X1EUsbXhci' "$LOGS/ioreg.txt" 2>/dev/null || grep -q 'AppleUSBXHCI' "$LOGS/ioreg.txt" 2>/dev/null; then
     result PASS "USB xHCI controller is present"
@@ -453,14 +621,39 @@ if [ "${USB_XHCI_CTRLS:-0}" -ge 4 ]; then
 else
     result WARN "Only ${USB_XHCI_CTRLS:-0}/4 X1E xHCI controllers started; TF may be unavailable"
 fi
-USB_DEVICES="$(grep -E '^[[:space:]]+\|.*(Product ID|Vendor ID)' "$LOGS/usb.txt" 2>/dev/null | wc -l | tr -d ' ')"
+USB_DEVICES="$(grep -Ec '"USB Product Name"|"idVendor" =|"idProduct" =' "$LOGS/usb-ioreg.txt" 2>/dev/null || true)"
 info "USB product/vendor records: ${USB_DEVICES:-0}"
-if grep -Eqi 'SD|TF|Card Reader|Removable' "$LOGS/usb.txt" "$LOGS/disks.txt" 2>/dev/null; then
-    result PASS "Removable/card-reader device is currently present"
-elif grep -Eqi 'Genesys|05e3|Mass Storage' "$LOGS/usb.txt" "$LOGS/usb-x1e-log.txt" 2>/dev/null; then
-    result FAIL "The USB card reader enumerated, but no removable media volume appeared"
+if grep -q '"X1EAsusTfRails" = "ready"' "$LOGS/ioreg.txt" 2>/dev/null &&
+   grep -q '"X1EAsusTfRedriver" = "ready"' "$LOGS/ioreg.txt" 2>/dev/null; then
+    result PASS "ASUS TF PMIC rails were enabled and PTN3222 reset was released"
 else
-    result FAIL "The internal ASUS TF card reader did not enumerate over USB"
+    result FAIL "ASUS TF PTN3222 rails/reset were not reported ready"
+fi
+XHCI_FAILURES="$(grep -Ec 'command failure|host controller was not halted|Host System Error' "$LOGS/usb-host-log-boot.txt" 2>/dev/null || true)"
+if [ "$DEEP_LOGS" != 1 ]; then
+    result SKIP "xHCI recovery-log scan skipped in fast mode"
+elif [ "${XHCI_FAILURES:-0}" -eq 0 ]; then
+    result PASS "No xHCI command/HSE recovery failures in this boot"
+else
+    result FAIL "xHCI logged ${XHCI_FAILURES} command/HSE recovery failure(s) in this boot"
+fi
+USB_READER_ENUM=0
+if grep -q '"idVendor" = 1507' "$LOGS/usb-ioreg.txt" 2>/dev/null &&
+   grep -q '"idProduct" = 1889' "$LOGS/usb-ioreg.txt" 2>/dev/null; then
+    USB_READER_ENUM=1
+fi
+REMOVABLE_DISK=0
+if grep -Eq '^/dev/disk([3-9]|[1-9][0-9]+)' "$LOGS/disks.txt" 2>/dev/null; then
+    REMOVABLE_DISK=1
+fi
+if [ "$USB_READER_ENUM" = 1 ] && [ "$REMOVABLE_DISK" = 1 ]; then
+    result PASS "Genesys 1507:1889 TF reader enumerated and exposed an additional disk"
+elif [ "$USB_READER_ENUM" = 1 ]; then
+    result FAIL "Genesys 1507:1889 TF reader enumerated, but no removable media disk appeared"
+else
+    # Do not match the root IOKitDiagnostics dictionary: its class table
+    # contains strings such as IOPortTransportStateSD on every boot.
+    result FAIL "The internal ASUS Genesys 1507:1889 TF card reader did not enumerate over USB"
 fi
 
 # ---------------------------------------------------------------------------
@@ -471,6 +664,8 @@ capture audio /usr/sbin/system_profiler SPAudioDataType -detailLevel full
 capture audio-sysctl /usr/sbin/sysctl debug.x1e_audio_status debug.x1e_audio_ctrl
 capture audio-log /usr/bin/log show --last 20m --style compact --info \
     --predicate 'process == "coreaudiod" OR eventMessage CONTAINS[c] "X1EAudio" OR eventMessage CONTAINS[c] "x1e-audio"'
+( /usr/bin/grep -c 'HALS_IOThread.mm:.*Failed to start the workgroup' "$LOGS/audio-log.txt" 2>/dev/null || true ) \
+    >"$LOGS/audio-workgroup-failures.txt"
 capture camera-ioreg /usr/sbin/ioreg -l -w0 -r -n X1ECamera
 capture camera-sysctl /usr/sbin/sysctl debug.x1e_camera debug.x1e_camera_status debug.x1e_camera_stream
 capture displays /usr/sbin/system_profiler SPDisplaysDataType -detailLevel full
@@ -479,6 +674,8 @@ capture external-display-ioreg /usr/sbin/ioreg -l -w0 -r -c AppleParavirtDisplay
 capture dp-sysctl /usr/sbin/sysctl debug.x1e_dp0_status debug.x1e_dp0_port debug.x1e_dp0_changes \
     debug.x1e_dp0_auto debug.x1e_dp0_edid debug.x1e_typec_status
 capture dp-log /bin/cat /var/log/x1e-dp0.log
+capture hdmi-log /usr/bin/log show --last 20m --style compact --info --debug \
+    --predicate 'eventMessage CONTAINS[c] "[x1e-hdmi]"'
 capture display-ready-log /bin/cat /var/log/x1e-display-ready.log
 capture builtin-modes /usr/local/libexec/x1e-builtin-display --list
 if grep -q 'ASUS Vivobook S 15' "$LOGS/audio.txt" 2>/dev/null || grep -Eq 'Output|Input' "$LOGS/audio.txt" 2>/dev/null; then
@@ -496,6 +693,19 @@ elif grep -q 'mic(ok=0' "$LOGS/audio-sysctl.txt" 2>/dev/null; then
     result FAIL "Microphone AudioReach graph is not ready"
 else
     result WARN "Microphone capture activity was not present in this snapshot"
+fi
+if grep -Eq 'pcmNZ=[1-9][0-9]*' "$LOGS/audio-sysctl.txt" 2>/dev/null; then
+    result PASS "AudioReach speaker path consumed non-zero PCM data"
+else
+    result WARN "No non-zero speaker PCM activity was sampled; play audio and rerun during playback"
+fi
+AUDIO_WORKGROUP_FAILURES="$(cat "$LOGS/audio-workgroup-failures.txt" 2>/dev/null || echo 0)"
+if [ "$DEEP_LOGS" != 1 ]; then
+    result SKIP "CoreAudio workgroup log scan skipped in fast mode"
+elif [ "${AUDIO_WORKGROUP_FAILURES:-0}" = 0 ]; then
+    result PASS "CoreAudio IO workgroup started without HALS_IOThread errors"
+else
+    result WARN "CoreAudio logged ${AUDIO_WORKGROUP_FAILURES} HALS_IOThread workgroup failures; confirm audible playback during a video"
 fi
 if grep -Eqi 'Headphone|Headset|Jack' "$LOGS/audio.txt" 2>/dev/null; then
     result PASS "Headphone/headset audio route is visible"
@@ -534,34 +744,47 @@ if [ -s "$LOGS/builtin-modes.txt" ] && grep -q '^mode ' "$LOGS/builtin-modes.txt
         result PASS "2048x1152 and 2304x1296 raw modes are absent"
     fi
     if grep -Eq '^mode 1440x810([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null &&
+       grep -Eq '^mode 1600x900 backing=3200x1800([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null &&
        grep -Eq '^mode 2880x1620([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null; then
-        result PASS "Required 1440x810 2x and 2880x1620 native 1x modes are present"
+        result PASS "Required 1440x810 2x, 1600x900 2x, and 2880x1620 native 1x modes are present"
     else
-        result FAIL "Required 1440x810 or 2880x1620 mode is missing"
-    fi
-    if grep -Eq '^mode 1600x900([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null; then
-        result FAIL "Non-integer 1600x900 mode is still exposed"
-    else
-        result PASS "Non-integer 1600x900 mode is absent"
+        result FAIL "One of the required 1440x810, 1600x900, or 2880x1620 display modes is missing"
     fi
     unexpected_modes=$(grep -E '^mode ' "$LOGS/builtin-modes.txt" 2>/dev/null |
-        grep -Ev '^mode (1440x810|2880x1620)([[:space:]]|$)' || true)
+        grep -Ev '^mode (1440x810|1600x900|2880x1620)([[:space:]]|$)' || true)
     if [ -z "$unexpected_modes" ]; then
-        result PASS "Only 1440x810 2x and native 2880x1620 1x modes are exposed"
+        result PASS "Only 1440x810 2x, 1600x900 2x, and native 2880x1620 1x modes are exposed"
     else
         result FAIL "Unexpected display modes are exposed: $(echo "$unexpected_modes" | awk '{print $2}' | tr '\n' ' ')"
     fi
 else
     result SKIP "Could not enumerate CoreGraphics display modes"
 fi
-if grep -q 'AppleParavirtDisplay@1' "$LOGS/external-display-ioreg.txt" 2>/dev/null; then
-    if grep -Eq '"X1EExternalFetch" = Yes' "$LOGS/external-display-ioreg.txt" 2>/dev/null; then
-        result PASS "USB-C DisplayPort external scanout is active"
+if grep -Eq '"X1EExternalFetch" = Yes' "$LOGS/external-display-ioreg.txt" 2>/dev/null; then
+    result PASS "External DisplayPort/HDMI scanout is active"
+elif grep -Eq '"X1EExternalOnline" = Yes' "$LOGS/external-display-ioreg.txt" 2>/dev/null; then
+    result FAIL "External display was detected online, but the external DPU scanout is not active"
+else
+    result SKIP "No fetched external DisplayPort/HDMI display is currently attached"
+fi
+DP_PORT_VALUE="$(sed -n 's/^debug\.x1e_dp0_port: //p' "$LOGS/dp-sysctl.txt" 2>/dev/null | head -n 1)"
+DP_CONNECTOR=""
+case "$DP_PORT_VALUE" in
+    ''|*[!0-9]*) ;;
+    *) DP_CONNECTOR=$((DP_PORT_VALUE & 255)) ;;
+esac
+if grep -q '"X1EAsusHdmiMonitor" = Yes' "$LOGS/ioreg.txt" "$LOGS/display-ioreg.txt" 2>/dev/null; then
+    if grep -q '"X1EAsusHdmiHpd" = Yes' "$LOGS/ioreg.txt" "$LOGS/display-ioreg.txt" 2>/dev/null; then
+        if grep -Eq '"X1EExternalFetch" = Yes' "$LOGS/external-display-ioreg.txt" 2>/dev/null; then
+            result PASS "ASUS HDMI PS185HDM HPD is high and external scanout is active"
+        else
+            result FAIL "ASUS HDMI PS185HDM HPD is high, but no external scanout is active"
+        fi
     else
-        result FAIL "USB-C display was detected, but the external DPU scanout is not active"
+        result SKIP "ASUS HDMI monitor is running, but HPD is low (no HDMI display attached)"
     fi
 else
-    result SKIP "No USB-C DisplayPort external display is currently attached"
+    result FAIL "ASUS HDMI HPD monitor did not start; DP2 output is unavailable"
 fi
 
 # ---------------------------------------------------------------------------
@@ -642,13 +865,15 @@ fi
 section "Targeted unified logs"
 log_show log-mobileactivationd 'process == "mobileactivationd" OR process == "akd" OR process == "identityservicesd" OR process == "appleaccountd"'
 log_show log-x1e 'eventMessage CONTAINS[c] "x1e" OR process CONTAINS[c] "x1e" OR process CONTAINS[c] "X1E"'
-log_show log-bluetooth-wifi 'process == "bluetoothd" OR process == "airportd" OR process == "sharingd" OR eventMessage CONTAINS[c] "AirDrop"'
-log_show log-video 'process == "x1e-vt-encoderd" OR eventMessage CONTAINS[c] "X1EVideo" OR eventMessage CONTAINS[c] "VPU33" OR eventMessage CONTAINS[c] "VideoToolbox"'
+log_show log-bluetooth-wifi '(process == "sharingd" AND (eventMessage CONTAINS[c] "AirDrop" OR eventMessage CONTAINS[c] "failed")) OR (process == "airportd" AND (eventMessage CONTAINS[c] "AWDL" OR eventMessage CONTAINS[c] "failed" OR eventMessage CONTAINS[c] "error")) OR (process == "bluetoothd" AND (eventMessage CONTAINS[c] "Pairing failed" OR eventMessage CONTAINS[c] "Failed to connect" OR eventMessage CONTAINS[c] "LinkKey"))'
+log_show log-video 'process == "x1e-vt-encoderd" OR eventMessage CONTAINS[c] "X1EVideo" OR eventMessage CONTAINS[c] "VPU33" OR eventMessage CONTAINS[c] "VideoToolbox" OR eventMessage CONTAINS[c] "nm_v2_batch_commit" OR eventMessage CONTAINS[c] "iosurface_unsupported"'
 
 section "Summary"
+mark "summary"
 info "PASS=$PASS  FAIL=$FAIL  WARN=$WARN  SKIP=$SKIP"
 info "Report directory: $TMP"
 info "Generated: $STAMP"
+info "Crash-safe progress: $PROGRESS_MARK"
 
 cp "$REPORT" "$DESKTOP_REPORT"
 ( cd "$TMP" && /usr/bin/tar -czf "$ARCHIVE" . ) || true

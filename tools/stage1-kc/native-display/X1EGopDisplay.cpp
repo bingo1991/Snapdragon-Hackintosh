@@ -45,6 +45,9 @@
 #endif
 #include "X1EDpuPcc.h"
 #include "../X1EMachineDefs.h"
+#ifndef X1E_ASUS_HDMI_HPD
+#define X1E_ASUS_HDMI_HPD 0
+#endif
 #include "X1EDpu10Bit.h"
 #include "X1ECpuFreq.h"
 #include "X1ECpuTopology.h"
@@ -4231,7 +4234,32 @@ static int x1eVpuCtrlSysctl(struct sysctl_oid *oidp, void *arg1, int arg2, struc
 }
 SYSCTL_OID_MANUAL(_debug, OID_AUTO, x1e_vpu_ctrl, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
             nullptr, 0, x1eVpuCtrlSysctl, "I",
-            "X1E 5.39: VPU33 control (0=close sessions, 1=RO probe, 2=boot+SYS_INIT, 3=HEVC selftest, 4=AVC selftest, 20-22=dec selftest)");
+            "X1E 5.39: VPU33 control (0=close sessions, 1=RO probe, 2=boot+SYS_INIT, 3=HEVC selftest, 4=AVC selftest, 20-22=dec selftest, 98=power-off)");
+
+static int x1eVideoIdleSysctl(struct sysctl_oid *oidp, void *, int, struct sysctl_req *req)
+{
+    int value = static_cast<int>(__atomic_load_n(&x1e_vpu33::gVideoIdleMs, __ATOMIC_RELAXED));
+    const int error = sysctl_handle_int(oidp, &value, 0, req);
+    if (error || !req->newptr) return error;
+    if (value < 0 || value > 600000) return EINVAL;
+    __atomic_store_n(&x1e_vpu33::gVideoIdleMs, static_cast<uint32_t>(value), __ATOMIC_RELAXED);
+    return 0;
+}
+SYSCTL_OID_MANUAL(_debug, OID_AUTO, x1e_video_idle_ms, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
+            nullptr, 0, x1eVideoIdleSysctl, "I",
+            "VPU33 power-off delay after the last session (0=never)");
+
+static int x1eVpuSleepStatsSysctl(struct sysctl_oid *, void *, int, struct sysctl_req *req)
+{
+    if (req->newptr) return EPERM;
+    char buf[400] = {};
+    x1e_vpu33::formatSleepStats(buf, sizeof(buf));
+    return SYSCTL_OUT(req, buf, strlen(buf) + 1u);
+}
+SYSCTL_OID_MANUAL(_debug, OID_AUTO, x1e_vpu_sleep_stats,
+                  CTLTYPE_STRING | CTLFLAG_RD | CTLFLAG_ANYBODY | CTLFLAG_LOCKED,
+                  nullptr, 0, x1eVpuSleepStatsSysctl, "A",
+                  "X1E: VPU33 sleep power-off telemetry");
 
 #if X1E_USB4_HANDOFF
 // 采样和采集状态必须在同一把锁下读取。睡眠前以及唤醒前的缓存均作废。
@@ -4914,6 +4942,8 @@ static void x1eRegisterCursorSysctls(thread_call_param_t, thread_call_param_t)
     sysctl_register_oid(&sysctl__debug_x1e_vtpv_armio_compat);
     sysctl_register_oid(&sysctl__debug_x1e_vpu_status);
     sysctl_register_oid(&sysctl__debug_x1e_vpu_ctrl);
+    sysctl_register_oid(&sysctl__debug_x1e_vpu_sleep_stats);
+    sysctl_register_oid(&sysctl__debug_x1e_video_idle_ms);
     sysctl_register_oid(&sysctl__debug_x1e_typec_status);
     sysctl_register_oid(&sysctl__debug_x1e_typec_log);
     sysctl_register_oid(&sysctl__debug_x1e_typec_pan);
@@ -5086,8 +5116,103 @@ bool x1e_typec_dp::raiseDisplayRails()
 
 #include "X1EExternalDisplay.h"
 
+#if X1E_MACHINE_ASUS_VIVOBOOK_S15 && X1E_ASUS_HDMI_HPD
+static void asusHdmiHpdThread(void *arg, wait_result_t)
+{
+    IOService *display = static_cast<IOService *>(arg);
+    constexpr uint64_t kTlmmPhys = 0x0F100000ULL;
+    constexpr uint32_t kTlmmSize = 0x00080000u;
+    constexpr uint32_t kHdmiHpdGpio = 126u;
+    IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(
+        kTlmmPhys, kTlmmSize, kIODirectionInOut);
+    if (!md) return;
+    IOMemoryMap *mapping = md->createMappingInTask(kernel_task, 0,
+                                                    kIOMapAnywhere | kIOMapInhibitCache);
+    md->release();
+    if (!mapping) return;
+    volatile uint32_t *tlmm =
+        reinterpret_cast<volatile uint32_t *>(mapping->getVirtualAddress());
+    const uint32_t cfgOff = kHdmiHpdGpio * 0x1000u;
+    const uint32_t ioOff = cfgOff + 4u;
+    /*
+     * ASUS routes the PS185HDM HDMI-bridge HPD to TLMM GPIO126 in the
+     * dedicated usb2_dp function (DTS hdmi-hpd-default-state).  Firmware is
+     * not required to leave this mux selected, so program it explicitly:
+     * mux=usb2_dp (1), no pull, 2 mA, input (OE=0).  Reading TLMM_IO bit 0
+     * then returns the live HPD level without pretending to drive the pin.
+     */
+    const uint32_t oldCfg = tlmm[cfgOff / 4u];
+    const uint32_t wantCfg = (oldCfg & ~((7u << 2) | 3u | (7u << 6) | (1u << 9))) |
+                             (1u << 2);
+    tlmm[cfgOff / 4u] = wantCfg;
+    __asm__ volatile("dsb sy" ::: "memory");
+    IOSleep(2);
+    const uint32_t cfgAfter = tlmm[cfgOff / 4u];
+    if (display) {
+        display->setProperty("X1EAsusHdmiMonitor", true);
+        display->setProperty("X1EAsusHdmiGpioConfig", (unsigned long long)cfgAfter, 32);
+        display->setProperty("X1EAsusHdmiHpd", (tlmm[ioOff / 4u] & 1u) != 0u);
+    }
+    IOLog("[x1e-hdmi] ASUS PS185HDM HPD monitor: GPIO126 cfg=%#x->%#x io=%#x\n",
+          oldCfg, cfgAfter, tlmm[ioOff / 4u]);
+    bool stable = false;
+    uint32_t lowSamples = 2u, highSamples = 0u;
+    for (;;) {
+        const bool high = (tlmm[ioOff / 4u] & 1u) != 0u;
+        if (high) {
+            highSamples = highSamples < 4u ? highSamples + 1u : highSamples;
+            lowSamples = 0u;
+        } else {
+            lowSamples = lowSamples < 4u ? lowSamples + 1u : lowSamples;
+            highSamples = 0u;
+        }
+        const bool changed = (!stable && highSamples >= 2u) ||
+                             (stable && lowSamples >= 2u);
+        if (changed) {
+            stable = highSamples >= 2u;
+            const uint32_t packed = stable
+                ? x1e_typec_dp::packPort(0u, 2u, 3u, 0xFF01u, true)
+                : 0u;
+            gX1EDpConnectors.update(2u, packed, false);
+            if (display) display->setProperty("X1EAsusHdmiHpd", stable);
+            IOLog("[x1e-hdmi] ASUS PS185HDM HPD=%u; DP2 candidate=%u changes=%u\n",
+                  stable ? 1u : 0u, gX1EDpConnectors.candidate(),
+                  gX1EDpConnectors.changes());
+        }
+        IOSleep(250);
+    }
+}
+
+static void startAsusHdmiHpdMonitor(IOService *display)
+{
+    static uint32_t started = 0u;
+    if (__atomic_exchange_n(&started, 1u, __ATOMIC_ACQ_REL)) return;
+    if (!display) {
+        __atomic_store_n(&started, 0u, __ATOMIC_RELEASE);
+        return;
+    }
+    display->retain();
+    thread_t thread = THREAD_NULL;
+    if (kernel_thread_start(asusHdmiHpdThread, display, &thread) == KERN_SUCCESS)
+        thread_deallocate(thread);
+    else {
+        display->release();
+        __atomic_store_n(&started, 0u, __ATOMIC_RELEASE);
+    }
+}
+#endif
+
 bool XnuDisplay::start(IOService *provider)
 {
+#if X1E_MACHINE_ASUS_VIVOBOOK_S15 && X1E_ASUS_HDMI_HPD
+    /*
+     * Start from the internal-display instance, before the fPanel early
+     * return below.  The external head does not exist until a HPD event,
+     * so starting the monitor there created a circular dependency and left
+     * DP2 permanently unprobed.
+     */
+    startAsusHdmiHpdMonitor(this);
+#endif
     if (fPanel) return startExternalHead(provider);
 #if X1E_USB4_HANDOFF
     uint32_t portMask = 0;

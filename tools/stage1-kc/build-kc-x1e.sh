@@ -415,6 +415,8 @@ if port2_observer:
 disp_flags = handoff_flags.copy()
 if os.environ.get("X1E_KC_PROFILE") == "26C60":
     disp_flags.append("-DX1E_IOMFB_26C60=1")
+if os.environ.get("X1E_ASUS_HDMI_HPD") == "1":
+    disp_flags.append("-DX1E_ASUS_HDMI_HPD=1")
 compile_obj(disp_src, disp_obj, extra_flags=disp_flags)
 disp_objs = [str(disp_obj)]
 for c_name in ("QcomGlink.c", "QcomMdt.c", "QcomQmp.c", "QcomRpmh.c", "QcomSmem.c", "QcomSmp2p.c", "QcomQrtr.c", "X1EAdspFw.c", "X1EFastRpcCore.c"):
@@ -687,6 +689,9 @@ usb_abi = usb_abi.replace(device_slot,
 usb_flags = ["-I", str(usb_out), "-Wno-deprecated-declarations"] + handoff_flags
 if os.environ.get("X1E_USB_TOUCH_TEST") == "1":
     usb_flags.append("-DX1E_USB_TOUCH_TEST=1")
+tf_redriver_enabled = os.environ.get("X1E_ASUS_TF_REDRIVER") == "1"
+if tf_redriver_enabled:
+    usb_flags.append("-DX1E_ASUS_TF_REDRIVER=1")
 compile_obj(usb_src, usb_obj, extra_flags=usb_flags)
 # Remap synthetic opaque<slot>_* and inherited IOService override symbols in X1EUsbXhci.o directly to real AppleUSBXHCI/AppleUSBHostController symbols
 abi_path = usb_src.parents[3] / "refs/lenzhang_UniXNU-xiaomipad8pro/data/usb-xhci/abi-26C5035r-mac17j.json"
@@ -714,7 +719,15 @@ redef_file = usb_out / "redefs.txt"
 redef_file.write_text("".join(redefs))
 subprocess.check_call(["llvm-objcopy", f"--redefine-syms={redef_file}", str(usb_obj)])
 print(f"  remapped {len(redefs)} AppleUSBXHCI/AppleUSBHostController vtable symbols in {usb_obj.name}")
-(usb_out / "objects.json").write_text(json.dumps([str(usb_obj)], indent=2) + "\n")
+usb_objs = [str(usb_obj)]
+if tf_redriver_enabled:
+    # RPMh/cmd-db helpers are private to this kext so the opt-in ASUS TF
+    # PTN3222 path can enable its two PMIC rails before releasing GPIO7 reset.
+    usb_rpmh_obj = usb_out / "QcomRpmh.o"
+    compile_obj(disp_inc / "QcomRpmh.c", usb_rpmh_obj,
+                extra_flags=[f"-I{disp_inc}"], is_c=True)
+    usb_objs.append(str(usb_rpmh_obj))
+(usb_out / "objects.json").write_text(json.dumps(usb_objs, indent=2) + "\n")
 (usb_out / "X1EUsbXhci.json").write_text(json.dumps({
     "name": "X1EUsbXhci",
     "bundle": "com.x1e.driver.UsbXhci",

@@ -52,6 +52,8 @@ struct X1EPlatformShared {
     // Stage N (CDSP NPU): DDR bandwidth floor & shared RSC/RPMh serialization
     volatile uint32_t cdspActiveCount;
     IOLock *rpmhLock;
+    // Level of mxc.lvl the video firmware needs as long as it is loaded, under rpmhLock. A vote replaces the one before from any driver.
+    uint32_t vpuMxcFloor;
 };
 
 static inline X1EPlatformShared *x1ePlatformShared()

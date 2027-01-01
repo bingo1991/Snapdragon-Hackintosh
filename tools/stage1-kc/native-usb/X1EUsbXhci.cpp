@@ -23,7 +23,11 @@
 #include "X1EUsbTouch.h"
 #include "X1EUsbXhciABI.h"
 #include "../X1EMachineDefs.h"
+#ifndef X1E_ASUS_TF_REDRIVER
+#define X1E_ASUS_TF_REDRIVER 0
+#endif
 #include "../native-display/X1EPlatformShared.h"
+#include "../native-display/QcomRpmh.h"
 #if X1E_USB4_HANDOFF
 #include "../native-usb4/X1EUsb4Reservation.h"
 #endif
@@ -106,6 +110,165 @@ static constexpr uint32_t kDwc3Guctl = 0xC12Cu;
 static constexpr uint32_t kDwc3Gusb2PhyCfg = 0xC200u;
 static constexpr uint32_t kDwc3Gusb3PipeCtl = 0xC2C0u;
 static constexpr uint32_t kDwc3Guctl3 = 0xC60Cu;
+
+#if X1E_MACHINE_ASUS_VIVOBOOK_S15 && X1E_ASUS_TF_REDRIVER
+// ASUS S5507QAD uses a PTN3222 eUSB2 redriver on usb_2_hsphy. Its active-low
+// reset is TLMM GPIO7 and DTS gives it vdd3v3=vreg_l13b_3p0 and
+// vdd1v8=vreg_l4b_1p8.  Linux's nxp,ptn3222 driver enables both rails and
+// releases reset; firmware is not guaranteed to leave them on across a warm
+// reboot.  Without rail votes + the reset pulse the TF reader's xHCI path
+// repeatedly raises Host System Error and never reaches enumeration.
+static constexpr uint64_t kAsusTfRedriverTlmmPhys = 0x0F100000ULL;
+static constexpr uint32_t kAsusTfRedriverGpio = 7u;
+static constexpr uint32_t kAsusTfRedriverTlmmSize = 0x00010000u;
+static constexpr uint64_t kAsusUsbCmdDbPhys = 0x81C60000ULL;
+static constexpr uint32_t kAsusUsbCmdDbSize = 0x00020000u;
+static constexpr uint64_t kAsusUsbRscPhys = 0x17520000ULL;
+static constexpr uint32_t kAsusUsbRscSize = 0x00010000u;
+static constexpr uint32_t kAsusUsbRscTcsOff = 0x00000D00u;
+static constexpr unsigned kAsusUsbRscTcs = 1u;
+
+static inline uint32_t asusUsbMmioRead32(volatile uint32_t *base, uint32_t off)
+{
+    return base[off / 4u];
+}
+
+static inline void asusUsbMmioWrite32(volatile uint32_t *base, uint32_t off, uint32_t value)
+{
+    base[off / 4u] = value;
+    __asm__ volatile("dsb sy" ::: "memory");
+}
+
+static volatile uint32_t *mapAsusUsbRegs(uint64_t phys, uint32_t size,
+                                         IODirection direction, IOMemoryMap **outMap)
+{
+    *outMap = nullptr;
+    IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(
+        phys, size, direction);
+    if (!md) return nullptr;
+    IOMemoryMap *mapping = md->createMappingInTask(kernel_task, 0,
+        kIOMapAnywhere | kIOMapInhibitCache);
+    md->release();
+    if (!mapping) return nullptr;
+    *outMap = mapping;
+    return reinterpret_cast<volatile uint32_t *>(mapping->getVirtualAddress());
+}
+
+static bool voteAsusTfRedriverRails()
+{
+    IOMemoryMap *dbMap = nullptr;
+    IOMemoryMap *rscMap = nullptr;
+    volatile uint32_t *dbRegs = mapAsusUsbRegs(
+        kAsusUsbCmdDbPhys, kAsusUsbCmdDbSize, kIODirectionIn, &dbMap);
+    volatile uint32_t *rsc = mapAsusUsbRegs(
+        kAsusUsbRscPhys, kAsusUsbRscSize, kIODirectionInOut, &rscMap);
+    if (!dbRegs || !rsc) {
+        if (rscMap) rscMap->release();
+        if (dbMap) dbMap->release();
+        return false;
+    }
+    uint8_t *db = static_cast<uint8_t *>(IOMalloc(kAsusUsbCmdDbSize));
+    if (!db) {
+        rscMap->release();
+        dbMap->release();
+        return false;
+    }
+    for (uint32_t i = 0; i < kAsusUsbCmdDbSize; i += 4u) {
+        const uint32_t word = asusUsbMmioRead32(dbRegs, i);
+        memcpy(db + i, &word, sizeof(word));
+    }
+
+    const QcomRscLayout layout = qcom_rsc_layout(
+        asusUsbMmioRead32(rsc, 0u));
+    const uint32_t irqBit = 1u << kAsusUsbRscTcs;
+    auto send = [&](uint32_t address, uint32_t value) -> bool {
+        QcomRpmhWrite writes[24]{};
+        const unsigned n = qcom_rpmh_active_request(
+            &layout, kAsusUsbRscTcs, &address, &value, 1u, writes, 24u);
+        if (!n) return false;
+        const uint32_t irqEnable = asusUsbMmioRead32(rsc, kAsusUsbRscTcsOff);
+        if (!(irqEnable & irqBit))
+            asusUsbMmioWrite32(rsc, kAsusUsbRscTcsOff, irqEnable | irqBit);
+        asusUsbMmioWrite32(rsc, kAsusUsbRscTcsOff + layout.irq_clear, irqBit);
+        for (unsigned i = 0; i < n; ++i)
+            asusUsbMmioWrite32(rsc, kAsusUsbRscTcsOff + writes[i].offset,
+                               writes[i].value);
+        bool done = false;
+        for (unsigned i = 0; i < 200u && !done; ++i) {
+            done = (asusUsbMmioRead32(rsc,
+                kAsusUsbRscTcsOff + layout.irq_status) & irqBit) != 0u;
+            if (!done) IODelay(500);
+        }
+        const unsigned m = qcom_rpmh_finish(
+            &layout, kAsusUsbRscTcs, writes, 24u);
+        for (unsigned i = 0; i < m; ++i)
+            asusUsbMmioWrite32(rsc, kAsusUsbRscTcsOff + writes[i].offset,
+                               writes[i].value);
+        return done;
+    };
+    auto vote = [&](const char *name, uint32_t mv) -> bool {
+        QcomRpmhResource res{};
+        if (qcom_cmd_db_find(db, kAsusUsbCmdDbSize, name, &res) != 0 ||
+            !res.address)
+            return false;
+        return send(res.address + 8u, 7u) &&   /* HPM */
+               send(res.address + 0u, mv) &&   /* voltage mV */
+               send(res.address + 4u, 1u);     /* enable */
+    };
+
+    bool ldob4 = false, ldob13 = false;
+    {
+        X1ERpmhLockGuard guard;
+        ldob4  = vote("ldob4", 1800u);   /* vreg_l4b_1p8 */
+        ldob13 = vote("ldob13", 3000u);  /* vreg_l13b_3p0 */
+    }
+    IOFree(db, kAsusUsbCmdDbSize);
+    rscMap->release();
+    dbMap->release();
+    IOLog("[x1e-usb] ASUS TF PTN3222 rails: ldob4=%u (1800mV) ldob13=%u (3000mV)\n",
+          ldob4 ? 1u : 0u, ldob13 ? 1u : 0u);
+    return ldob4 && ldob13;
+}
+
+static bool releaseAsusTfRedriverReset()
+{
+    IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(
+        kAsusTfRedriverTlmmPhys, kAsusTfRedriverTlmmSize, kIODirectionInOut);
+    if (!md) {
+        IOLog("[x1e-usb] ASUS TF PTN3222: TLMM map failed; leaving GPIO7 untouched\n");
+        return false;
+    }
+    IOMemoryMap *mapping = md->createMappingInTask(kernel_task, 0,
+                                                    kIOMapAnywhere | kIOMapInhibitCache);
+    md->release();
+    if (!mapping) {
+        IOLog("[x1e-usb] ASUS TF PTN3222: TLMM map failed; leaving GPIO7 untouched\n");
+        return false;
+    }
+    volatile uint32_t *tlmm =
+        reinterpret_cast<volatile uint32_t *>(mapping->getVirtualAddress());
+    const uint32_t off = kAsusTfRedriverGpio * 0x1000u;
+    // DTS eusb5-reset-n-state: GPIO function (0), pull-up, 2 mA, output.
+    // Keep the same configuration while pulsing active-low reset.
+    const uint32_t oldCfg = tlmm[off / 4u];
+    constexpr uint32_t cfgMask = (7u << 2) | 3u | (7u << 6) | (1u << 9);
+    const uint32_t cfg = (oldCfg & ~cfgMask) | 3u | (1u << 9);
+    tlmm[(off + 4u) / 4u] = 0u; // assert active-low reset
+    tlmm[off / 4u] = cfg;
+    __asm__ volatile("dsb sy" ::: "memory");
+    IOSleep(10);
+    tlmm[(off + 4u) / 4u] = 2u; // release reset and drive physical high
+    __asm__ volatile("dsb sy" ::: "memory");
+    IOSleep(10);
+    const uint32_t cfgAfter = tlmm[off / 4u];
+    const uint32_t ioAfter = tlmm[(off + 4u) / 4u];
+    mapping->release();
+    IOLog("[x1e-usb] ASUS TF PTN3222 reset GPIO7 released: cfg=%#x io=%#x out=%u\n",
+          cfgAfter, ioAfter, (ioAfter >> 1) & 1u);
+    return ((cfgAfter & cfgMask) == (cfg & cfgMask)) &&
+           (ioAfter & 2u) != 0u;
+}
+#endif
 
 static inline uint32_t mmioRead32(volatile uint32_t *base, uint32_t off)
 {
@@ -850,6 +1013,7 @@ private:
         void *refCon = nullptr;
         volatile uint32_t state = 0;
         volatile uint32_t inFlight = 0;
+        volatile uint32_t logCount = 0;
     };
     IrqSlot fIrq[kMaxIrqSources];
     volatile uint32_t fStopping = 0;
@@ -938,7 +1102,12 @@ IOReturn X1EUsbXhciNub::registerInterrupt(int source, OSObject *target, IOInterr
             return kIOReturnNoResources;
         }
     }
-    IOLog("[x1e-usb] %s: interrupt %d registered (MSI 1 ms polled)\n", getName(), source);
+    const uint32_t reopenCount = __atomic_add_fetch(
+        &slot.logCount, 1u, __ATOMIC_RELAXED);
+    if (reopenCount <= 3u || (reopenCount % 100u) == 0u) {
+        IOLog("[x1e-usb] %s: interrupt %d registered (MSI 1 ms polled, reopen=%u)\n",
+              getName(), source, reopenCount);
+    }
     return kIOReturnSuccess;
 }
 
@@ -2043,6 +2212,13 @@ bool X1EUsbManager::start(IOService *provider)
     PE_parse_boot_argn("x1e-usb-diag", &usbDiag, sizeof(usbDiag));
     IOLog("[x1e-usb] X1EUsbManager starting (x1e-usb-host=%u x1e-usb-smmu=%u x1e-usb-diag=%u)\n",
           enableHost, enableSmmu, usbDiag);
+#if X1E_MACHINE_ASUS_VIVOBOOK_S15 && X1E_ASUS_TF_REDRIVER
+    const bool tfRailsReady = voteAsusTfRedriverRails();
+    const bool tfRedriverReady = releaseAsusTfRedriverReset();
+    setProperty("X1EAsusTfRails", tfRailsReady ? "ready" : "failed");
+    setProperty("X1EAsusTfRedriver", tfRedriverReady ? "ready" : "failed");
+    IOLog("[x1e-usb] ASUS TF redriver release %s\n", tfRedriverReady ? "ok" : "FAILED");
+#endif
 
     bool validMask[kControllerCount] = {};
     bool connectedMask[kControllerCount] = {};

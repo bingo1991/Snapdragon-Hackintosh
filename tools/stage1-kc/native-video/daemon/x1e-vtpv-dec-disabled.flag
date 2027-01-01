@@ -1,0 +1,6 @@
+Safety marker installed as /private/var/db/x1e-vtpv-dec-disabled.
+
+While this marker exists, x1e-vt-encoderd does not advertise or open hardware
+decoder sessions.  VideoToolbox can use its software fallback and the stable
+macOS desktop remains usable.  Remove the installed marker only for an
+explicit single-variable VPU session test with persistent event logging enabled.

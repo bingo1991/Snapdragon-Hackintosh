@@ -2157,7 +2157,7 @@ MACOS_COMPONENTS: Tuple[MacComponentSpec, ...] = (
     MacComponentSpec(
         name="bluetool-plist",
         src_rel="tools/stage5-bt/org.x1e.bluetool.plist",
-        dst_rel="Library/LaunchDaemons/org.x1e.bluetool.plist",
+        dst_rel="usr/local/libexec/org.x1e.bluetool.plist",
         is_dir=False,
         mode=0o644,
     ),
@@ -2172,6 +2172,13 @@ MACOS_COMPONENTS: Tuple[MacComponentSpec, ...] = (
         name="bluetool-boot-plist",
         src_rel="tools/stage5-bt/org.x1e.bluetooth-boot.plist",
         dst_rel="Library/LaunchDaemons/org.x1e.bluetooth-boot.plist",
+        is_dir=False,
+        mode=0o644,
+    ),
+    MacComponentSpec(
+        name="bluetooth-debug-prefs",
+        src_rel="tools/stage5-bt/com.apple.MobileBluetooth.debug.plist",
+        dst_rel="Library/Preferences/com.apple.MobileBluetooth.debug.plist",
         is_dir=False,
         mode=0o644,
     ),

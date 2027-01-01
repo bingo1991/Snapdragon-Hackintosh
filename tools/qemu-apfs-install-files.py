@@ -65,19 +65,21 @@ def main():
     ap.add_argument("--image", required=True, type=Path)
     ap.add_argument("--file", action="append", default=[], metavar="HOST=GUEST:MODE")
     ap.add_argument("--move", action="append", default=[], metavar="SRC=DEST")
+    ap.add_argument("--move-optional", action="append", default=[], metavar="SRC=DEST",
+                    help="like --move, but skip when SRC does not exist")
     ap.add_argument("--apfs-module", type=Path, default=APFS_KO)
     ap.add_argument("--kernel", type=Path, default=KERNEL)
     args = ap.parse_args()
 
     mappings = [parse_mapping(spec) for spec in args.file]
     moves = []
-    for spec in args.move:
+    for spec, optional in [(spec, False) for spec in args.move] + [(spec, True) for spec in args.move_optional]:
         src, sep, dst = spec.partition("=")
         if not sep or not src.startswith("/") or not dst.startswith("/") or ".." in PurePosixPath(src).parts or ".." in PurePosixPath(dst).parts:
             raise SystemExit(f"bad --move mapping: {spec!r}")
         if not any(src.startswith(p) for p in ALLOWED_PREFIXES) or not any(dst.startswith(p) for p in ALLOWED_PREFIXES):
             raise SystemExit(f"move path outside allowed macOS data locations: {spec}")
-        moves.append((src, dst))
+        moves.append((src, dst, optional))
     if not mappings and not moves:
         raise SystemExit("give at least one --file or --move mapping")
     if args.image.is_block_device() and os.geteuid() != 0:
@@ -108,7 +110,9 @@ def main():
         initramfs = tmp / "initramfs"
         (initramfs / "bin").mkdir(parents=True)
         payload.mkdir()
-        (initramfs / "moves").write_text("\n".join(f"{s}|{d}" for s, d in moves) + ("\n" if moves else ""))
+        (initramfs / "moves").write_text(
+            "\n".join(f"{s}|{d}|{1 if opt else 0}" for s, d, opt in moves) + ("\n" if moves else "")
+        )
         manifest_lines = []
         expected = {}
         total = 0
@@ -137,9 +141,13 @@ mount -t ext4 /dev/vda /payload || { echo "X1E_FILE_INSTALL: payload mount faile
 insmod /apfs.ko || { echo "X1E_FILE_INSTALL: insmod failed"; poweroff -f; }
 mount -t apfs -o readwrite,vol=1 /dev/vdb /apfs || { echo "X1E_FILE_INSTALL: APFS mount failed"; poweroff -f; }
 
-while IFS='|' read -r src dst; do
+while IFS='|' read -r src dst opt; do
   [ -n "$src" ] || continue
   if [ ! -e "/apfs$src" ]; then
+    if [ "$opt" = "1" ]; then
+      echo "X1E_FILE_INSTALL: skipped optional move $src"
+      continue
+    fi
     echo "X1E_FILE_INSTALL: missing move source $src"
     poweroff -f
   fi

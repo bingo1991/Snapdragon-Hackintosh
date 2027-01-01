@@ -67,7 +67,7 @@ Legend: **measured** = verified on ASUS hardware; **built/simulated** = compiled
 | Oryon CPU, 12 cores in 3 clusters | Measured | Reaches macOS user space and WindowServer |
 | Adreno X1-85 native GPU boot | Measured | Default entry 1 reaches the desktop with graphics acceleration |
 | 32 GB memory | Measured | System Information reports 32 GB |
-| 2880×1620 OLED and display modes | Measured | Physical 2880×1620@120 panel; default 1440×810 exact 2× HiDPI (2880×1620 backing, 120 Hz), plus native 2880×1620 1×; non-integer 1600×900 and other non-native modes were removed |
+| 2880×1620 OLED and display modes | Measured | Physical 2880×1620@120 panel; default 1440×810 exact 2× HiDPI (2880×1620 backing), plus 1600×900 (3200×1800 backing) and native 2880×1620 1×; 1920×1080, 2048×1152, and 2304×1296 are not exposed |
 | Visible device/CPU branding | Measured | The About This Mac title and System Information Chip field show ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100; the compatibility model is the notch-free MacBookPro17,1 |
 | Keyboard and basic pointer input | Measured | GENI I²C streaming fix makes the ASUS 0B05:4543 keyboard and pointer usable; touchpad gestures, Fn brightness/volume keys and keyboard backlight were manually verified normal (2026-12-21) |
 | Internal NVMe APFS/iSC boot | Measured | p19 root and p20 iSC/log ring; p1–p18 untouched |
@@ -81,7 +81,8 @@ Legend: **measured** = verified on ASUS hardware; **built/simulated** = compiled
 | Privacy, Location and Screen Recording settings | Measured | After removing the erroneous `/usr/libexec/dasd` deny-entry, Privacy & Security opens directly and its permission panes can be managed |
 | WorkBuddy, Weather and other apps | Needs regression | Photos and wallpaper now pass; remaining third-party/system apps need individual checks |
 | Bluetooth (WCN7850) | Measured | With `x1e-bluetool` installed instead of stock `BlueTool`, the controller reports `State: On` with a valid address, `bluetoothd` opens `/dev/cu.BLTH`, and BLE/Classic discovery finds nearby devices |
-| Sleep/wake, external displays | Pending | Outside the currently confirmed main path |
+| Sleep/wake (s2idle) | Verified | Lid and timer wake measured on 2026-12-22 (`count=35 aborts=0`); external USB/DP wake pending |
+| External display (USB-C DP) | Pending | Output unstable/incomplete; not yet stable |
 | Apple Account / App Store sign-in | Measured | The signed local MobileActivation bridge (`x1e-absentd`) is in the default build; interactive Apple Account sign-in succeeded and Find My Mac was enabled locally on ASUS (2026-12-22). The bridge remains local-only, not a SEP bypass; App Store sign-in was also verified; SEP/OIC-backed attestation remains limited and possible App Store display/UI anomalies remain to investigate; iOS/iPadOS app launch remains limited by upstream FairPlay `-42004` (#19) |
 | USB4 / Thunderbolt, new upstream Metal frontend | USB4 unvalidated; Metal rebuilt and WindowServer-verified on ASUS | Upstream `c0d3d98` source is merged (optional `X1E_USB4=1`, default off); the ASUS GPU bundle was rebuilt from merged NativeMetal/Mesa sources with the AIR compiler pool, pack cache, dynamic threadgroup and A740 blit/UCHE changes (Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`) and loaded by WindowServer on `26B8125`; logged-in Photos/UI and benchmark validation remain pending |
 

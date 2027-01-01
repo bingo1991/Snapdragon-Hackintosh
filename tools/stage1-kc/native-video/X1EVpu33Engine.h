@@ -21,6 +21,7 @@
 #include "../X1EMachineDefs.h"
 
 #include <IOKit/IOBufferMemoryDescriptor.h>
+#include <libkern/OSDebug.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/IOLocks.h>
 #include <IOKit/IOMemoryDescriptor.h>
@@ -32,9 +33,12 @@
 #include "../native-display/QcomRpmh.h"
 #include "../native-display/QcomScm.h"
 #include "../native-display/X1EPlatformShared.h"
+#include "X1EDecSlots.h"
 #include "X1EVpu33Hfi.h"
 
 extern "C" {
+IOReturn armcpu_spi_attach(uint32_t intid, bool edge, void (*handler)(void *), void *context, uint32_t *readback, uint64_t *router);
+IOReturn armcpu_spi_set_enabled(uint32_t intid, bool enabled);
 int  x1e_adsp_fw_open(const char *path, void **handle, uint64_t *size);
 int  x1e_adsp_fw_read(void *handle, uint64_t offset, void *to, size_t length);
 void x1e_adsp_fw_close(void *handle);
@@ -96,21 +100,18 @@ static constexpr uint32_t kPllTestCtlU1  = 0x34u;
 static constexpr uint32_t kPllTestCtlU2  = 0x38u;
 
 static constexpr uint32_t kMaxSessions    = 4u;
-static constexpr uint32_t kMaxDecSessions = 2u;
 static constexpr uint32_t kNumL2Tables    = 3u;     /* L1[1], L1[2], L1[3] */
 static constexpr uint32_t kMaxL3Tables    = 1280u;  /* [0x40000000..0xE0000000) = 2560 MiB / 2 MiB */
 static constexpr uint32_t kNonPixSlotBase = 0x81000000u; /* [0x80000000..0x80400000) UC region */
 static constexpr uint32_t kNonPixSlotSpan = 0x06000000u; /* 96 MiB x 4 = 384 MiB (covers 4K AVC 84 MiB & HEVC 70 MiB) */
 static constexpr uint32_t kPixSlotBase    = 0x99000000u; /* [0x99000000..0xAA000000) 4x68 MiB pixel slots (covers 4K 60 MiB) */
 static constexpr uint32_t kPixSlotSpan    = 0x04400000u; /* 68 MiB per encoder slot */
-static constexpr uint32_t kDecSlotBase[kMaxDecSessions] = { 0x40000000u, 0xAA000000u };
-static constexpr uint32_t kDecSlotEnd[kMaxDecSessions]  = { 0x7E000000u, 0xE0000000u }; /* 992 MiB + 864 MiB */
 static_assert(X1E_VPU33_IOVA_WIN_BASE == 0x40000000u && X1E_VPU33_IOVA_WIN_END == 0xE0000000u);
-static_assert(kDecSlotEnd[0] <= X1E_VPU33_UC_IOVA_BASE);
+static_assert(kDecWinBase[0] >= X1E_VPU33_IOVA_WIN_BASE && kDecWinEnd[0] <= X1E_VPU33_UC_IOVA_BASE);
 static_assert(X1E_VPU33_UC_IOVA_BASE + X1E_HFI_UC_REGION_BYTES <= kNonPixSlotBase);
 static_assert(kNonPixSlotBase + kMaxSessions * kNonPixSlotSpan <= kPixSlotBase);
-static_assert(kPixSlotBase + kMaxSessions * kPixSlotSpan <= kDecSlotBase[1]);
-static_assert(kDecSlotEnd[1] <= X1E_VPU33_IOVA_WIN_END);
+static_assert(kPixSlotBase + kMaxSessions * kPixSlotSpan <= kDecWinBase[1]);
+static_assert(kDecWinEnd[1] <= X1E_VPU33_IOVA_WIN_END);
 
 struct MmioWin {
     IOMemoryMap      *map  = nullptr;
@@ -237,6 +238,14 @@ struct EngineState {
     volatile uint32_t sysErrCode = 0u;
     uint32_t          resetCount = 0u;
     uint32_t          consecResetFail = 0u;
+    uint64_t          resetTriedSec = 0u;
+    /* Power-off for a system sleep: control and telemetry (0 = stays on) */
+    volatile uint32_t sleepMode     = 0u;
+    volatile uint32_t sleeping      = 0u;
+    volatile uint64_t sleepOffOk    = 0u;
+    volatile uint64_t sleepSkipBusy = 0u;
+    volatile uint64_t sleepFail     = 0u;
+    volatile uint64_t lastSleepMs   = 0u;
     uint8_t           sampleHdr[24] = {};
     char              fwVersion[96] = {};
     char              detail[192]   = {};
@@ -248,6 +257,8 @@ struct EngineState {
     bool     ctrlInited = false;
     bool     fwBooted  = false;
     bool     sysReady  = false;
+    bool     systemSuspended = false;
+    bool     idleOff = false; /* suspended for lack of sessions, the next open powers it up again */
     uint32_t hdrId     = 1u;
     uint32_t pktId     = 1u;
     uint32_t nextSid   = 0x100u;
@@ -279,7 +290,8 @@ struct EngineState {
     EncSession sess[kMaxSessions]{};
 
     /* Per-session HFI RX mailboxes (prevents dropping packets across concurrent enc/dec) */
-    static constexpr uint32_t kMaxMailboxes = 8u;
+    static constexpr uint32_t kMaxMailboxes = 12u;
+    static_assert(kMaxMailboxes >= kMaxSessions + kMaxDecSessions);
     static constexpr uint32_t kMboxCap      = 24u;
     struct HfiMailbox {
         bool     inUse = false;
@@ -314,6 +326,16 @@ static inline EngineState *vpuState()
 }
 
 #define gVpu (*x1e_vpu33::vpuState())
+
+/* Whether the firmware's messages raise an interrupt here. Otherwise the wrapper keeps them masked, and waits poll. */
+static bool gVpuIrqOn, gVpuIrqTried;
+
+static uint32_t maskIntrLocked()
+{
+    const uint32_t both = X1E_VPU_INTR_A2H | X1E_VPU_INTR_A2HWD, raw = gVpu.vpu.rd32(X1E_VPU_INTR_MASK);
+    gVpu.vpu.wr32(X1E_VPU_INTR_MASK, gVpuIrqOn ? raw & ~both : raw | both);
+    return raw;
+}
 
 static inline void vpuSyncBwFloor(bool &flag, bool want)
 {
@@ -500,7 +522,6 @@ static bool voteRpmhVideoRails(bool enable)
         IOLog("[x1e-vpu33] rpmh skip unvote: shared mxc/mmcx/MM1 rails kept alive for MDSS\n");
         return true;
     }
-    X1ERpmhLockGuard rpmhGuard;     /* TCS 1 is shared with the display, ADSP, CDSP and camera votes */
     MmioWin dbW{};
     if (!dbW.open(kCmdDbPhys, kCmdDbSize, kIOMapInhibitCache)) {
         snprintf(gVpu.detail, sizeof(gVpu.detail), "rpmh: cmd-db map failed");
@@ -543,6 +564,9 @@ static bool voteRpmhVideoRails(bool enable)
         return false;
     }
 
+    // CDSP uses the same APPS RSC TCS. Serialize the vote and publication
+    // of the floor so a simultaneous handover cannot drop the video rail.
+    X1ERpmhLockGuard rpmhGuard;
     constexpr unsigned kTcs = 1u;
     const QcomRscLayout layout = qcom_rsc_layout(rscW.rd32(0x00u));
 
@@ -554,6 +578,8 @@ static bool voteRpmhVideoRails(bool enable)
     if (hasMmcx) { addrs[cnt] = mmcx.address; vals[cnt] = enable ? mmcxIdx : 0u; ++cnt; }
     if (cnt > 0u) {
         railDone = sendRpmhActiveBatch(rscW, layout, kTcs, addrs, vals, cnt);
+        if (railDone && hasMxc && rpmhGuard.locked)
+            rpmhGuard.shared->vpuMxcFloor = mxcIdx;
     }
 
     /* BCM MM1 TCS vote: commit (bit 30) | valid (bit 29) | x=16 (bits 27:14) | y=0x41 (BIT(0) enable_mask + BW) */
@@ -839,6 +865,8 @@ static bool bringUpClocksAndPower(uint32_t pllHz)
                                 (gVpu.vcc.rd32(kVccPll0 + kPllMode) & 1u) != 0u &&
                                 (gVpu.vcc.rd32(kVccPll0 + kPllMode) & (1u << 31)) != 0u);
     if (!alreadyLocked) {
+        // The PLL takes a new divider when it leaves reset. Stopped alone, it goes on with the last one.
+        gVpu.vcc.upd32(kVccPll0 + kPllMode, (1u << 2), 0u);
         const uint32_t calLVal = lVal | (0x44u << 16) | (0x44u << 24);
         gVpu.vcc.wr32(kVccPll0 + kPllLVal,      calLVal);
         gVpu.vcc.wr32(kVccPll0 + kPllAlpha,     alpha);
@@ -941,8 +969,7 @@ static bool bringUpClocksAndPower(uint32_t pllHz)
     gVpu.vcc.upd32(kVccMvs0Cbcr, (1u << 1), (1u << 1)); /* HW_CTL (videocc-sm8550 video_cc_mvs0_clk hwcg bit 1) */
     (void)enableBranch(gVpu.vcc, kVccMvs0ShiftCbcr, true);
     /* Only mask A2H + A2HWD bits (preserve other wrapper bits instead of writing 0xFFFFFFFF) */
-    const uint32_t rawMask = gVpu.vpu.rd32(X1E_VPU_INTR_MASK);
-    gVpu.vpu.wr32(X1E_VPU_INTR_MASK, rawMask | X1E_VPU_INTR_A2H | X1E_VPU_INTR_A2HWD);
+    const uint32_t rawMask = maskIntrLocked();
     gVpu.vpu.wr32(X1E_VPU_CORE_CLK_CFG, 0u); /* CORE_CLK_RUN (preset before PAS auth) */
 
     gVpu.clocksUp = true;
@@ -1160,6 +1187,31 @@ static bool smmuMapPage(uint32_t iova, uint64_t pa)
     return true;
 }
 
+/* Clean touched L3/L2 pages and flush SMMU TLB */
+static void smmuPublish(uint32_t iovaBase, uint32_t bytes)
+{
+    const uint32_t l2Start = (iovaBase - X1E_VPU33_IOVA_WIN_BASE) >> 21;
+    const uint32_t l2End   = ((iovaBase + bytes - 1u) - X1E_VPU33_IOVA_WIN_BASE) >> 21;
+    for (uint32_t idx = l2Start; idx <= l2End && idx < kMaxL3Tables; ++idx) {
+        if (gVpu.l3Va[idx]) cacheCleanRange(gVpu.l3Va[idx], 4096u);
+    }
+    const uint32_t tStart = l2Start / 512u;
+    const uint32_t tEnd   = l2End / 512u;
+    for (uint32_t t = tStart; t <= tEnd && t < kNumL2Tables; ++t) {
+        if (gVpu.l2Va[t]) cacheCleanRange(gVpu.l2Va[t], 4096u);
+    }
+    smmuTlbiCb();
+}
+
+static void smmuUnmap(uint32_t iovaBase, uint32_t bytes)
+{
+    for (uint32_t off = 0; off < bytes; off += 4096u) {
+        const uint32_t rel = iovaBase + off - X1E_VPU33_IOVA_WIN_BASE;
+        if ((rel >> 21) < kMaxL3Tables && gVpu.l3Va[rel >> 21]) gVpu.l3Va[rel >> 21][(rel >> 12) & 0x1FFu] = 0u;
+    }
+    smmuPublish(iovaBase, bytes);
+}
+
 static bool allocAndMapDma(DmaBuf &buf, uint32_t iovaBase, uint32_t bytes)
 {
     buf.release();
@@ -1209,19 +1261,7 @@ static bool allocAndMapDma(DmaBuf &buf, uint32_t iovaBase, uint32_t bytes)
         }
     }
 
-    /* Clean touched L3/L2 pages and flush SMMU TLB */
-    const uint32_t l2Start = (iovaBase - X1E_VPU33_IOVA_WIN_BASE) >> 21;
-    const uint32_t l2End   = ((iovaBase + bytes - 1u) - X1E_VPU33_IOVA_WIN_BASE) >> 21;
-    for (uint32_t idx = l2Start; idx <= l2End && idx < kMaxL3Tables; ++idx) {
-        if (gVpu.l3Va[idx]) cacheCleanRange(gVpu.l3Va[idx], 4096u);
-    }
-    const uint32_t tStart = l2Start / 512u;
-    const uint32_t tEnd   = l2End / 512u;
-    for (uint32_t t = tStart; t <= tEnd && t < kNumL2Tables; ++t) {
-        if (gVpu.l2Va[t]) cacheCleanRange(gVpu.l2Va[t], 4096u);
-    }
-    smmuTlbiCb();
-
+    smmuPublish(iovaBase, bytes);
     buf.iova  = iovaBase;
     buf.bytes = bytes;
     IOLog("[x1e-vpu33] mapDMA iova=%#x sz=%#x segs=%u pa=[%#llx..%#llx]\n",
@@ -1232,9 +1272,32 @@ static bool allocAndMapDma(DmaBuf &buf, uint32_t iovaBase, uint32_t bytes)
 /* =========================================================================
  * 3. Firmware MDT load + PAS 9 + MP_VIDEO_VAR + VPU33 Boot & SYS_INIT
  * ========================================================================= */
-static int loadAndAuthFirmwareLocked()
+/* The parsed headers take almost 4 KiB, a quarter of a kernel stack, and a file that is not in the cache yet needs most of the rest. */
+struct HeapMdtImage {
+    QcomMdtImage *image = static_cast<QcomMdtImage *>(IOMallocZero(sizeof(QcomMdtImage)));
+    HeapMdtImage() = default;
+    HeapMdtImage(const HeapMdtImage &) = delete;
+    HeapMdtImage &operator=(const HeapMdtImage &) = delete;
+    ~HeapMdtImage() { if (image) IOFree(image, sizeof(QcomMdtImage)); }
+};
+constexpr vm_offset_t kFileStackBytes = 9u * 1024u; /* below this a read from the disk may run over the end of the stack */
+
+__attribute__((noinline)) static int loadAndAuthFirmwareLocked()
 {
     if (gVpu.fwAuthed) return 0;
+
+    const vm_offset_t stackLeft = OSKernelStackRemaining();
+    IOLog("[x1e-vpu33] loading the firmware, %lu bytes of stack left\n", static_cast<unsigned long>(stackLeft));
+    if (stackLeft < kFileStackBytes) {
+        setFail(10, -12, "not enough kernel stack to read the firmware");
+        return -12;
+    }
+    HeapMdtImage headers;
+    if (!headers.image) {
+        setFail(10, -12, "no memory for the firmware headers");
+        return -12;
+    }
+    QcomMdtImage &mdt = *headers.image;
 
     void *file = nullptr;
     uint64_t fsz = 0;
@@ -1244,7 +1307,6 @@ static int loadAndAuthFirmwareLocked()
         return -2;
     }
 
-    QcomMdtImage mdt{};
     rc = qcom_mdt_parse(&mdt, fsz, fwReadAdapter, file);
     if (rc != 0) {
         x1e_adsp_fw_close(file);
@@ -1436,8 +1498,7 @@ static int dumpPreCtrlInitLocked()
         if (rc != 0) return rc;
     }
 
-    const uint32_t rawMask = gVpu.vpu.rd32(X1E_VPU_INTR_MASK);
-    gVpu.vpu.wr32(X1E_VPU_INTR_MASK, rawMask | X1E_VPU_INTR_A2H | X1E_VPU_INTR_A2HWD);
+    (void)maskIntrLocked();
     gVpu.vpu.wr32(X1E_VPU_CORE_CLK_CFG, 0u); /* CORE_CLK_RUN */
 
     gVpu.vpu.wr32(X1E_VPU_UC_REGION_ADDR, gVpu.qctx.base_iova);
@@ -1481,9 +1542,8 @@ static int triggerCtrlInitLocked()
         if (rc != 0) return rc;
     }
 
-    /* Only mask A2H + A2HWD bits in polling mode (preserve remaining wrapper bits) */
-    const uint32_t rawMask = gVpu.vpu.rd32(X1E_VPU_INTR_MASK);
-    gVpu.vpu.wr32(X1E_VPU_INTR_MASK, rawMask | X1E_VPU_INTR_A2H | X1E_VPU_INTR_A2HWD);
+    /* Preserve remaining wrapper bits */
+    (void)maskIntrLocked();
     gVpu.vpu.wr32(X1E_VPU_CORE_CLK_CFG, 0u); /* CORE_CLK_RUN */
 
     gVpu.vpu.wr32(X1E_VPU_UC_REGION_ADDR, gVpu.qctx.base_iova);
@@ -1617,6 +1677,52 @@ static void mboxUnregisterLocked(uint32_t sid)
     }
 }
 
+/* GIC SPI 174. The firmware raises it for each message, as rx_req in the queue header asks. The handler leaves the block
+ * alone, which may be without power once the lock is free: it masks the line and wakes whoever waits, and the next wait
+ * unmasks it. The line drops when dispatchHfiOnceLocked() clears A2H. */
+static constexpr uint32_t kVpuIntid = 32u + 174u;
+static uint8_t gVpuEvent;
+static volatile uint32_t gVpuIrqs;
+
+static void vpuIrq(void *)
+{
+    (void)armcpu_spi_set_enabled(kVpuIntid, false);
+    __atomic_add_fetch(&gVpuIrqs, 1u, __ATOMIC_RELAXED);
+    thread_wakeup(reinterpret_cast<event_t>(&gVpuEvent));
+}
+
+static bool messageIrqLocked()
+{
+    if (!gVpuIrqTried) {
+        gVpuIrqTried = true;
+        uint32_t readback = 0;
+        uint64_t router = 0;
+        const IOReturn rc = armcpu_spi_attach(kVpuIntid, false, vpuIrq, nullptr, &readback, &router);
+        gVpuIrqOn = rc == kIOReturnSuccess;
+        maskIntrLocked();
+        IOLog("[x1e-vpu33] message interrupt %s rc=%#x\n", gVpuIrqOn ? "on" : "not available, polling", rc);
+    }
+    return gVpuIrqOn;
+}
+
+/* A system sleep switches the block off with its sessions open. Whoever needs it meanwhile waits for the wake-up. */
+static void lockEngine()
+{
+    IOLockLock(gVpu.lock);
+    while (gVpu.systemSuspended && !gVpu.idleOff) IOLockSleep(gVpu.lock, &gVpu.systemSuspended, THREAD_UNINT);
+}
+
+/* Gives up the lock until a message may have come, or until the deadline. The wait is armed before the line is, so an
+ * interrupt in between is not lost. */
+static void waitMessageLocked(uint64_t until)
+{
+    assert_wait_deadline(reinterpret_cast<event_t>(&gVpuEvent), THREAD_UNINT, until);
+    if (gVpuIrqOn) (void)armcpu_spi_set_enabled(kVpuIntid, true);
+    IOLockUnlock(gVpu.lock);
+    thread_block(THREAD_CONTINUE_NULL);
+    lockEngine();
+}
+
 static void mboxPushLocked(EngineState::HfiMailbox &mb, const uint8_t *raw, uint32_t len)
 {
     if (!mb.ring || len == 0u || len > X1E_HFI_MAX_PKT_BYTES) return;
@@ -1701,6 +1807,7 @@ static int dispatchHfiOnceLocked()
 
         if (auto *mb = mboxFindOrAllocLocked(hdr.session_id, hdr.session_id == 0u)) {
             mboxPushLocked(*mb, raw, len);
+            if (gVpuIrqOn) thread_wakeup(reinterpret_cast<event_t>(&gVpuEvent)); /* it may be another session's */
         } else {
             IOLog("[x1e-vpu33] orphan HFI msg sid=%#x len=%u\n", hdr.session_id, len);
         }
@@ -1720,11 +1827,10 @@ static int drainHfiMsgToMailboxesLocked()
 
 /* 针对 targetSid 取出一条原始消息（先读该 sid 邮箱，空时拉取并路由硬件队列）。
  * 返回：>0 表示消息长度，0 表示超时无消息，<0 表示错误。 */
-static int mboxPopRawLocked(uint32_t targetSid, uint8_t *outRaw, uint32_t cap, uint32_t timeoutMs)
+static int mboxPopRawUntilLocked(uint32_t targetSid, uint8_t *outRaw, uint32_t cap, uint64_t deadline)
 {
     if (!outRaw || cap < X1E_HFI_MAX_PKT_BYTES) return -22;
     mboxRegisterLocked(targetSid);
-    const uint64_t deadline = nowUs() + static_cast<uint64_t>(timeoutMs) * 1000ULL;
     for (;;) {
         auto *mb = mboxFindOrAllocLocked(targetSid, false);
         if (mb && mb->count > 0u) {
@@ -1740,9 +1846,15 @@ static int mboxPopRawLocked(uint32_t targetSid, uint8_t *outRaw, uint32_t cap, u
         if (dr < 0) return dr;
         if (dr > 0) continue;
 
-        if (timeoutMs == 0u || nowUs() >= deadline) return 0;
+        if (!deadline || nowUs() >= deadline) return 0;
         IODelay(25);
     }
+}
+
+static int mboxPopRawLocked(uint32_t targetSid, uint8_t *outRaw, uint32_t cap, uint32_t timeoutMs)
+{
+    const uint64_t deadline = timeoutMs ? nowUs() + uint64_t(timeoutMs) * 1000ULL : 0;
+    return mboxPopRawUntilLocked(targetSid, outRaw, cap, deadline);
 }
 
 static int pollMsgQueueLocked(X1EHfiParsedMsg &out, uint32_t targetSid, uint32_t timeoutMs)
@@ -1844,8 +1956,19 @@ static int enableSwOnAndSysInitLocked()
     return rc;
 }
 
+/* X1EVpuPower.h, all under gVpu.lock. powerUpAgainLocked() returns 0 once the block is up again. */
+static volatile uint32_t gVideoIdleMs = 3000u; /* 0 keeps the block on after the last session */
+static int powerUpAgainLocked();
+static void noteIdleLocked();
+
+static bool stillSuspendedLocked()
+{
+    return gVpu.systemSuspended && !(gVpu.idleOff && powerUpAgainLocked() == 0);
+}
+
 static int ensureReadyLocked()
 {
+    if (stillSuspendedLocked()) return -16;
     if (gVpu.sysReady) return 0;
     if (!bringUpClocksWithFallback()) {
         setFail(5, -5, "clocks/GDSCs bring-up failed");
@@ -1969,6 +2092,19 @@ static void dumpHfiDiagLocked(const char *tag)
 
 static int resetVpuHardwareLocked(bool force);
 
+/* Reset the engine after an error before the next session. Once three resets in a row have failed, try again every 30 s
+ * only: until then players decode in software. It used to stay that way until the next boot. */
+static int clearErrorLocked()
+{
+    if (gVpu.sysErrCode == 0u) return 0;
+    uint64_t ns = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &ns);
+    const uint64_t now = ns / 1000000000ULL;
+    if (gVpu.consecResetFail >= 3u && now - gVpu.resetTriedSec < 30u) return -5;
+    gVpu.resetTriedSec = now;
+    return resetVpuHardwareLocked(false) == 0 ? 0 : -5;
+}
+
 static int openSessionLocked(uint32_t width, uint32_t height, uint32_t fps,
                              uint32_t bitrate, uint32_t qpInit, uint32_t qpMin,
                              uint32_t qpMax, uint32_t gopFrames, bool isHevc,
@@ -1978,10 +2114,7 @@ static int openSessionLocked(uint32_t width, uint32_t height, uint32_t fps,
         ((width | height) & 1u)) return -22;
     int rc = ensureReadyLocked();
     if (rc != 0) return rc;
-    if (gVpu.sysErrCode != 0u) {
-        if (gVpu.consecResetFail >= 3u || resetVpuHardwareLocked(false) != 0)
-            return -5;
-    }
+    if (clearErrorLocked() != 0) return -5;
 
     uint32_t slot = kMaxSessions;
     for (uint32_t i = 0; i < kMaxSessions; ++i) {
@@ -2396,12 +2529,20 @@ static int encodeFrameLocked(uint32_t slot, const uint8_t *ySrc, uint32_t yStrid
 /* =========================================================================
  * 5. Read-only Probe (ctrl=1), Boot (ctrl=2), and 3840x544 Self-Test (ctrl=3)
  * ========================================================================= */
-static int runReadOnlyProbeLocked()
+__attribute__((noinline)) static int runReadOnlyProbeLocked()
 {
+    // This is a preflight probe. Once SYS_INIT has completed, ensureReadyLocked()
+    // returns immediately and cannot restore a stage overwritten by this probe.
+    if (gVpu.sysReady) return 0;
     void *file = nullptr;
     uint64_t fsz = 0;
     int frc = x1e_adsp_fw_open(kDefaultFwPath, &file, &fsz);
-    QcomMdtImage mdt{};
+    HeapMdtImage headers;
+    if (!headers.image) {
+        if (file) x1e_adsp_fw_close(file);
+        return -12;
+    }
+    QcomMdtImage &mdt = *headers.image;
     int mrc = (frc == 0 && file) ? qcom_mdt_parse(&mdt, fsz, fwReadAdapter, file) : -2;
     if (file) x1e_adsp_fw_close(file);
 
@@ -2563,18 +2704,9 @@ static inline void initLock()
 
 namespace x1e_vpu33 {
 
-static int resetVpuHardwareLocked(bool force)
+/* Forgets every session. Their owners get an error with the next call. */
+static void dropSessionsLocked()
 {
-    if (!force) {
-        for (uint32_t i = 0; i < kMaxSessions; ++i) {
-            if (gVpu.sess[i].active) return -16; /* EBUSY */
-        }
-        for (uint32_t i = 0; i < kMaxDecSessions; ++i) {
-            if (gDecSess[i] && gDecSess[i]->active && gDecSess[i]->stage != DecStage::Faulted)
-                return -16;
-        }
-    }
-
     for (uint32_t i = 0; i < kMaxSessions; ++i) {
         EncSession &es = gVpu.sess[i];
         vpuSyncBwFloor(es.bwVoted, false);
@@ -2599,6 +2731,21 @@ static int resetVpuHardwareLocked(bool force)
         gVpu.mboxes[i].tail  = 0u;
         gVpu.mboxes[i].count = 0u;
     }
+}
+
+static int resetVpuHardwareLocked(bool force)
+{
+    if (!force) {
+        for (uint32_t i = 0; i < kMaxSessions; ++i) {
+            if (gVpu.sess[i].active) return -16; /* EBUSY */
+        }
+        for (uint32_t i = 0; i < kMaxDecSessions; ++i) {
+            if (gDecSess[i] && gDecSess[i]->active && gDecSess[i]->stage != DecStage::Faulted)
+                return -16;
+        }
+    }
+
+    dropSessionsLocked();
 
     uint32_t mvs0cGdsc = 0u, mvs0Gdsc = 0u;
     const bool collapsedOk = powerOffVpuLocked(&mvs0cGdsc, &mvs0Gdsc);
@@ -2651,6 +2798,92 @@ static int resetVpuHardwareLocked(bool force)
     return rc;
 }
 
+/* 系统深睡彻底断电 VPU：折断 MVS0/MVS0C GDSC、停 481MHz PLL0 并执行 PAS_SHUTDOWN(9)，醒后按需拉起 */
+static int powerDownForSleepLocked(bool force)
+{
+    if (!gVpu.clocksUp && !gVpu.fwAuthed && !gVpu.sysReady) {
+        return 0;
+    }
+    if (!force) {
+        for (uint32_t i = 0; i < kMaxSessions; ++i) {
+            if (gVpu.sess[i].active) {
+                __atomic_add_fetch(&gVpu.sleepSkipBusy, 1ULL, __ATOMIC_RELAXED);
+                IOLog("[x1e-vpu33] sleep power-off skipped: active enc session %u\n", i);
+                return -16;
+            }
+        }
+        for (uint32_t i = 0; i < kMaxDecSessions; ++i) {
+            if (gDecSess[i] && gDecSess[i]->active && gDecSess[i]->stage != DecStage::Faulted) {
+                __atomic_add_fetch(&gVpu.sleepSkipBusy, 1ULL, __ATOMIC_RELAXED);
+                IOLog("[x1e-vpu33] sleep power-off skipped: active dec session %u (stage=%d)\n",
+                      i, static_cast<int>(gDecSess[i]->stage));
+                return -16;
+            }
+        }
+    }
+
+    const uint64_t t0Us = nowUs();
+    for (uint32_t i = 0; i < EngineState::kMaxMailboxes; ++i) {
+        gVpu.mboxes[i].inUse = false;
+        gVpu.mboxes[i].sid   = 0u;
+        gVpu.mboxes[i].head  = 0u;
+        gVpu.mboxes[i].tail  = 0u;
+        gVpu.mboxes[i].count = 0u;
+    }
+
+    uint32_t mvs0cGdsc = 0u, mvs0Gdsc = 0u;
+    const bool collapsedOk = powerOffVpuLocked(&mvs0cGdsc, &mvs0Gdsc);
+    IODelay(1000);
+
+    if (gVpu.fwAuthed) {
+        if (!collapsedOk) {
+            __atomic_add_fetch(&gVpu.sleepFail, 1ULL, __ATOMIC_RELAXED);
+            IOLog("[x1e-vpu33] sleep power-off ABORT PAS_SHUTDOWN: GDSCs not collapsed mvs0c=%#x mvs0=%#x\n",
+                  mvs0cGdsc, mvs0Gdsc);
+            return -5;
+        }
+        ScmResult rShut = scmCall4(QCOM_SCM_SVC_PIL, QCOM_SCM_PAS_SHUTDOWN,
+                                   qcom_scm_args(1, QCOM_SCM_VAL, 0, 0),
+                                   X1E_VPU33_PAS_ID, 0, 0, 0);
+        IOLog("[x1e-vpu33] sleep PAS_SHUTDOWN(9) x0=%lld x1=%#llx\n",
+              (long long)rShut.x0, (unsigned long long)rShut.x1);
+        IODelay(2000);
+        if (rShut.x0 != 0) {
+            __atomic_add_fetch(&gVpu.sleepFail, 1ULL, __ATOMIC_RELAXED);
+            return -5;
+        }
+    }
+
+    gVpu.clocksUp   = false;
+    gVpu.fwAuthed   = false;
+    gVpu.ctrlInited = false;
+    gVpu.fwBooted   = false;
+    gVpu.sysReady   = false;
+    gVpu.stage      = 0;
+    gVpu.mvs0Mhz    = 0u;
+    gVpu.ctrlStatus = 0u;
+    gVpu.sysErrCode = 0u;
+    snprintf(gVpu.detail, sizeof(gVpu.detail), "SLEEP_OFF mvs0c=%#x mvs0=%#x", mvs0cGdsc, mvs0Gdsc);
+
+    if (gVpu.ucMapped) {
+        x1e_hfi_queues_init(&gVpu.qctx);
+        cacheCleanRange(gVpu.queueBuf.va, X1E_HFI_UC_REGION_BYTES);
+    }
+
+    const uint64_t dtMs = (nowUs() - t0Us) / 1000ULL;
+    __atomic_store_n(&gVpu.lastSleepMs, dtMs, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&gVpu.sleepOffOk, 1ULL, __ATOMIC_RELAXED);
+    IOLog("[x1e-vpu33] sleep power-off OK in %llu ms (mvs0c=%#x mvs0=%#x)\n",
+          static_cast<unsigned long long>(dtMs), mvs0cGdsc, mvs0Gdsc);
+    return 0;
+}
+
+} /* namespace x1e_vpu33 */
+
+#include "X1EVpuPower.h"
+
+namespace x1e_vpu33 {
+
 /* =========================================================================
  * Public APIs (called from X1EGopDisplay sysctls & X1EVideoParavirt host UC)
  * ========================================================================= */
@@ -2660,7 +2893,9 @@ static inline int handleSysctlCtrl(int32_t cmd)
     initLock();
     IOLockLock(gVpu.lock);
     int rc = 0;
-    if (cmd == 1) {
+    if (cmd ? stillSuspendedLocked() : gVpu.systemSuspended) {
+        rc = -16;
+    } else if (cmd == 1) {
         rc = runReadOnlyProbeLocked();
     } else if (cmd == 10) {
         rc = voteRpmhVideoRails(true) ? 0 : -5;
@@ -2711,6 +2946,8 @@ static inline int handleSysctlCtrl(int32_t cmd)
         rc = ensureReadyLocked();
         if (rc == 0) rc = runDecSelfTestLocked(false);
         if (rc == 0) rc = runDecSelfTestLocked(true);
+    } else if (cmd == 98) {
+        rc = powerDownForSleepLocked(false);
     } else if (cmd == 99) {
         rc = resetVpuHardwareLocked(true);
     } else if (cmd == 0) {
@@ -2721,6 +2958,7 @@ static inline int handleSysctlCtrl(int32_t cmd)
     } else {
         rc = -22;
     }
+    noteIdleLocked();
     IOLockUnlock(gVpu.lock);
     return rc;
 }
@@ -2730,25 +2968,25 @@ static inline void formatStatus(char *buf, size_t cap)
     EngineState *p = __atomic_load_n(&gVpuPtr, __ATOMIC_ACQUIRE);
     if (!p) {
         snprintf(buf, cap,
-                 "st=0 err=0 cb=0 mvs0=0MHz ctrl=0 sysErr=0 rst=0 fw='-' enc=0 avgUs=0 lastUs=0 lastSz=0 stOk=0 dec=0 decOk=0 [idle]");
+                 "st=0 err=0 cb=0 mvs0=0MHz ctrl=0 sysErr=0 rst=0 fw='-' enc=0 avgUs=0 lastUs=0 lastSz=0 stOk=0 dec=0 decOk=0 irq=0 [idle]");
         return;
     }
     const uint64_t f = p->encFrames;
     const uint32_t avgUs = f ? static_cast<uint32_t>(p->encTotalUs / f) : 0u;
     snprintf(buf, cap,
-             "st=%d err=%d cb=%u mvs0=%uMHz ctrl=%#x sysErr=%#x rst=%u fw='%s' enc=%llu avgUs=%u lastUs=%u lastSz=%u stOk=%u dec=%llu decOk=%u [%s]",
+             "st=%d err=%d cb=%u mvs0=%uMHz ctrl=%#x sysErr=%#x rst=%u fw='%s' enc=%llu avgUs=%u lastUs=%u lastSz=%u stOk=%u dec=%llu decOk=%u irq=%u [%s]",
              p->stage, p->lastErr, p->smmuBank, p->mvs0Mhz, p->ctrlStatus, p->sysErrCode,
              __atomic_load_n(&p->resetCount, __ATOMIC_RELAXED),
              p->fwVersion[0] ? p->fwVersion : "-",
              (unsigned long long)f, avgUs, p->lastEncUs, p->lastEncSz,
-             p->selfTestOk, (unsigned long long)p->decFrames, p->decSelfTestOk,
+             p->selfTestOk, (unsigned long long)p->decFrames, p->decSelfTestOk, gVpuIrqs,
              p->detail);
 }
 
 static inline bool isReady()
 {
     EngineState *p = __atomic_load_n(&gVpuPtr, __ATOMIC_ACQUIRE);
-    return p && p->sysReady;
+    return p && (p->sysReady || p->idleOff);
 }
 
 static inline int apiOpenSession(uint32_t width, uint32_t height, uint32_t fps,
@@ -2757,8 +2995,9 @@ static inline int apiOpenSession(uint32_t width, uint32_t height, uint32_t fps,
                                  uint32_t &outSlot)
 {
     initLock();
-    IOLockLock(gVpu.lock);
+    lockEngine();
     int rc = openSessionLocked(width, height, fps, bitrate, qpInit, qpMin, qpMax, gopFrames, isHevc, outSlot);
+    noteIdleLocked();
     IOLockUnlock(gVpu.lock);
     return rc;
 }
@@ -2766,8 +3005,9 @@ static inline int apiOpenSession(uint32_t width, uint32_t height, uint32_t fps,
 static inline void apiCloseSession(uint32_t slot)
 {
     initLock();
-    IOLockLock(gVpu.lock);
+    lockEngine();
     closeSessionLocked(slot);
+    noteIdleLocked();
     IOLockUnlock(gVpu.lock);
 }
 
@@ -2778,7 +3018,7 @@ static inline int apiEncodeNv12(uint32_t slot, const uint8_t *ySrc, uint32_t ySt
                                 uint32_t &outBytes, uint32_t &outPicType, uint32_t &outUs)
 {
     initLock();
-    IOLockLock(gVpu.lock);
+    lockEngine();
     int rc = encodeFrameLocked(slot, ySrc, yStride, uvSrc, uvStride, ptsNs, forceIdr,
                                outBuf, outCap, outBytes, outPicType, outUs);
     IOLockUnlock(gVpu.lock);
@@ -2793,7 +3033,7 @@ static inline int apiEncodeNv12FromBuf(uint32_t slot, uint8_t *sharedBase, uint3
                                        uint32_t &outBytes, uint32_t &outPicType, uint32_t &outUs)
 {
     initLock();
-    IOLockLock(gVpu.lock);
+    lockEngine();
     int rc = -22;
     if (slot < kMaxSessions && gVpu.sess[slot].active && sharedBase &&
         yOff < sharedCap && uvOff < sharedCap &&

@@ -19,11 +19,12 @@ from pathlib import Path
 
 
 MODES = {
-    # 2880x1620@120 native panel.  Keep only the exact 2x 1440x810 mode
-    # (backing 2880x1620), which also leaves CoreDisplay's native 1x
-    # 2880x1620 mode.  Omit 1600x900 (1.8x non-integer scaling distorts glyph
-    # rendering), 1366x768/1280x720 and 1152x648/1024x576 (their non-native
-    # backing sizes also appear as unwanted 1x modes).
+    # 2880x1620@120 native panel.  Keep the exact 2x 1440x810 default
+    # (backing 2880x1620), one larger 16:9 HiDPI choice at 1600x900 (backing
+    # 3200x1800), and CoreDisplay's native 1x 2880x1620 mode.  Omit
+    # 1920x1080, 2048x1152, 2304x1296, and non-native 16:9 sizes: their
+    # scaling/backing combinations either distort glyphs or leak unwanted
+    # modes in System Settings.
     "asus-vivobook-s15": {
         # The ASUS port must not collide with Apple's sealed 0x0610:0xa068
         # MacBook Pro override on the system volume.  X1EGopDisplay publishes
@@ -32,6 +33,7 @@ MODES = {
         "product_ids": (0xA550, 0x756E6B6E),
         "primary": [
             (2880, 1620),  # 1440x810 HiDPI (native panel 2x default)
+            (3200, 1800),  # 1600x900 HiDPI (larger 16:9 choice)
         ],
         "extra": [],
     },

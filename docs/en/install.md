@@ -341,27 +341,30 @@ On the ASUS Ubuntu host, install the tested BlueTool replacement and its boot-ti
 sudo tools/stage5-bt/deploy-offline.sh --image /dev/nvme0n1p19
 ```
 
-The script builds and signs `x1e-bluetool`, installs `org.x1e.bluetool.plist`, and installs `x1e-bluetooth-boot.sh` with `org.x1e.bluetooth-boot.plist`. Once the kernel driver publishes `/dev/cu.BLTH` and `debug.x1e_bt_stats` reports `status=2 err=0`, the boot job disables and unloads stock `com.apple.BlueTool`, enables and starts `org.x1e.bluetool`, and restarts `com.apple.bluetoothd`. A failed handoff restores the stock services.
+The script builds and signs `x1e-bluetool`, installs the replacement plist at `/usr/local/libexec/org.x1e.bluetool.plist` (**not** in `/Library/LaunchDaemons`, so launchd cannot auto-load it early and collide with the stock endpoint), and moves the old `/Library/LaunchDaemons/org.x1e.bluetool.plist` (and the inert `/usr/local/etc/x1e-bluetool.plist`) aside as `.disabled-20270101`. It then installs `x1e-bluetooth-boot.sh` and `/Library/LaunchDaemons/org.x1e.bluetooth-boot.plist`. The boot job first unloads stock `com.apple.BlueTool` with the plist form `launchctl bootout system /System/Library/LaunchDaemons/com.apple.BlueTool.plist` and verifies that the endpoint is gone, then waits for `/dev/cu.BLTH` and `debug.x1e_bt_stats` `status=2 err=0`. It stages a copy of the replacement plist at `/Library/LaunchDaemons/org.x1e.bluetool.plist`, bootstraps it from there (launchd rejects a system job bootstrapped directly from `/usr/local/libexec`), then immediately moves the copy out again so it cannot auto-load on the next boot. It waits for a stable replacement listener, restarts `com.apple.bluetoothd`, and logs success only after `debug.x1e_bt_stats` shows `tty: ... open=1` (bluetoothd opened the UART through the replacement). Any failure restores the stock services and logs the launchctl error.
 
-For a manual macOS install, install the binary, both plists, and the boot script under `/usr/local/libexec` and `/Library/LaunchDaemons`:
+For a manual macOS install:
 
 ```bash
 sudo install -o root -g wheel -m 755 build/stage5-bt/x1e-bluetool /usr/local/libexec/x1e-bluetool
-sudo install -o root -g wheel -m 644 tools/stage5-bt/org.x1e.bluetool.plist /Library/LaunchDaemons/org.x1e.bluetool.plist
+sudo install -o root -g wheel -m 644 tools/stage5-bt/org.x1e.bluetool.plist /usr/local/libexec/org.x1e.bluetool.plist
 sudo install -o root -g wheel -m 755 tools/stage5-bt/x1e-bluetooth-boot.sh /usr/local/libexec/x1e-bluetooth-boot.sh
 sudo install -o root -g wheel -m 644 tools/stage5-bt/org.x1e.bluetooth-boot.plist /Library/LaunchDaemons/org.x1e.bluetooth-boot.plist
+sudo mv /Library/LaunchDaemons/org.x1e.bluetool.plist /Library/LaunchDaemons/org.x1e.bluetool.plist.disabled 2>/dev/null || true
 sudo launchctl disable system/com.apple.BlueTool
 sudo launchctl bootout system /System/Library/LaunchDaemons/com.apple.BlueTool.plist 2>/dev/null || true
 sudo launchctl enable system/org.x1e.bluetool
+sudo cp /usr/local/libexec/org.x1e.bluetool.plist /Library/LaunchDaemons/org.x1e.bluetool.plist
 sudo launchctl bootstrap system /Library/LaunchDaemons/org.x1e.bluetool.plist
+sudo mv /Library/LaunchDaemons/org.x1e.bluetool.plist /Library/LaunchDaemons/org.x1e.bluetool.plist.disabled
 sudo launchctl kickstart -k system/com.apple.bluetoothd
 ```
 
-The `x1e-bluetool` replacement is required on ASUS: stock `BlueTool` leaves the controller at `State: Off` / `Address: NULL` even though the kernel driver loaded firmware and exposed `/dev/cu.BLTH`. Verify with `system_profiler SPBluetoothDataType` (`State: On`, non-null `Address`).
+The `x1e-bluetool` replacement is required on ASUS: stock `BlueTool` leaves the controller at `State: Off` / `Address: NULL` even though the kernel driver loaded firmware and exposed `/dev/cu.BLTH`. Verify: `launchctl print system/org.x1e.bluetool` shows running, `sysctl debug.x1e_bt_stats` has `open=1` on the `tty:` line, and `system_profiler SPBluetoothDataType` shows `State: On` with a non-null `Address`. The old `/private/var/log/x1e-bluetooth-boot.log` success line was a false positive when the listener was rejected; the fixed success line includes `registered com.apple.BlueTool; bluetoothd opened /dev/cu.BLTH`.
 
 ### Display defaults and modes
 
-Generate the ASUS display override with `tools/macos/make-display-override.py --machine asus-vivobook-s15 --out build/display-override/asus-vivobook-s15`, then install `DisplayVendorID-610/*` under `/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-610/`. Install `tools/macos/com.x1e.display-default.plist` as `~/Library/LaunchAgents/com.x1e.display-default.plist` (default `--ensure 1440 810`). Only `1440×810` exact 2× HiDPI and native `2880×1620` 1× are exposed; the 1× mode may require `System Settings > Displays > Advanced… > Show all resolutions`. Log out and back in (or reboot) after changing the override.
+Generate the ASUS display override with `tools/macos/make-display-override.py --machine asus-vivobook-s15 --out build/display-override/asus-vivobook-s15`, then install `DisplayVendorID-610/*` under `/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-610/`. Install `tools/macos/com.x1e.display-default.plist` as `~/Library/LaunchAgents/com.x1e.display-default.plist` (default `--ensure 1440 810`). `1440×810` (2880×1620 backing), `1600×900` (3200×1800 backing), and native `2880×1620` 1× are exposed; the 1× mode may require `System Settings > Displays > Advanced… > Show all resolutions`. Log out and back in (or reboot) after changing the override.
 
 ### Remote diagnostics
 
