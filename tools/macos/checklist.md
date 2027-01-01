@@ -63,7 +63,7 @@ UniXNU 菜单第 1 项是默认的 Windows，第 2 项是 Ubuntu。验证 macOS 
 | P2 | 睡眠外设唤醒 | s2idle 已实测（`count=35 aborts=0`）；2027-01-01 本轮未做睡眠测试（count=0） | 外接 USB/DP 唤醒与外接显示回归 |
 | P1 | 键盘 Setup Assistant 每次启动弹出 | 第四轮当前 boot 未发现 KSA 进程或本机启动日志；旧验证的跨启动误报已在当前 boot 过滤中修正 | 下一次重启继续确认 KSA 不出现；再重启一次并读回三域键未丢，不能只以一次启动判定持久化 |
 | P1 | Wi-Fi 自动连接 / WPA3 | 2027-01-01 实测开机后已自动关联已知网络（DHCP BOUND、FT_PSK） | WPA3 回归；保留 `wifi-summary.txt` |
-| P1 | macOS 27.3.1 (26C91) 离线升级 | 当前 27.2（26B8125）为已验证基线；系统提示 27.3.1（26C91，不是 26C60/26C62）。**禁止在 macOS 内直接 OTA**。已交 WorkBuddy 独立离线升级线（CW-0024） | WorkBuddy 先产出 26C91 DVM/源码/补丁与完整 artifact bundle；本地执行者仅在 human-owner 明确授权后备份 ESP/p19 并切换、实机回归 |
+| P1 | macOS 27.3.1 (26C91) 离线升级 | 完整 26C91 系统盘已构建并写入独立 U 盘：Apple 26C91 System/Data/Preboot/VM/Update、真实 iSC、ASUS Data 层与最新 26C91 KC；主机/设备 APFS 与哈希验证通过（CW-0040），尚未实机启动 | 固件 USB 菜单启动，默认 Native GPU；失败则切 CPU 并取 p20；通过后再决定是否部署内置盘 |
 | P2 | AirDrop / AWDL | 2027-01-01 实测 `awdl0` 缺失（FAIL） | 与 Mac 互传；检查 `awdl0` |
 | P2 | 视频声音 workgroup | 播放/系统音期间 `HALS_IOThread.mm:796 Failed to start the workgroup -1` 持续出现；当前未找到可审慎套用的 HAL 修复，扬声器本身此前可发声 | 下一轮在真实播放中采集音频 diag、workgroup 计数与听感；确认是否为独立阻断后再做单变量 HAL/KC 实验 |
 | P2 | USB4 / TB4 | 未启用；2027-01-01 实测 tunnel 服务不存在（符合预期） | 用 `X1E_USB4=1` 构建 + 40 Gb/s 设备 |
