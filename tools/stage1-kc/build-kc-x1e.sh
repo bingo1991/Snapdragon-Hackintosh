@@ -1170,16 +1170,25 @@ if [[ "${X1E_KC_PROFILE:-legacy}" != "26C60" && "${X1E_KC_PROFILE:-legacy}" != "
   KEEP_FILTER_FAIRPLAY=1
 fi
 KEEP_FILTER_NETFS=0
-if [[ "${X1E_KC_PROFILE:-legacy}" != "26C60" && "${X1E_KC_PROFILE:-legacy}" != "26C91" && "${X1E_KEEP_NETFS:-0}" != "1" ]]; then
+# 26C91 keeps Apple's smbfs/nfs kexts whose original __TEXT_EXEC VAs overlap
+# the DEVELOPMENT kernel's growing __TEXT_EXEC (same class of conflict as the
+# legacy kc27.bin). Filter them for 26C91 too; this is the upstream keep-list
+# mechanism (63c389c), not a layout/segment hiding hack.
+if [[ "${X1E_KC_PROFILE:-legacy}" != "26C60" && "${X1E_KEEP_NETFS:-0}" != "1" ]]; then
   KEEP_FILTER_NETFS=1
   echo "==> Filtering com.apple.filesystems.{smbfs,nfs}: legacy kc27.bin __TEXT_EXEC can overlap smbfs/nfs; set X1E_KEEP_NETFS=1 only if the layout fits"
 fi
-mapfile -t KEEP_KEXTS < <(
-  grep -v '^#' "$ROOT/tools/stage1-kc/kc-keep-x1e.txt" | \
-    awk 'NF' | \
-    if [ "$KEEP_FILTER_FAIRPLAY" = "1" ]; then grep -vx 'com\.apple\.driver\.FairPlayIOKit'; else cat; fi | \
-    if [ "$KEEP_FILTER_NETFS" = "1" ]; then grep -vxE 'com\.apple\.filesystems\.(smbfs|nfs)'; else cat; fi
-)
+# Linux host workaround: this sandbox has no /dev/fd, so bash process
+# substitution (< <(...)) cannot be used. Materialize the same filtered list
+# into the per-profile work dir and read it back with mapfile.
+KEEP_KEXTS_LIST="$WORK/kc-keep-x1e-filtered.txt"
+grep -v '^#' "$ROOT/tools/stage1-kc/kc-keep-x1e.txt" | \
+  awk 'NF' | \
+  if [ "$KEEP_FILTER_FAIRPLAY" = "1" ]; then grep -vx 'com\.apple\.driver\.FairPlayIOKit'; else cat; fi | \
+  if [ "$KEEP_FILTER_NETFS" = "1" ]; then grep -vxE 'com\.apple\.filesystems\.(smbfs|nfs)'; else cat; fi \
+  > "$KEEP_KEXTS_LIST"
+mapfile -t KEEP_KEXTS < "$KEEP_KEXTS_LIST"
+
 EXTRA_DI=(
   com.apple.driver.DiskImages
   com.apple.driver.DiskImages.FileBackingStore
