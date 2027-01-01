@@ -20,6 +20,7 @@ extern char **environ;
 
 static os_log_t g_log;
 static volatile int g_handled_scripts = 0;
+static volatile int g_listener_failed = 0;
 
 static bool query_bt_ready_once(char *fw_out, size_t fw_sz)
 {
@@ -163,7 +164,15 @@ int main(void)
     }
 
     xpc_connection_set_event_handler(listener, ^(xpc_object_t peer) {
-        if (xpc_get_type(peer) != XPC_TYPE_CONNECTION)
+        xpc_type_t type = xpc_get_type(peer);
+        if (type == XPC_TYPE_ERROR) {
+            const char *desc = xpc_dictionary_get_string(peer, XPC_ERROR_KEY_DESCRIPTION);
+            os_log_error(g_log, "com.apple.BlueTool listener failed to activate: %{public}s",
+                         desc ? desc : "(no description)");
+            __atomic_store_n(&g_listener_failed, 1, __ATOMIC_RELEASE);
+            return;
+        }
+        if (type != XPC_TYPE_CONNECTION)
             return;
         xpc_connection_set_target_queue((xpc_connection_t)peer, queue);
         xpc_connection_set_event_handler((xpc_connection_t)peer, ^(xpc_object_t event) {
@@ -172,6 +181,18 @@ int main(void)
         xpc_connection_resume((xpc_connection_t)peer);
     });
     xpc_connection_resume(listener);
+
+    /* Listener activation failures arrive asynchronously on the event handler.
+     * Wait briefly so launchd's rejection cannot be reported as "listening". */
+    for (int i = 0; i < 20; i++) {
+        if (__atomic_load_n(&g_listener_failed, __ATOMIC_ACQUIRE))
+            break;
+        usleep(50 * 1000);
+    }
+    if (__atomic_load_n(&g_listener_failed, __ATOMIC_ACQUIRE)) {
+        os_log_error(g_log, "com.apple.BlueTool mach service registration was rejected; exiting");
+        return 1;
+    }
     os_log(g_log, "x1e-bluetool listening on com.apple.BlueTool");
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         kick_bluetoothd_if_missed();

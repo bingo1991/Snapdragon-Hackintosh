@@ -67,7 +67,7 @@ macOS 位於內建 NVMe 上獨立的 APFS/iSC 分割區。既有 Ubuntu、Window
 | Oryon CPU、3 叢集 12 核 | 實測 | 已進入 macOS 使用者空間與 WindowServer |
 | Adreno X1-85 GPU Native | 實測 | 預設第 1 項已可穩定進桌面，圖形加速可用 |
 | 32 GB 記憶體 | 實測 | 系統資訊顯示 32 GB |
-| 2880×1620 OLED 與顯示模式 | 實測 | 物理面板 2880×1620@120；預設 1440×810 精確 2× HiDPI（2880×1620 backing、120 Hz），並保留原生 2880×1620 1×；非整數縮放 1600×900 及其他非原生模式已移除 |
+| 2880×1620 OLED 與顯示模式 | 實測 | 物理面板 2880×1620@120；預設 1440×810 精確 2× HiDPI（2880×1620 backing），並保留 1600×900（3200×1800 backing）與原生 2880×1620 1×；不提供 1920×1080、2048×1152、2304×1296 |
 | 可見裝置名稱與 CPU 品牌 | 實測 | 「關於本機」大標題與系統資訊「晶片」已顯示 ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100；相容性機型為無瀏海的 MacBookPro17,1 |
 | 鍵盤與指標基本輸入 | 實測 | 修正 GENI I²C 串流後，ASUS 0B05:4543 鍵盤與指標可用；觸控板手勢、Fn 亮度/音量鍵與鍵盤背光已人工驗證正常（2026-12-21） |
 | 內建 NVMe APFS/iSC 啟動 | 實測 | p19 根卷、p20 iSC/日誌環；p1–p18 不改動 |
@@ -81,7 +81,8 @@ macOS 位於內建 NVMe 上獨立的 APFS/iSC 分割區。既有 Ubuntu、Window
 | 隱私管理、定位、螢幕錄製權限 | 實測 | 移除對 `/usr/libexec/dasd` 的錯誤禁用後，隱私與安全性頁面可直接開啟，定位/螢幕錄製等權限可管理 |
 | WorkBuddy、天氣等 App | 待回歸 | Photos 與桌布鏈路已通過；其餘第三方/系統 App 需逐項複核 |
 | 藍牙（WCN7850） | 實測 | 安裝 `x1e-bluetool` 取代 stock `BlueTool` 後，控制器 `State: On` 且位址有效，`bluetoothd` 開啟 `/dev/cu.BLTH`，BLE/Classic 掃描可發現鄰近裝置 |
-| 睡眠/喚醒、外接顯示 | 待驗 | 不在目前確認的主路徑中 |
+| 睡眠/喚醒（s2idle） | 實測 | 2026-12-22 已實測闔蓋與定時器喚醒（`count=35 aborts=0`）；外接 USB/DP 喚醒待做 |
+| 外接顯示（USB-C DP） | 待驗 | 有輸出但不穩定/內容不全，尚未穩定 |
 | Apple Account / App Store 登入 | 實測 | 已簽章的本機 MobileActivation 橋接 `x1e-absentd` 已進入預設建置；ASUS 上互動式 Apple Account 登入成功並在本機啟用尋找我的 Mac（2026-12-22）；橋接仍僅限本機、不是 SEP 繞過，App Store 登入也已驗證；SEP/OIC 證明仍受限，App Store 可能存在的顯示類問題待排查；iOS/iPadOS App 啟動仍受上游 FairPlay `-42004` 限制（#19） |
 | USB4 / Thunderbolt、上游新 Metal 前端 | USB4 未驗證；Metal 已重建並在 ASUS WindowServer 驗證 | 已同步上游 `c0d3d98` 原始碼（`X1E_USB4=1` 可選、預設關閉）；ASUS GPU bundle 已從合併後的 NativeMetal/Mesa 原始碼重建，包含 AIR 編譯池、pack 快取、動態 threadgroup 與 A740 blit/UCHE 改動（Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`），並在 `26B8125` 由 WindowServer 載入；已登入工作階段中的 Photos/UI 與跑分驗證仍待完成 |
 

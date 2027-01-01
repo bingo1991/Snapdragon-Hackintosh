@@ -107,6 +107,52 @@ static constexpr uint32_t kDwc3Gusb2PhyCfg = 0xC200u;
 static constexpr uint32_t kDwc3Gusb3PipeCtl = 0xC2C0u;
 static constexpr uint32_t kDwc3Guctl3 = 0xC60Cu;
 
+#if X1E_MACHINE_ASUS_VIVOBOOK_S15
+// ASUS S5507QAD uses a PTN3222 eUSB2 redriver on usb_2_hsphy. Its active-low
+// reset is TLMM GPIO7. UEFI leaves the two PMIC supplies enabled; Linux's
+// nxp,ptn3222 driver only asserts/releases this reset pin before enumeration.
+// Without that sequence the TF reader's xHCI command path repeatedly raises
+// Host System Error and never gets a device descriptor.
+static constexpr uint64_t kAsusTfRedriverTlmmPhys = 0x0F100000ULL;
+static constexpr uint32_t kAsusTfRedriverGpio = 7u;
+static constexpr uint32_t kAsusTfRedriverTlmmSize = 0x00010000u;
+
+static bool releaseAsusTfRedriverReset()
+{
+    IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(
+        kAsusTfRedriverTlmmPhys, kAsusTfRedriverTlmmSize, kIODirectionInOut);
+    if (!md) {
+        IOLog("[x1e-usb] ASUS TF PTN3222: TLMM map failed; leaving GPIO7 untouched\n");
+        return false;
+    }
+    IOMemoryMap *mapping = md->createMappingInTask(kernel_task, 0,
+                                                    kIOMapAnywhere | kIOMapInhibitCache);
+    md->release();
+    if (!mapping) {
+        IOLog("[x1e-usb] ASUS TF PTN3222: TLMM map failed; leaving GPIO7 untouched\n");
+        return false;
+    }
+    volatile uint32_t *tlmm =
+        reinterpret_cast<volatile uint32_t *>(mapping->getVirtualAddress());
+    const uint32_t off = kAsusTfRedriverGpio * 0x1000u;
+    // GPIO function (0), no pull, 2 mA drive strength, output enable.
+    const uint32_t cfg = 1u << 9;
+    tlmm[(off + 4u) / 4u] = 0u; // assert active-low reset
+    tlmm[off / 4u] = cfg;
+    __asm__ volatile("dsb sy" ::: "memory");
+    IOSleep(10);
+    tlmm[(off + 4u) / 4u] = 2u; // release reset and drive physical high
+    __asm__ volatile("dsb sy" ::: "memory");
+    IOSleep(10);
+    const uint32_t cfgAfter = tlmm[off / 4u];
+    const uint32_t ioAfter = tlmm[(off + 4u) / 4u];
+    mapping->release();
+    IOLog("[x1e-usb] ASUS TF PTN3222 reset GPIO7 released: cfg=%#x io=%#x out=%u\n",
+          cfgAfter, ioAfter, (ioAfter >> 1) & 1u);
+    return (cfgAfter & ((0xfu << 2) | (1u << 9))) == cfg && (ioAfter & 2u) != 0u;
+}
+#endif
+
 static inline uint32_t mmioRead32(volatile uint32_t *base, uint32_t off)
 {
     return base[off / 4u];
@@ -2043,6 +2089,10 @@ bool X1EUsbManager::start(IOService *provider)
     PE_parse_boot_argn("x1e-usb-diag", &usbDiag, sizeof(usbDiag));
     IOLog("[x1e-usb] X1EUsbManager starting (x1e-usb-host=%u x1e-usb-smmu=%u x1e-usb-diag=%u)\n",
           enableHost, enableSmmu, usbDiag);
+#if X1E_MACHINE_ASUS_VIVOBOOK_S15
+    const bool tfRedriverReady = releaseAsusTfRedriverReset();
+    IOLog("[x1e-usb] ASUS TF redriver release %s\n", tfRedriverReady ? "ok" : "FAILED");
+#endif
 
     bool validMask[kControllerCount] = {};
     bool connectedMask[kControllerCount] = {};

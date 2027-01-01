@@ -67,7 +67,7 @@
 | Oryon CPU、3 簇 12 核 | 实测 | 已进入 macOS 用户态和 WindowServer |
 | Adreno X1-85 GPU Native 启动 | 实测 | 默认第 1 项已稳定进入桌面，图形加速工作 |
 | 32 GB 内存 | 实测 | 系统信息已识别 32 GB |
-| 2880×1620 OLED 与显示模式 | 实测 | 物理面板 2880×1620@120；默认 1440×810 精确 2× HiDPI（2880×1620 backing、120 Hz），并保留原生 2880×1620 1×；非整数缩放 1600×900 及其他非原生档位已移除 |
+| 2880×1620 OLED 与显示模式 | 实测 | 物理面板 2880×1620@120；默认 1440×810 精确 2× HiDPI（2880×1620 backing），并保留 1600×900（3200×1800 backing）与原生 2880×1620 1×；1920×1080、2048×1152、2304×1296 不提供 |
 | 可见设备名称与 CPU 品牌 | 实测 | “关于本机”大标题与系统信息“芯片”已显示 ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100；兼容性机型为无刘海的 MacBookPro17,1 |
 | 键盘与指针基础输入 | 实测 | GENI I²C 流修复后 ASUS 0B05:4543 键盘和指针可用；触控板手势、Fn 亮度/音量键与键盘背光已人工验证正常（2026-12-21） |
 | 内部 NVMe APFS/iSC 启动 | 实测 | p19 根盘、p20 iSC/日志环；p1–p18 不改动 |
@@ -81,7 +81,8 @@
 | 隐私管理、定位、录屏授权 | 实测 | 去除对 `/usr/libexec/dasd` 的错误禁用后，隐私与安全性页面可直接打开，定位/录屏等权限项可管理 |
 | WorkBuddy、天气等应用 | 待回归 | Photos 与壁纸链路已通过；其余第三方/系统应用需逐项复核 |
 | 蓝牙（WCN7850） | 实测 | 安装 `x1e-bluetool` 替代 stock `BlueTool` 后，控制器 `State: On` 且地址有效，`bluetoothd` 打开 `/dev/cu.BLTH`，BLE/Classic 扫描可发现附近设备 |
-| 睡眠/唤醒、外接显示器 | 待验证 | 不在当前已确认的主路径中 |
+| 睡眠/唤醒（s2idle） | 实测 | 2026-12-22 已实测合盖与定时器唤醒（`count=35 aborts=0`）；外接 USB/DP 唤醒待做 |
+| 外接显示器（USB-C DP） | 待验证 | 有输出但不稳定/内容不全，尚未稳定 |
 | Apple Account / App Store 登录 | 实测 | 已签名的 `x1e-absentd` 本地 MobileActivation 桥接已进入默认构建；ASUS 上交互式 Apple Account 登录成功并在本机启用查找我的 Mac（2026-12-22）；桥接仍仅限本地、不是 SEP 绕过，App Store 登录也已验证；SEP/OIC 证明仍受限，App Store 可能存在的显示类问题待排查；iOS/iPadOS App 启动仍受上游 FairPlay `-42004` 限制（#19） |
 | USB4 / Thunderbolt、上游新 Metal 前端 | USB4 未验证；Metal 已重建并在 ASUS WindowServer 验证 | 已同步上游 `c0d3d98` 源码（`X1E_USB4=1` 可选、默认关闭）；ASUS GPU bundle 已从合并后的 NativeMetal/Mesa 源码重建，包含 AIR 编译池、pack 缓存、动态 threadgroup 与 A740 blit/UCHE 改动（Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`），并在 `26B8125` 由 WindowServer 加载；已登录会话中的 Photos/UI 与跑分验证仍待完成 |
 

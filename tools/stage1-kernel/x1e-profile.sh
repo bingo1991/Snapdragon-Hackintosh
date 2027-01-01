@@ -6,12 +6,14 @@ KC27_BIN="$DVM/out/kc/kc27.bin"
 DARWIN_VERSION=25.5.0
 case "${X1E_KC_PROFILE:-legacy}" in
   legacy) ;;
-  26C60-control|26C60)
+  26C60-control|26C60|26C91|26C91-control)
     WORK="$X1E_SOURCE/$X1E_KC_PROFILE"
     OUT_EFI="$WORK/efi"
     DARWIN_VERSION=27.3.0
     if [[ "$X1E_KC_PROFILE" == 26C60 ]]; then
       KC27_BIN="$ROOT/build/26C60/kc-26C60-vma2.bin"
+    elif [[ "$X1E_KC_PROFILE" == 26C91 ]]; then
+      KC27_BIN="$ROOT/build/26C91/kc-26C91-vma2.bin"
     fi
     ;;
   *) echo "Unknown X1E_KC_PROFILE: $X1E_KC_PROFILE" >&2; exit 1 ;;

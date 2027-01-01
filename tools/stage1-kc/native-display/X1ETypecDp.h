@@ -2998,6 +2998,20 @@ static inline int ctrlPs8830Impl(Dp0State *st, const PanPortInfo &p0, bool readO
         return EIO;
     }
 
+#if X1E_MACHINE_ASUS_VIVOBOOK_S15
+    /*
+     * ASUS DP2 feeds a Parade PS185HDM DisplayPort-to-HDMI bridge directly.
+     * Unlike the Type-C connectors there is no PS8830 retimer at I2C address
+     * 0x08 to program; the bridge is transparent and the board only routes
+     * the connector HPD input to TLMM GPIO126.
+     */
+    if (st->portIndex == 2u) {
+        snprintf(st->status, sizeof(st->status),
+                 "PS185HDM HDMI bridge passthrough port=2 (no I2C retimer)");
+        return 0;
+    }
+#endif
+
     volatile uint8_t *i2c4 = nullptr;
     IOMemoryMap *mI2c4 = mapPhys(st->hardware().i2cBase, kGeniPhysSize, &i2c4);
     if (!mI2c4) return ENOMEM;

@@ -246,11 +246,30 @@ def main():
         "dslocal/groups/admin.plist": binary_plist(admin_data),
         "dslocal/groups/staff.plist": binary_plist(staff_data),
         "Library/Preferences/com.apple.loginwindow.plist": binary_plist(loginwindow_data),
-        # The ASUS S15 I2C HID keyboard is 0b05:4543 (vendor 2821, product
-        # 17731).  Pre-registering it as ANSI (40) suppresses the first-boot
-        # Keyboard Setup Assistant that otherwise appears during auto-login.
+        # Pre-register every keyboard HID product present on this machine as
+        # ANSI (40).  Besides the ASUS keyboard (2821:17731), the Rapoo 2.4G
+        # receiver presents two keyboard-capable HID products (9390:4104 and
+        # 9390:6267).  Missing either pair makes KSA reappear on every boot.
         "Library/Preferences/com.apple.keyboardtype.plist": binary_plist({
-            "keyboardtype": {"17731-2821-0": 40},
+            "keyboardtype": {
+                "0-0-0": 40,
+                "17731-2821-0": 40,
+                "17731-2821-33": 40,
+                "2821-17731-0": 40,
+                "2821-17731-33": 40,
+                "2-1452-0": 40,
+                "2-1452-33": 40,
+                "1452-2-0": 40,
+                "1452-2-33": 40,
+                "4104-9390-0": 40,
+                "4104-9390-33": 40,
+                "9390-4104-0": 40,
+                "9390-4104-33": 40,
+                "6267-9390-0": 40,
+                "6267-9390-33": 40,
+                "9390-6267-0": 40,
+                "9390-6267-33": 40,
+            },
         }),
         "private/etc/kcpassword": kcpassword,
         f"Users/{args.name}/Library/Preferences/com.apple.SetupAssistant.plist": binary_plist(seen),

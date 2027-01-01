@@ -5086,6 +5086,63 @@ bool x1e_typec_dp::raiseDisplayRails()
 
 #include "X1EExternalDisplay.h"
 
+#if X1E_MACHINE_ASUS_VIVOBOOK_S15
+static void asusHdmiHpdThread(void *, wait_result_t)
+{
+    constexpr uint64_t kTlmmPhys = 0x0F100000ULL;
+    constexpr uint32_t kTlmmSize = 0x00080000u;
+    constexpr uint32_t kHdmiHpdGpio = 126u;
+    IOMemoryDescriptor *md = IOMemoryDescriptor::withPhysicalAddress(
+        kTlmmPhys, kTlmmSize, kIODirectionIn);
+    if (!md) return;
+    IOMemoryMap *mapping = md->createMappingInTask(kernel_task, 0,
+                                                    kIOMapAnywhere | kIOMapInhibitCache);
+    md->release();
+    if (!mapping) return;
+    volatile uint32_t *tlmm =
+        reinterpret_cast<volatile uint32_t *>(mapping->getVirtualAddress());
+    const uint32_t ioOff = kHdmiHpdGpio * 0x1000u + 4u;
+    IOLog("[x1e-hdmi] ASUS PS185HDM HPD monitor: GPIO126 cfg=%#x io=%#x\n",
+          tlmm[kHdmiHpdGpio * 0x1000u / 4u], tlmm[ioOff / 4u]);
+    bool stable = false;
+    uint32_t lowSamples = 2u, highSamples = 0u;
+    for (;;) {
+        const bool high = (tlmm[ioOff / 4u] & 1u) != 0u;
+        if (high) {
+            highSamples = highSamples < 4u ? highSamples + 1u : highSamples;
+            lowSamples = 0u;
+        } else {
+            lowSamples = lowSamples < 4u ? lowSamples + 1u : lowSamples;
+            highSamples = 0u;
+        }
+        const bool changed = (!stable && highSamples >= 2u) ||
+                             (stable && lowSamples >= 2u);
+        if (changed) {
+            stable = highSamples >= 2u;
+            const uint32_t packed = stable
+                ? x1e_typec_dp::packPort(0u, 2u, 3u, 0xFF01u, true)
+                : 0u;
+            gX1EDpConnectors.update(2u, packed, false);
+            IOLog("[x1e-hdmi] ASUS PS185HDM HPD=%u; DP2 candidate=%u changes=%u\n",
+                  stable ? 1u : 0u, gX1EDpConnectors.candidate(),
+                  gX1EDpConnectors.changes());
+        }
+        IOSleep(250);
+    }
+}
+
+static void startAsusHdmiHpdMonitor()
+{
+    static uint32_t started = 0u;
+    if (__atomic_exchange_n(&started, 1u, __ATOMIC_ACQ_REL)) return;
+    thread_t thread = THREAD_NULL;
+    if (kernel_thread_start(asusHdmiHpdThread, nullptr, &thread) == KERN_SUCCESS)
+        thread_deallocate(thread);
+    else
+        __atomic_store_n(&started, 0u, __ATOMIC_RELEASE);
+}
+#endif
+
 bool XnuDisplay::start(IOService *provider)
 {
     if (fPanel) return startExternalHead(provider);
@@ -5103,6 +5160,7 @@ bool XnuDisplay::start(IOService *provider)
         setProperty("X1EUsb4DisplayReservedMask", (unsigned long long)gX1EDpConnectors.reservedMask, 32);
     }
 #endif
+    startAsusHdmiHpdMonitor();
     (void)x1ePlatformSharedInit();
     fRefreshHz = X1E_PANEL_90HZ_SWITCH ? 90u : 60u;
     PE_parse_boot_argn("droidvm-display-hz", &fRefreshHz, sizeof(fRefreshHz));

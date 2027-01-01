@@ -66,9 +66,12 @@ if grep -q '^xnu ' /proc/modules 2>/dev/null; then
 fi
 
 [ -f "$KC27_BIN" ] || { echo "ERROR: missing Apple macOS 27 kernelcache at $KC27_BIN" >&2; exit 1; }
-if [[ "${X1E_KC_PROFILE:-legacy}" == 26C60 ]]; then
-  echo "96d4d0ca6f528aebf92d6ed4cd6c0abce454d044f85d0c89cb117187ff771c3c  $KC27_BIN" | sha256sum -c -
-fi
+case "${X1E_KC_PROFILE:-legacy}" in
+  26C60)
+    echo "96d4d0ca6f528aebf92d6ed4cd6c0abce454d044f85d0c89cb117187ff771c3c  $KC27_BIN" | sha256sum -c - ;;
+  26C91)
+    echo "3fb991bc96a0dfd1bdf03cd4314505abb3d6c89d19609490e7b7727379e1e847  $KC27_BIN" | sha256sum -c - ;;
+esac
 mkdir -p "$WORK" "$OUT_EFI"
 
 KCONF="${KERNEL_CONFIG:-DEVELOPMENT}"
@@ -198,7 +201,7 @@ BT_DIR="$ROOT/tools/stage1-kc/native-bt"
 BT_OUT="$WORK/native-kexts${KCONF_SUFFIX}/X1EBluetooth"
 export BT_DIR BT_OUT
 mkdir -p "$BT_OUT"
-if [[ "$DARWIN_VERSION" == 27.3.0 ]]; then
+if [[ "$DARWIN_VERSION" == 27.3.0 && "${X1E_KC_PROFILE:-}" == 26C60* ]]; then
   CDSP_DIR="$ROOT/tools/stage1-kc/native-cdsp"
   CDSP_OUT="$WORK/native-kexts${KCONF_SUFFIX}/X1ECdspNpu"
   export CDSP_DIR CDSP_OUT
@@ -413,7 +416,7 @@ port2_observer = os.environ.get("X1E_USB4_PORT2") == "1"
 if port2_observer:
     handoff_flags = ["-DX1E_USB4_HANDOFF=1", "-DX1E_USB4_PORT2=1"]
 disp_flags = handoff_flags.copy()
-if os.environ.get("X1E_KC_PROFILE") == "26C60":
+if os.environ.get("X1E_KC_PROFILE") in ("26C60", "26C91"):
     disp_flags.append("-DX1E_IOMFB_26C60=1")
 compile_obj(disp_src, disp_obj, extra_flags=disp_flags)
 disp_objs = [str(disp_obj)]
@@ -1163,11 +1166,11 @@ echo "==> [5/5] Assembling MH_FILESET Kernel Collection in $OUT_EFI..."
 # known-good legacy filter from upstream 63c389c; opt in explicitly when the
 # layout fits without overlap.
 KEEP_FILTER_FAIRPLAY=0
-if [[ "${X1E_KC_PROFILE:-legacy}" != "26C60" && "${X1E_KEEP_FAIRPLAY:-0}" != "1" ]]; then
+if [[ "${X1E_KC_PROFILE:-legacy}" != "26C60" && "${X1E_KC_PROFILE:-legacy}" != "26C91" && "${X1E_KEEP_FAIRPLAY:-0}" != "1" ]]; then
   KEEP_FILTER_FAIRPLAY=1
 fi
 KEEP_FILTER_NETFS=0
-if [[ "${X1E_KC_PROFILE:-legacy}" != "26C60" && "${X1E_KEEP_NETFS:-0}" != "1" ]]; then
+if [[ "${X1E_KC_PROFILE:-legacy}" != "26C60" && "${X1E_KC_PROFILE:-legacy}" != "26C91" && "${X1E_KEEP_NETFS:-0}" != "1" ]]; then
   KEEP_FILTER_NETFS=1
   echo "==> Filtering com.apple.filesystems.{smbfs,nfs}: legacy kc27.bin __TEXT_EXEC can overlap smbfs/nfs; set X1E_KEEP_NETFS=1 only if the layout fits"
 fi
@@ -1188,7 +1191,7 @@ EXTRA_DI=(
 
 KC_OUT="$OUT_EFI/kc-x1e${KCONF_SUFFIX}.macho"
 EXTRA_NATIVE=()
-if [[ "$DARWIN_VERSION" == 27.3.0 ]]; then
+if [[ "$DARWIN_VERSION" == 27.3.0 && "${X1E_KC_PROFILE:-}" == 26C60* ]]; then
   EXTRA_NATIVE+=("$CDSP_OUT/X1ECdspNpu.json")
 fi
 if [[ -n "${X1E_CAMERA_LINUX:-}" ]]; then

@@ -84,6 +84,12 @@ BOOT_ARGS="$(/usr/sbin/sysctl -n kern.bootargs 2>/dev/null || true)"
 if [ -z "$BOOT_ARGS" ]; then
     BOOT_ARGS="$(/usr/sbin/nvram boot-args 2>/dev/null || true)"
 fi
+BOOT_EPOCH="$(/usr/sbin/sysctl -n kern.boottime 2>/dev/null |
+    sed -nE 's/.*sec = ([0-9]+).*/\1/p')"
+BOOT_START=""
+if [ -n "$BOOT_EPOCH" ]; then
+    BOOT_START="$(/bin/date -r "$BOOT_EPOCH" '+%Y-%m-%d %H:%M:%S' 2>/dev/null || true)"
+fi
 info "macOS: $(/usr/bin/sw_vers -productVersion 2>/dev/null) ($(/usr/bin/sw_vers -buildVersion 2>/dev/null))"
 info "Kernel: $(/usr/bin/uname -a 2>/dev/null)"
 info "Boot args: ${BOOT_ARGS:-unavailable}"
@@ -103,6 +109,13 @@ case "$BOOT_ARGS" in
 esac
 capture log-keyboard /usr/bin/log show --last 20m --style compact --info \
     --predicate 'eventMessage CONTAINS[c] "SnapI2CHID" OR eventMessage CONTAINS[c] "brightness HID" OR eventMessage CONTAINS[c] "ASUS EC" OR eventMessage CONTAINS[c] "ASUS host"'
+if [ -n "$BOOT_START" ]; then
+    capture log-ksa /usr/bin/log show --start "$BOOT_START" --style compact --info \
+        --predicate 'process == "KeyboardSetupAssistant" OR process == "KeyboardSetup" OR eventMessage CONTAINS[c] "keyboardtype" OR eventMessage CONTAINS[c] "Keyboard Setup Assistant"'
+else
+    capture log-ksa /usr/bin/log show --last 30m --style compact --info \
+        --predicate 'process == "KeyboardSetupAssistant" OR process == "KeyboardSetup" OR eventMessage CONTAINS[c] "keyboardtype" OR eventMessage CONTAINS[c] "Keyboard Setup Assistant"'
+fi
 if grep -q 'ASUS EC ready' "$LOGS/log-keyboard.txt" 2>/dev/null; then
     result PASS "ASUS EC keyboard/backlight init succeeded"
 else
@@ -113,13 +126,20 @@ if grep -q 'brightness HID' "$LOGS/log-keyboard.txt" 2>/dev/null; then
 else
     result WARN "No brightness HID event in the last 20m; press F5/F6 and rerun"
 fi
+if grep -Eq '([[:space:]]|/)KeyboardSetupAssistant([[:space:]]|$)' "$LOGS/ps.txt" 2>/dev/null; then
+    result FAIL "KeyboardSetupAssistant is still running for this boot"
+elif grep -Eq 'KeyboardSetupAssistant\[' "$LOGS/log-ksa.txt" 2>/dev/null; then
+    result FAIL "KeyboardSetupAssistant ran during this boot"
+else
+    result PASS "KeyboardSetupAssistant did not run during this boot"
+fi
 
 # ---------------------------------------------------------------------------
 # Apple Account readiness
 # ---------------------------------------------------------------------------
 section "Apple Account / activation readiness"
 capture log-account /usr/bin/log show --last 15m --style compact --info \
-    --predicate 'process == "mobileactivationd" OR process == "x1e-absentd" OR process == "adid" OR process == "akd" OR process == "identityservicesd" OR process == "appleaccountd" OR process == "fairplaydeviceidentityd" OR eventMessage CONTAINS[c] "mobileactivationd" OR eventMessage CONTAINS[c] "DeviceIdentity" OR eventMessage CONTAINS[c] "Anisette" OR eventMessage CONTAINS[c] "ADIProvisioningEnd" OR eventMessage CONTAINS[c] "AKAnisetteError"'
+    --predicate 'process == "mobileactivationd" OR process == "x1e-absentd" OR process == "adid" OR process == "accountsd" OR process == "akd" OR process == "identityservicesd" OR process == "appleaccountd" OR process == "fairplaydeviceidentityd" OR process == "System Settings" OR subsystem BEGINSWITH "com.apple.AuthKit" OR subsystem CONTAINS[c] "AppleAccount" OR eventMessage CONTAINS[c] "mobileactivationd" OR eventMessage CONTAINS[c] "DeviceIdentity" OR eventMessage CONTAINS[c] "Anisette" OR eventMessage CONTAINS[c] "ADIProvisioningEnd" OR eventMessage CONTAINS[c] "AKAnisetteError"'
 capture log-bridge-job /bin/launchctl print system/com.apple.mobileactivationd
 DENIED=0
 case "$BOOT_ARGS" in
@@ -303,10 +323,17 @@ capture log-video /usr/bin/log show --last 15m --style compact --info \
 section "Bluetooth"
 capture bluetooth /usr/sbin/system_profiler SPBluetoothDataType -detailLevel full
 capture bluetooth-ioreg /usr/sbin/ioreg -l -w0 -r -c IOBluetoothHCIController
-capture bt-x1e-stats /usr/sbin/sysctl debug.x1e_bt_stats
-capture bt-x1e-log /usr/sbin/sysctl debug.x1e_bt_log
-capture log-bluetooth /usr/bin/log show --last 10m --style compact --info \
-    --predicate 'process == "bluetoothd" OR eventMessage CONTAINS[c] "X1EBluetooth" OR eventMessage CONTAINS[c] "bluetooth IOService"'
+capture bt-x1e-stats /usr/sbin/sysctl -b debug.x1e_bt_stats
+capture bt-x1e-log /usr/sbin/sysctl -b debug.x1e_bt_log
+capture bt-multi-adv /usr/bin/plutil -extract LE.SupportsMultipleAdvertising raw -o - /Library/Preferences/com.apple.MobileBluetooth.debug.plist
+( /usr/bin/log show --last 10m --style compact --info \
+    --predicate 'process == "bluetoothd" OR eventMessage CONTAINS[c] "X1EBluetooth" OR eventMessage CONTAINS[c] "bluetooth IOService"' |
+  /usr/bin/awk -v countfile="$LOGS/bt-status712-count.txt" '
+    BEGIN { count = 0 }
+    /status 712/ { count++ }
+    !/Server\.LE\.Advertise|LE_GAP_StopAdvertising|setMultipleAdvParamsCompleteCb|Could not start advertising|Stack\.VSC.*status 712|LE_Connection:|lConnectionInProgress|lCancelConnectionInProgress|lRestartConnectionInProgress|gEnableExtendedCreateConnection|gNoAddressRotation|gRefreshLocalAddress|gPeripheralPrivacy|gLeBondable|gAutoAddressRefresh|gFastLeConnection/ { print }
+    END { print count > countfile }
+  ' >"$LOGS/log-bluetooth.txt" ) 2>&1 || true
 if grep -q 'X1EBluetooth' "$LOGS/ioreg.txt" 2>/dev/null || grep -q 'IOBluetoothHCIController' "$LOGS/ioreg.txt" 2>/dev/null; then
     result PASS "Bluetooth HCI controller is published"
 else
@@ -346,6 +373,17 @@ elif grep -Eqi 'CRITICAL|firmware.*fail|download.*fail' "$LOGS/log-bluetooth.txt
     result WARN "Bluetooth logs contain a failure; see bundle"
 else
     result PASS "No Bluetooth failure keyword in the last 10m"
+fi
+if grep -qx 'false' "$LOGS/bt-multi-adv.txt" 2>/dev/null; then
+    result PASS "Bluetooth LE multi-instance advertising is disabled for WCN7850"
+else
+    result FAIL "WCN7850 will loop on unsupported Apple multi-instance LE advertising"
+fi
+BT_712_COUNT="$(cat "$LOGS/bt-status712-count.txt" 2>/dev/null || echo 0)"
+if [ "${BT_712_COUNT:-0}" = 0 ]; then
+    result PASS "No Bluetooth STATUS 712 multi-advertising failures in the last 10m"
+else
+    result FAIL "Bluetooth still logged ${BT_712_COUNT} STATUS 712 failure(s) in the last 10m"
 fi
 
 # ---------------------------------------------------------------------------
@@ -440,6 +478,8 @@ capture usb /usr/sbin/system_profiler SPUSBDataType
 capture usb-ioreg /usr/sbin/ioreg -l -w0 -p IOUSB
 capture usb-x1e-log /usr/bin/log show --last 20m --style compact --info --debug \
     --predicate 'eventMessage CONTAINS[c] "[x1e-usb]"'
+capture usb-host-log /usr/bin/log show --last 20m --style compact --info --debug \
+    --predicate 'subsystem == "com.apple.usb" AND (eventMessage CONTAINS[c] "X1EUsbXhci" OR eventMessage CONTAINS[c] "usb-host-tf")'
 capture disks /usr/sbin/diskutil list
 if grep -q 'X1EUsbXhci' "$LOGS/ioreg.txt" 2>/dev/null || grep -q 'AppleUSBXHCI' "$LOGS/ioreg.txt" 2>/dev/null; then
     result PASS "USB xHCI controller is present"
@@ -455,6 +495,16 @@ else
 fi
 USB_DEVICES="$(grep -E '^[[:space:]]+\|.*(Product ID|Vendor ID)' "$LOGS/usb.txt" 2>/dev/null | wc -l | tr -d ' ')"
 info "USB product/vendor records: ${USB_DEVICES:-0}"
+if grep -q 'ASUS TF redriver release ok' "$LOGS/usb-x1e-log.txt" 2>/dev/null; then
+    result PASS "ASUS TF PTN3222 redriver reset was released through GPIO7"
+else
+    result FAIL "ASUS TF PTN3222 redriver was not released before xHCI handoff"
+fi
+if grep -Eq 'X1EUsbXhci@03000000:.*(command failure|host controller was not halted)' "$LOGS/usb-host-log.txt" 2>/dev/null; then
+    result FAIL "The ASUS TF xHCI path is repeatedly failing commands and cannot enumerate reliably"
+else
+    result PASS "No recurring command/HSE loop on the ASUS TF xHCI controller"
+fi
 if grep -Eqi 'SD|TF|Card Reader|Removable' "$LOGS/usb.txt" "$LOGS/disks.txt" 2>/dev/null; then
     result PASS "Removable/card-reader device is currently present"
 elif grep -Eqi 'Genesys|05e3|Mass Storage' "$LOGS/usb.txt" "$LOGS/usb-x1e-log.txt" 2>/dev/null; then
@@ -471,6 +521,8 @@ capture audio /usr/sbin/system_profiler SPAudioDataType -detailLevel full
 capture audio-sysctl /usr/sbin/sysctl debug.x1e_audio_status debug.x1e_audio_ctrl
 capture audio-log /usr/bin/log show --last 20m --style compact --info \
     --predicate 'process == "coreaudiod" OR eventMessage CONTAINS[c] "X1EAudio" OR eventMessage CONTAINS[c] "x1e-audio"'
+( /usr/bin/grep -c 'HALS_IOThread.mm:.*Failed to start the workgroup' "$LOGS/audio-log.txt" 2>/dev/null || true ) \
+    >"$LOGS/audio-workgroup-failures.txt"
 capture camera-ioreg /usr/sbin/ioreg -l -w0 -r -n X1ECamera
 capture camera-sysctl /usr/sbin/sysctl debug.x1e_camera debug.x1e_camera_status debug.x1e_camera_stream
 capture displays /usr/sbin/system_profiler SPDisplaysDataType -detailLevel full
@@ -479,6 +531,8 @@ capture external-display-ioreg /usr/sbin/ioreg -l -w0 -r -c AppleParavirtDisplay
 capture dp-sysctl /usr/sbin/sysctl debug.x1e_dp0_status debug.x1e_dp0_port debug.x1e_dp0_changes \
     debug.x1e_dp0_auto debug.x1e_dp0_edid debug.x1e_typec_status
 capture dp-log /bin/cat /var/log/x1e-dp0.log
+capture hdmi-log /usr/bin/log show --last 20m --style compact --info --debug \
+    --predicate 'eventMessage CONTAINS[c] "[x1e-hdmi]"'
 capture display-ready-log /bin/cat /var/log/x1e-display-ready.log
 capture builtin-modes /usr/local/libexec/x1e-builtin-display --list
 if grep -q 'ASUS Vivobook S 15' "$LOGS/audio.txt" 2>/dev/null || grep -Eq 'Output|Input' "$LOGS/audio.txt" 2>/dev/null; then
@@ -496,6 +550,12 @@ elif grep -q 'mic(ok=0' "$LOGS/audio-sysctl.txt" 2>/dev/null; then
     result FAIL "Microphone AudioReach graph is not ready"
 else
     result WARN "Microphone capture activity was not present in this snapshot"
+fi
+AUDIO_WORKGROUP_FAILURES="$(cat "$LOGS/audio-workgroup-failures.txt" 2>/dev/null || echo 0)"
+if [ "${AUDIO_WORKGROUP_FAILURES:-0}" = 0 ]; then
+    result PASS "CoreAudio IO workgroup started without HALS_IOThread errors"
+else
+    result WARN "CoreAudio logged ${AUDIO_WORKGROUP_FAILURES} HALS_IOThread workgroup failures; confirm audible playback during a video"
 fi
 if grep -Eqi 'Headphone|Headset|Jack' "$LOGS/audio.txt" 2>/dev/null; then
     result PASS "Headphone/headset audio route is visible"
@@ -534,20 +594,16 @@ if [ -s "$LOGS/builtin-modes.txt" ] && grep -q '^mode ' "$LOGS/builtin-modes.txt
         result PASS "2048x1152 and 2304x1296 raw modes are absent"
     fi
     if grep -Eq '^mode 1440x810([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null &&
+       grep -Eq '^mode 1600x900 backing=3200x1800([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null &&
        grep -Eq '^mode 2880x1620([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null; then
-        result PASS "Required 1440x810 2x and 2880x1620 native 1x modes are present"
+        result PASS "Required 1440x810 2x, 1600x900 2x, and 2880x1620 native 1x modes are present"
     else
-        result FAIL "Required 1440x810 or 2880x1620 mode is missing"
-    fi
-    if grep -Eq '^mode 1600x900([[:space:]]|$)' "$LOGS/builtin-modes.txt" 2>/dev/null; then
-        result FAIL "Non-integer 1600x900 mode is still exposed"
-    else
-        result PASS "Non-integer 1600x900 mode is absent"
+        result FAIL "One of the required 1440x810, 1600x900, or 2880x1620 display modes is missing"
     fi
     unexpected_modes=$(grep -E '^mode ' "$LOGS/builtin-modes.txt" 2>/dev/null |
-        grep -Ev '^mode (1440x810|2880x1620)([[:space:]]|$)' || true)
+        grep -Ev '^mode (1440x810|1600x900|2880x1620)([[:space:]]|$)' || true)
     if [ -z "$unexpected_modes" ]; then
-        result PASS "Only 1440x810 2x and native 2880x1620 1x modes are exposed"
+        result PASS "Only 1440x810 2x, 1600x900 2x, and native 2880x1620 1x modes are exposed"
     else
         result FAIL "Unexpected display modes are exposed: $(echo "$unexpected_modes" | awk '{print $2}' | tr '\n' ' ')"
     fi
@@ -556,12 +612,32 @@ else
 fi
 if grep -q 'AppleParavirtDisplay@1' "$LOGS/external-display-ioreg.txt" 2>/dev/null; then
     if grep -Eq '"X1EExternalFetch" = Yes' "$LOGS/external-display-ioreg.txt" 2>/dev/null; then
-        result PASS "USB-C DisplayPort external scanout is active"
+        result PASS "External DisplayPort/HDMI scanout is active"
     else
-        result FAIL "USB-C display was detected, but the external DPU scanout is not active"
+        result FAIL "External display was detected, but the external DPU scanout is not active"
     fi
 else
-    result SKIP "No USB-C DisplayPort external display is currently attached"
+    result SKIP "No external DisplayPort/HDMI display is currently attached"
+fi
+DP_PORT_VALUE="$(sed -n 's/^debug\.x1e_dp0_port: //p' "$LOGS/dp-sysctl.txt" 2>/dev/null | head -n 1)"
+DP_CONNECTOR=""
+case "$DP_PORT_VALUE" in
+    ''|*[!0-9]*) ;;
+    *) DP_CONNECTOR=$((DP_PORT_VALUE & 255)) ;;
+esac
+if grep -q 'ASUS PS185HDM HPD monitor: GPIO126' "$LOGS/hdmi-log.txt" 2>/dev/null; then
+    if [ "$DP_CONNECTOR" = 5 ] || [ "$DP_CONNECTOR" = 6 ]; then
+        if grep -q 'AppleParavirtDisplay@1' "$LOGS/external-display-ioreg.txt" 2>/dev/null &&
+           grep -Eq '"X1EExternalFetch" = Yes' "$LOGS/external-display-ioreg.txt" 2>/dev/null; then
+            result PASS "ASUS HDMI PS185HDM output is active through DP2"
+        else
+            result FAIL "ASUS HDMI port is selected on DP2, but no external scanout is active"
+        fi
+    else
+        result SKIP "ASUS HDMI bridge monitor is active, but no HDMI display is currently attached"
+    fi
+else
+    result WARN "ASUS HDMI bridge monitor did not run; HDMI output is unverified"
 fi
 
 # ---------------------------------------------------------------------------

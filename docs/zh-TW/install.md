@@ -341,27 +341,30 @@ sudo /usr/local/libexec/x1e-camera-setup.sh
 sudo tools/stage5-bt/deploy-offline.sh --image /dev/nvme0n1p19
 ```
 
-指令碼會建置並簽署 `x1e-bluetool`，安裝 `org.x1e.bluetool.plist`，並安裝 `x1e-bluetooth-boot.sh` 與 `org.x1e.bluetooth-boot.plist`。核心驅動發佈 `/dev/cu.BLTH` 且 `debug.x1e_bt_stats` 回報 `status=2 err=0` 後，開機作業會停用並卸載 stock `com.apple.BlueTool`，啟用並啟動 `org.x1e.bluetool`，再重新啟動 `com.apple.bluetoothd`；接管失敗時恢復 stock 服務。
+指令碼會建置並簽署 `x1e-bluetool`，將替代服務的 plist 安裝至 `/usr/local/libexec/org.x1e.bluetool.plist`（**不放 `/Library/LaunchDaemons`**，避免 launchd 在開機早期自動載入而與 stock 端點衝突），並把舊的 `/Library/LaunchDaemons/org.x1e.bluetool.plist`（及閒置殘留 `/usr/local/etc/x1e-bluetool.plist`）改名為 `.disabled-20270101`。接著安裝 `x1e-bluetooth-boot.sh` 與 `/Library/LaunchDaemons/org.x1e.bluetooth-boot.plist`。開機作業先以 plist 形式 `launchctl bootout system /System/Library/LaunchDaemons/com.apple.BlueTool.plist` 卸載並確認 stock `com.apple.BlueTool` 端點已釋放，再等待 `/dev/cu.BLTH` 與 `debug.x1e_bt_stats` 的 `status=2 err=0`；隨後把替換 plist 暫存至 `/Library/LaunchDaemons/org.x1e.bluetool.plist` 執行 `launchctl bootstrap`（launchd 拒絕從 `/usr/local/libexec` 直接 bootstrap system job），成功後立即移出該副本，避免下次開機提前自動載入。之後等待替代 listener 穩定運行並重新啟動 `com.apple.bluetoothd`。只有 `debug.x1e_bt_stats` 出現 `tty: ... open=1`（bluetoothd 已透過替代服務開啟序列埠）才記錄成功；任一步失敗都會回滾並恢復 stock 服務，並記錄失敗原因。
 
-手動於 macOS 安裝時，將二進位檔、兩個 plist 與開機指令碼安裝至 `/usr/local/libexec` 與 `/Library/LaunchDaemons`：
+手動於 macOS 安裝時：
 
 ```bash
 sudo install -o root -g wheel -m 755 build/stage5-bt/x1e-bluetool /usr/local/libexec/x1e-bluetool
-sudo install -o root -g wheel -m 644 tools/stage5-bt/org.x1e.bluetool.plist /Library/LaunchDaemons/org.x1e.bluetool.plist
+sudo install -o root -g wheel -m 644 tools/stage5-bt/org.x1e.bluetool.plist /usr/local/libexec/org.x1e.bluetool.plist
 sudo install -o root -g wheel -m 755 tools/stage5-bt/x1e-bluetooth-boot.sh /usr/local/libexec/x1e-bluetooth-boot.sh
 sudo install -o root -g wheel -m 644 tools/stage5-bt/org.x1e.bluetooth-boot.plist /Library/LaunchDaemons/org.x1e.bluetooth-boot.plist
+sudo mv /Library/LaunchDaemons/org.x1e.bluetool.plist /Library/LaunchDaemons/org.x1e.bluetool.plist.disabled 2>/dev/null || true
 sudo launchctl disable system/com.apple.BlueTool
 sudo launchctl bootout system /System/Library/LaunchDaemons/com.apple.BlueTool.plist 2>/dev/null || true
 sudo launchctl enable system/org.x1e.bluetool
+sudo cp /usr/local/libexec/org.x1e.bluetool.plist /Library/LaunchDaemons/org.x1e.bluetool.plist
 sudo launchctl bootstrap system /Library/LaunchDaemons/org.x1e.bluetool.plist
+sudo mv /Library/LaunchDaemons/org.x1e.bluetool.plist /Library/LaunchDaemons/org.x1e.bluetool.plist.disabled
 sudo launchctl kickstart -k system/com.apple.bluetoothd
 ```
 
-ASUS 必須安裝 `x1e-bluetool` 替代服務：stock `BlueTool` 會讓控制器停在 `State: Off` / `Address: NULL`，即使核心驅動已載入韌體並提供 `/dev/cu.BLTH`。以 `system_profiler SPBluetoothDataType` 確認 `State: On` 且 `Address` 非空。
+ASUS 必須安裝 `x1e-bluetool` 替代服務：stock `BlueTool` 會讓控制器停在 `State: Off` / `Address: NULL`，即使核心驅動已載入韌體並提供 `/dev/cu.BLTH`。驗證：`launchctl print system/org.x1e.bluetool` 為 running，`sysctl debug.x1e_bt_stats` 的 `tty:` 行 `open=1`，`system_profiler SPBluetoothDataType` 為 `State: On` 且 `Address` 非空。舊的 `/private/var/log/x1e-bluetooth-boot.log` 成功行曾在 listener 被拒時誤報；修復後的內含 `registered com.apple.BlueTool; bluetoothd opened /dev/cu.BLTH`。
 
 ### 顯示預設值與模式
 
-以 `tools/macos/make-display-override.py --machine asus-vivobook-s15 --out build/display-override/asus-vivobook-s15` 產生 ASUS 顯示 override，再將 `DisplayVendorID-610/*` 安裝到 `/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-610/`。將 `tools/macos/com.x1e.display-default.plist` 安裝為 `~/Library/LaunchAgents/com.x1e.display-default.plist`（預設 `--ensure 1440 810`）。目前僅暴露 `1440×810` 精確 2× HiDPI 與原生 `2880×1620` 1×；1× 模式可能需在「系統設定 > 顯示器 > 進階…」開啟「顯示所有解析度」。修改 override 後需登出再登入（或重新開機）生效。
+以 `tools/macos/make-display-override.py --machine asus-vivobook-s15 --out build/display-override/asus-vivobook-s15` 產生 ASUS 顯示 override，再將 `DisplayVendorID-610/*` 安裝到 `/Library/Displays/Contents/Resources/Overrides/DisplayVendorID-610/`。將 `tools/macos/com.x1e.display-default.plist` 安裝為 `~/Library/LaunchAgents/com.x1e.display-default.plist`（預設 `--ensure 1440 810`）。目前暴露 `1440×810`（2880×1620 backing）、`1600×900`（3200×1800 backing）與原生 `2880×1620` 1×；1× 模式可能需在「系統設定 > 顯示器 > 進階…」開啟「顯示所有解析度」。修改 override 後需登出再登入（或重新開機）生效。
 
 ### 遠端診斷
 
