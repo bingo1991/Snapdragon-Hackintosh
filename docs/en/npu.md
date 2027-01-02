@@ -4,6 +4,8 @@
 
 Use a spare Yoga Slim 7x 83ED with 32 GB, macOS 27.3 (26C60), a trusted administrator account and a [working recovery path](install.md). Run commands from the repository root at the same commit on each machine. Stop on error.
 
+> **ASUS Vivobook S 15 / 26C91 branch status (2027-01-02, offline verified)**: the combined 26C91 KC now contains an inert `X1ECdspNpu` (`109 fileset members / 14 native kexts`, with layout and trustcache checks passing). `tools/cdsp-npu/build.sh` on Linux now builds the Hexagon skeleton plus all four arm64 Mach-O userspace components, so an Apple Silicon Mac is no longer required. CDSP host/autostart tests and the QEMU DWConv, GEMM, transpose, softmax, GELU and cascade suites pass. ASUS firmware and `dsp/` userspace come from this machine's installed Windows DriverStore package `qcnspmcdm_ext_cdsp8380` and are staged offline. First hardware bring-up runs `x1e-npud` in the foreground and does not take over Apple's ANE services.
+
 ## Measured baselines and limitations
 
 The [December 18 measurements](benchmarks.md#dec18) span several builds. Record the commit, toolchain, firmware version, module hashes and inputs for each run. Keep results from different builds separate.
@@ -138,7 +140,7 @@ This Yoga already ran custom services. We restored the original bundle, runtime,
 
 ## 1. Linux build and offline tests
 
-Use the `26C60` kernel and drivers from this branch per [installation](install.md) steps 6.1 and 7. Back up the ESP and GPT first, keep Windows and Linux available and use one-shot BootNext only. Never write firmware partitions. The default `legacy` profile lacks this driver. The commands below create local files only. Install Clang with Hexagon support, LLD, LLVM tools, C++17, ASan, UBSan and QEMU with v73 support. Clang 21.1.8 drops the last HVX store of a tail, so the build script rejects it. Use 23.1.7.
+Use this branch's `26C91` kernel and drivers per [installation](install.md) steps 6.1 and 7; the upstream Yoga baseline is `26C60`. Back up the ESP and GPT first and keep Windows and Linux recoverable; this ASUS branch does not arm `BootNext` automatically. Never write firmware partitions. The default `legacy` profile lacks this driver. The commands below create local files only. Install Clang with Hexagon support, LLD, LLVM tools, C++17, ASan, UBSan, QEMU with v73 support, plus the macOS SDK and `ld64.lld` in local `xnulinux-dvm`. Clang 21.1.8 drops the last HVX store of a tail; the build script requires Clang 23 or newer and prefers `deps/llvm-23.1.9-local`.
 
 ```bash
 git rev-parse HEAD
@@ -149,11 +151,11 @@ bash tools/cdsp-npu/tests/run-host.sh
 bash tools/cdsp-npu/tests/run-dwconv3-qemu.sh
 ```
 
-Linux measurements with Clang 23.1.7 and QEMU 11.1.3 yielded non-overlapping LOAD segments, module SHA-256 `275b553c16decc463fdee175a06cabb97dc0aa3a4874b0cac913b82c1b57b509`, passing CDSP host tests, 30 comparator checks and 189 convolution, matrix, transpose, softmax and activation cases. Other toolchains may produce different hashes. Emulation cannot validate hardware timing or macOS entitlements.
+The ASUS Linux run used Clang/LLD 23.1.9 and QEMU Hexagon v73. The Hexagon skeleton SHA-256 is `8bc2585aaa8535d5d3b09d5de9a22adffc7c77ee815c16cad037a2e7536b8c4e`; `build.sh` also emits `libcdsprpc.dylib`, `x1e-npud`, `x1e-ane-stat` and `x1e-aned`, rewritten with Linux-generated ad-hoc Mach-O signatures containing Requirements and CMS. CDSP host/autostart tests and the QEMU DWConv, GEMM, transpose, softmax, GELU and cascade regressions all pass. Emulation cannot validate hardware timing, firmware download or macOS private entitlements; the target-side desktop command re-signs `x1e-aned` locally with `com.apple.ane.iokit-user-access`.
 
-## 2. Build and sign on an Apple silicon Mac
+## 2. Sign arm64 userspace (Linux cross-build, or optional Apple silicon Mac)
 
-Use Xcode and the macOS 27 SDK. The build script signs arm64 components ad hoc and signs `x1e-aned` with the [project entitlements](../../tools/cdsp-npu/ane_system/x1e-aned.entitlements). Use the project development environment only. Signature verification cannot guarantee that macOS grants a private entitlement. On rejection, stop and follow section 6.
+This fork's Linux path does not need Xcode: `build.sh` uses the macOS 27 SDK under `xnulinux-dvm` and Linux `ld64.lld`, then signs with `tools/macos/sign-macho-linux.py`. On first target bring-up, the desktop `x1e-npu-bringup.command` re-signs `x1e-aned` locally with the [project entitlements](../../tools/cdsp-npu/ane_system/x1e-aned.entitlements). The local Mac commands below remain an optional reference; signature verification cannot guarantee that macOS grants a private entitlement. On rejection, stop and follow section 6.
 
 ```bash
 bash tools/cdsp-npu/build.sh
@@ -169,16 +171,16 @@ cd ../..
 
 Check that `com.apple.ane.iokit-user-access` is true and the library path is `/usr/local/lib/libcdsprpc.dylib`. Transfer these five files and the Linux-built `libx1e_npu_skel.so` to `build/cdsp-npu/` in the Yoga macOS checkout. Preserve executable permissions and compare hashes. Keep the kernel, RPC library, services, DSP module and Metal plugin together as a set.
 
-## 3. Start CDSP under macOS on the Yoga
+## 3. Start CDSP under macOS on the ASUS Vivobook S 15
 
 CDSP releases its temporary CX and NSP requests after handover. The APPS request for `mxc.lvl` stays in place because VPU33 and the display share it. To verify video acceleration, encode and decode the same clip before and after CDSP starts. Check that the hardware counters in `sysctl -n debug.x1e_vpu_status` advance in both runs. The VPU can still report ready when a new session fails to open.
 
 **First installation.** Follow the foreground procedure below and keep a working recovery kernel. For a Yoga with existing startup jobs see [the upgrade procedure](#boot-guard) first. Avoid starting two sets of services.
 
-Use matching firmware from your own 83ED driver package. Copy `qccdsp8380.mbn`, `cdsp_dtbs.elf` and the entire `dsp/` directory including `fastrpc_shell_unsigned_3` and dependencies to the path below. Do not mix in generic firmware or upload any of these files. Back up the system and service configuration. Roll back any previous installation with its original tools first. Check that no custom npud or aned starts automatically and that both stock Apple services are enabled.
+Use a complete firmware/userspace set from this exact machine. The current ASUS set comes from this laptop's Windows DriverStore package `qcnspmcdm_ext_cdsp8380`; upstream Yoga uses its own 83ED package. Copy `qccdsp8380.mbn`, `cdsp_dtbs.elf` and the entire `dsp/` directory including `fastrpc_shell_unsigned_3` and dependencies as one set to the path below. Do not mix firmware from other machines or upload these files. Back up the system and service configuration. Roll back any previous installation with its original tools first. Check that no custom npud or aned starts automatically and that both stock Apple services are enabled.
 
 ```bash
-fw=/private/var/firmware/qcom/x1e80100/LENOVO/83ED
+fw=/private/var/firmware/qcom/x1e80100/ASUSTeK/vivobook-s15
 ls -l "$fw/qccdsp8380.mbn" "$fw/cdsp_dtbs.elf" "$fw/dsp/fastrpc_shell_unsigned_3"
 sw_vers -buildVersion
 sysctl debug.x1e_cdsp_pas debug.x1e_cdsp_fw debug.x1e_cdsp_stats

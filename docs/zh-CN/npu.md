@@ -4,6 +4,8 @@
 
 适用范围为 Yoga Slim 7x 83ED、32 GB、macOS 27.3 (26C60)。先建立可回退的 [macOS 环境](install.md)。在备用机上使用受信任的管理员账户。除特别说明，命令从同一提交的仓库根目录运行，遇错即停。
 
+> **ASUS Vivobook S 15 / 26C91 分支状态（2027-01-02，离线验证）**：26C91 组合 KC 已包含惰性 `X1ECdspNpu`（`109 fileset / 14 native kexts`，布局与 trustcache 校验通过）。Linux 的 `tools/cdsp-npu/build.sh` 现在同时构建 Hexagon skeleton 和 4 个 arm64 Mach-O 用户态组件，不再需要 Apple Silicon Mac；CDSP host/autostart 测试、QEMU DWConv/GEMM/转置/softmax/GELU/cascade 全部通过。ASUS 固件与 `dsp/` 用户态来自本机 Windows DriverStore 的 `qcnspmcdm_ext_cdsp8380` 驱动包，已按阶段目录准备。首次实机只在前台运行 `x1e-npud`，不自动接管 Apple ANE 服务。
+
 ## 实测基线和限制
 
 [12 月 18 日实测](benchmarks.md#dec18) 来自多次构建。记录每次的提交、工具链、固件版本、模块摘要和输入，避免把不同构建的峰值拼成一次结果。
@@ -138,7 +140,7 @@
 
 ## 1. Linux 编译与离线验证
 
-按[安装指南](install.md)第 6.1、7 节使用本分支的 `26C60` 内核与驱动。先备份 ESP 和 GPT，只用一次性 BootNext，保留 Windows 和 Linux 回退项。不要写固件分区。默认 `legacy` 缺少此驱动。以下命令只生成本地文件。需要带 Hexagon 后端的 Clang、LLD、LLVM 工具、C++17、ASan、UBSan 和支持 v73 的 QEMU。Clang 21.1.8 会漏写 HVX 尾部数据，构建脚本会拒绝它，请用 23.1.7。
+按[安装指南](install.md)第 6.1、7 节使用本分支的 `26C91` 内核与驱动；上游 Yoga 基线为 `26C60`。先备份 ESP 和 GPT，保留 Windows 和 Linux 回退项；当前 ASUS 分支不自动 arm `BootNext`。不要写固件分区。默认 `legacy` 缺少此驱动。以下命令只生成本地文件。需要带 Hexagon 后端的 Clang、LLD、LLVM 工具、C++17、ASan、UBSan、支持 v73 的 QEMU，以及本地 `xnulinux-dvm` 的 macOS SDK 和 `ld64.lld`。Clang 21.1.8 会漏写 HVX 尾部数据；构建脚本会要求 Clang 23 或更新版本，并优先使用 `deps/llvm-23.1.9-local`。
 
 ```bash
 git rev-parse HEAD
@@ -149,11 +151,11 @@ bash tools/cdsp-npu/tests/run-host.sh
 bash tools/cdsp-npu/tests/run-dwconv3-qemu.sh
 ```
 
-本次 Linux 实测使用 Clang 23.1.7、QEMU 11.1.3。两个 LOAD 段不重叠，模块 SHA-256 为 `275b553c16decc463fdee175a06cabb97dc0aa3a4874b0cac913b82c1b57b509`。CDSP 主机测试、30 项输出比对和 189 项卷积、矩阵乘法、转置、softmax 与激活函数测试通过。其他工具链的摘要可能不同。模拟器无法验证硬件时序或 macOS 权限。
+ASUS Linux 实测使用 Clang/LLD 23.1.9 与 QEMU Hexagon v73：Hexagon skeleton SHA-256 为 `8bc2585aaa8535d5d3b09d5de9a22adffc7c77ee815c16cad037a2e7536b8c4e`；`build.sh` 同时生成 `libcdsprpc.dylib`、`x1e-npud`、`x1e-ane-stat`、`x1e-aned` 并重写为含 Requirements/CMS 的 ad-hoc Mach-O 签名。CDSP host/autostart 测试、QEMU DWConv、GEMM、转置、softmax、GELU 与 cascade 回归全部通过。模拟器不能验证硬件时序、固件下载或 macOS 私有 entitlement；`x1e-aned` 的 `com.apple.ane.iokit-user-access` 由目标机桌面命令用本机 `codesign` 补签。
 
-## 2. 在 Apple 芯片 Mac 上编译和签名
+## 2. arm64 用户态签名（Linux 交叉构建，或可选 Apple 芯片 Mac）
 
-使用 Xcode 和 macOS 27 SDK。构建脚本对 arm64 组件做本地临时签名，用 [entitlements](../../tools/cdsp-npu/ane_system/x1e-aned.entitlements) 签名 `x1e-aned`。只用于项目开发环境。签名校验成功并不表示系统允许私有权限。若系统拒绝，请停止并按第 6 节回退。
+本 fork 的 Linux 分支不需要 Xcode：`build.sh` 使用 `xnulinux-dvm` 的 macOS 27 SDK 和 Linux `ld64.lld` 交叉编译后用 `tools/macos/sign-macho-linux.py` 签名。首次 target 验证由桌面 `x1e-npu-bringup.command` 使用 [entitlements](../../tools/cdsp-npu/ane_system/x1e-aned.entitlements) 在本机重签 `x1e-aned`。以下本地 Mac 命令仅作为可选对照；签名校验成功并不表示系统允许私有权限。若系统拒绝，请停止并按第 6 节回退。
 
 ```bash
 bash tools/cdsp-npu/build.sh
@@ -169,16 +171,16 @@ cd ../..
 
 检查 `com.apple.ane.iokit-user-access` 为真，库路径为 `/usr/local/lib/libcdsprpc.dylib`。将这五个文件和 Linux 编译的 `libx1e_npu_skel.so` 放进 Yoga 的 macOS 仓库 `build/cdsp-npu/`，保留可执行权限并核对摘要。内核、运行库、服务、DSP 模块和 Metal 插件要成套使用。
 
-## 3. 在 Yoga 的 macOS 启动 CDSP
+## 3. 在 ASUS Vivobook S 15 的 macOS 启动 CDSP
 
 交接后，CDSP 释放临时的 CX 和 NSP 请求。VPU33 和显示控制器共用 APPS 的 `mxc.lvl` 请求，因此保留该请求。验证视频加速时，在 CDSP 启动前后分别对同一段视频编码和解码，确认两次 `sysctl -n debug.x1e_vpu_status` 中的硬件帧计数都在增长。新会话打开失败时，VPU 仍可能显示就绪。
 
 **首次安装**　按下方前台流程操作，保留可用的回退内核。若这台 Yoga 已有自动启动任务，请先阅读[升级说明](#boot-guard)，不要同时运行两套服务。
 
-仅使用本机 83ED 配套固件。把 `qccdsp8380.mbn`、`cdsp_dtbs.elf` 和完整 `dsp/` 目录（含 `fastrpc_shell_unsigned_3` 和依赖库）从自己的驱动包复制到下列目录。不要混用通用固件或上传这些文件。备份系统和原有服务配置。旧版用户先按原版流程回退，确认没有自动启动的 npud 或 aned，两个 Apple 服务原本均启用。
+仅使用本机配套固件。ASUS 当前固件来自这台机器 Windows DriverStore 的 `qcnspmcdm_ext_cdsp8380` 包；上游 Yoga 使用自己的 83ED 包。把该包的 `qccdsp8380.mbn`、`cdsp_dtbs.elf` 和完整 `dsp/` 目录（含 `fastrpc_shell_unsigned_3` 和依赖库）成套复制到下列目录。不要混用其他机型的固件或上传这些文件。备份系统和原有服务配置。旧版用户先按原版流程回退，确认没有自动启动的 npud 或 aned，两个 Apple 服务原本均启用。
 
 ```bash
-fw=/private/var/firmware/qcom/x1e80100/LENOVO/83ED
+fw=/private/var/firmware/qcom/x1e80100/ASUSTeK/vivobook-s15
 ls -l "$fw/qccdsp8380.mbn" "$fw/cdsp_dtbs.elf" "$fw/dsp/fastrpc_shell_unsigned_3"
 sw_vers -buildVersion
 sysctl debug.x1e_cdsp_pas debug.x1e_cdsp_fw debug.x1e_cdsp_stats

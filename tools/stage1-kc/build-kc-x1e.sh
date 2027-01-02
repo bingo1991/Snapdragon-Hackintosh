@@ -201,7 +201,7 @@ BT_DIR="$ROOT/tools/stage1-kc/native-bt"
 BT_OUT="$WORK/native-kexts${KCONF_SUFFIX}/X1EBluetooth"
 export BT_DIR BT_OUT
 mkdir -p "$BT_OUT"
-if [[ "$DARWIN_VERSION" == 27.3.0 && "${X1E_KC_PROFILE:-}" == 26C60* ]]; then
+if [[ "$DARWIN_VERSION" == 27.3.0 && "${X1E_KC_PROFILE:-}" == 26C* ]]; then
   CDSP_DIR="$ROOT/tools/stage1-kc/native-cdsp"
   CDSP_OUT="$WORK/native-kexts${KCONF_SUFFIX}/X1ECdspNpu"
   export CDSP_DIR CDSP_OUT
@@ -223,7 +223,7 @@ fi
 python3 -I "$ROOT/tools/stage5-wifi/build-ath12k-objs.py" --incremental-awdl
 SDK_KERN_INC="$DVM/toolchains/sdks/MacOSX26.1.sdk/System/Library/Frameworks/Kernel.framework/Headers"
 NET_INC="$WORK/inc-net"
-mkdir -p "$AES_OUT" "$STANDIN_OUT" "$NVME_OUT" "$DISP_OUT" "$METAL_OUT" "$EAN_OUT" "$NET_OUT" "$HID_OUT" "$USB_OUT" "$GPU_PROBE_OUT" "$WIFI_PROBE_OUT" "$NET_INC/IOKit"
+mkdir -p "$AES_OUT" "$STANDIN_OUT" "$NVME_OUT" "$DISP_OUT" "$METAL_OUT" "$EAN_OUT" "$NET_OUT" "$HID_OUT" "$USB_OUT" "$GPU_PROBE_OUT" "$WIFI_PROBE_OUT" "$USB4_OUT" "$NET_INC/IOKit"
 # X1EEthernet needs Apple's open-source IONetworkingFamily-188 headers (APSL-2.0); the SDK's copy lacks the reserved
 # vtable slots it links against (_RESERVEDIONetworkController5 ...). Fetched once into build/.
 NET_HEADERS="${IONETWORKING_DIR:-$ROOT/build/IONetworkingFamily-188}"
@@ -982,7 +982,7 @@ compile_obj(bt_dir / "X1EBluetooth.cpp", bt_cpp_obj, extra_flags=[f"-I{bt_dir}"]
     }
 }, indent=2) + "\n")
 
-if os.environ.get("X1E_KC_PROFILE") in ("26C60", "26C60-control"):
+if os.environ.get("X1E_KC_PROFILE") in ("26C60", "26C60-control", "26C91", "26C91-control"):
     # Stage 6 N1+: X1ECdspNpu (clean-room Hexagon CDSP 45 TOPS NPU PAS + GLINK FastRPC + APPS SMMU driver)
     cdsp_dir = Path(os.environ["CDSP_DIR"]).resolve()
     cdsp_out = Path(os.environ["CDSP_OUT"]).resolve()
@@ -1213,7 +1213,7 @@ EXTRA_DI=(
 
 KC_OUT="$OUT_EFI/kc-x1e${KCONF_SUFFIX}.macho"
 EXTRA_NATIVE=()
-if [[ "$DARWIN_VERSION" == 27.3.0 && "${X1E_KC_PROFILE:-}" == 26C60* ]]; then
+if [[ "$DARWIN_VERSION" == 27.3.0 && "${X1E_KC_PROFILE:-}" == 26C* ]]; then
   EXTRA_NATIVE+=("$CDSP_OUT/X1ECdspNpu.json")
 fi
 if [[ -n "${X1E_CAMERA_LINUX:-}" ]]; then

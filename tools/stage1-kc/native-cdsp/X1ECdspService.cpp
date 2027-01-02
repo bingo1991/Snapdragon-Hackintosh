@@ -54,9 +54,9 @@ static constexpr int32_t  kRootPdClientId    = 1;
 
 static constexpr const char *kDspSearchDirs[] = {
     "/usr/local/lib/dsp",
-    "/private/var/firmware/qcom/x1e80100/" X1E_FW_BOARD_SUBDIR "/dsp",
+    ("/private/var/firmware/qcom/x1e80100/" X1E_FW_BOARD_SUBDIR "/dsp"),
     "/private/var/firmware/qcom/x1e80100/generic",
-    "/private/var/firmware/qcom/x1e80100/" X1E_FW_BOARD_SUBDIR,
+    ("/private/var/firmware/qcom/x1e80100/" X1E_FW_BOARD_SUBDIR),
 };
 
 struct PendingInvoke {
