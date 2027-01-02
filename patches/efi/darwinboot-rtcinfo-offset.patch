@@ -1,0 +1,86 @@
+--- a/DarwinBootPkg/Driver/DarwinBoot.c
++++ b/DarwinBootPkg/Driver/DarwinBoot.c
+@@ -6,6 +6,7 @@
+ #include <Library/DebugLib.h>
+ #include <Library/MemoryAllocationLib.h>
+ #include <Library/UefiBootServicesTableLib.h>
++#include <Library/UefiRuntimeServicesTableLib.h>
+ #include <Library/PrintLib.h>
+ #include <Library/UefiLib.h>
+ #include <Guid/HobList.h>
+@@ -91,6 +92,67 @@
+   return FALSE;
+ }
+ 
++STATIC CONST EFI_GUID  mQualcommRtcInfoGuid = {
++  0x882f8c2b, 0x9646, 0x435f,
++  { 0x8d, 0xe5, 0xf2, 0x08, 0xff, 0x80, 0xc1, 0xbd }
++};
++
++STATIC
++VOID
++AppendRtcOffsetArgument (
++  CHAR8  *CommandLine,
++  UINTN  Capacity
++  )
++{
++  EFI_STATUS  Status;
++  UINTN       DataSize;
++  UINT32      Attributes;
++  UINT8       RtcInfo[16];
++  UINT32      Offset;
++  UINTN       Length;
++  UINTN       AdditionLength;
++  CHAR8       Addition[48];
++  CONST CHAR8 *Cursor;
++
++  for (Cursor = CommandLine; *Cursor != 0; Cursor++) {
++    if ((AsciiStrLen (Cursor) >= 15) &&
++        (CompareMem (Cursor, "x1e-rtc-offset=", 15) == 0)) {
++      return;
++    }
++  }
++
++  DataSize   = sizeof (RtcInfo);
++  Attributes = 0;
++  Status = gRT->GetVariable (
++                  L"RTCInfo",
++                  (EFI_GUID *)&mQualcommRtcInfoGuid,
++                  &Attributes,
++                  &DataSize,
++                  RtcInfo
++                  );
++  if (EFI_ERROR (Status) || (DataSize < 8)) {
++    return;
++  }
++
++  // GetVariable omits sysfs's 4-byte attributes prefix; payload field 0 is
++  // the GPS-epoch offset, converted here to the Unix epoch used by XNU.
++  Offset = ReadUnaligned32 ((CONST UINT32 *)RtcInfo) + 315964800U;
++  AdditionLength = AsciiSPrint (
++                     Addition,
++                     sizeof (Addition),
++                     " x1e-rtc-offset=%u",
++                     Offset
++                     );
++  if ((AdditionLength == 0) || (AdditionLength >= sizeof (Addition))) {
++    return;
++  }
++  Length = AsciiStrLen (CommandLine);
++  if ((Length + AdditionLength) >= Capacity) {
++    return;
++  }
++  CopyMem (CommandLine + Length, Addition, AdditionLength + 1);
++}
++
+ STATIC
+ EFI_STATUS
+ ReadBootVideo (UINT64 Video[6])
+@@ -916,6 +978,7 @@
+       CommandLine[Index] = (CHAR8)Request->BootArgs[Index];
+     }
+   }
++  AppendRtcOffsetArgument (CommandLine, sizeof (CommandLine));
+   mBootLog = BootCmdlineHas (CommandLine, "x1e-dboot-log=1");
+   Root = NULL;
+   Image = NULL;
