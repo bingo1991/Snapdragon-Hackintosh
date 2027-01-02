@@ -32,6 +32,10 @@ extern "C" {
 #define ASUS_EC_FAN_EPROTO  (-71)
 #define ASUS_EC_FAN_EIO     (-5)
 
+/* A transient EC NACK must not erase the last known-good tachometer value.
+ * Keep it for two failed polls, then mark it stale on the third. */
+#define ASUS_EC_FAN_STALE_POLLS 3u
+
 struct asus_ec_fan_io {
     void *ctx;
     int (*transfer)(void *ctx,
@@ -42,6 +46,9 @@ struct asus_ec_fan_io {
 /* Query fan_id 1 or 2 and return the 16-bit little-endian RPM. */
 int asus_ec_fan_read(const struct asus_ec_fan_io *io, uint8_t fan_id, uint16_t *rpm);
 const char *asus_ec_fan_result_name(int result);
+uint32_t asus_ec_fan_merge_reads(uint32_t previous_valid,
+                                 const int results[ASUS_EC_FAN_COUNT],
+                                 uint32_t misses[ASUS_EC_FAN_COUNT]);
 
 #ifdef __cplusplus
 }

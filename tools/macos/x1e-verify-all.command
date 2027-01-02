@@ -654,6 +654,8 @@ if [ "$USB_READER_ENUM" = 1 ] && [ "$REMOVABLE_DISK" = 1 ]; then
     result PASS "Genesys 1507:1889 TF reader enumerated and exposed an additional disk"
 elif [ "$USB_READER_ENUM" = 1 ]; then
     result FAIL "Genesys 1507:1889 TF reader enumerated, but no removable media disk appeared"
+elif grep -q '"UsbEnumerationState" = 1' "$LOGS/usb-ioreg.txt" 2>/dev/null; then
+    result FAIL "The USB2 TF controller has an unnamed partially-enumerated device (state=1), but Genesys 1507:1889 descriptors did not complete"
 else
     # Do not match the root IOKitDiagnostics dictionary: its class table
     # contains strings such as IOPortTransportStateSD on every boot.
@@ -813,12 +815,20 @@ fi
 section "NPU/CDSP"
 capture npu-ps /bin/ps axww -o pid=,command=
 capture npu-stats /usr/sbin/sysctl debug.x1e_cdsp_pas debug.x1e_cdsp_pas_status debug.x1e_cdsp_fw debug.x1e_cdsp_stats
+capture npu-runstats /bin/cat /var/run/x1e-npud.stats
 if [ -x /usr/local/bin/x1e-ane-stat ]; then
     capture npu-ane-stat /usr/local/bin/x1e-ane-stat --json
 fi
 if grep -q 'X1ECdspNpu' "$LOGS/ioreg.txt" 2>/dev/null; then
-    if [ -s "$LOGS/npu-ane-stat.txt" ] && grep -Eq '"online"[[:space:]]*:[[:space:]]*true' "$LOGS/npu-ane-stat.txt" 2>/dev/null; then
+    if [ -s "$LOGS/npu-ane-stat.txt" ] &&
+       grep -Eq '"online"[[:space:]]*:[[:space:]]*true' "$LOGS/npu-ane-stat.txt" 2>/dev/null &&
+       grep -Eq '"hmx_ready"[[:space:]]*:[[:space:]]*1' "$LOGS/npu-ane-stat.txt" 2>/dev/null; then
         result PASS "X1ECdspNpu is loaded and x1e-npud reports the NPU online"
+    elif [ -s "$LOGS/npu-stats.txt" ] &&
+         grep -q 'stage=11' "$LOGS/npu-stats.txt" 2>/dev/null &&
+         grep -q 'glinkUp=1' "$LOGS/npu-stats.txt" 2>/dev/null &&
+         grep -q 'rootPdStage=5' "$LOGS/npu-stats.txt" 2>/dev/null; then
+        result WARN "CDSP transport and RootPD are ready, but x1e-npud is offline or has not reached online/HMX"
     else
         result PASS "X1ECdspNpu is loaded (inert until PAS bring-up or x1e-npud is requested)"
     fi
@@ -832,14 +842,14 @@ section "USB4 / Thunderbolt"
 capture usb4-status /usr/sbin/sysctl debug.x1e_usb4_status
 capture thunder /usr/sbin/system_profiler SPThunderboltDataType -detailLevel full
 capture thunder-ioreg /usr/sbin/ioreg -l -w0 -p IOThunderbolt
-if echo "$BOOT_ARGS" | grep -Eq '(^|[[:space:]])x1e-usb4=[1-9][0-9]*([[:space:]]|$)'; then
+if grep -q 'boot_mask=0x3' "$LOGS/usb4-status.txt" 2>/dev/null; then
     if [ -s "$LOGS/thunder-ioreg.txt" ] && grep -q 'IOThunderbolt' "$LOGS/thunder-ioreg.txt" 2>/dev/null; then
-        result PASS "Thunderbolt/USB4 tunnel service is present with USB4 enabled"
+        result PASS "ASUS USB4/TB4 ports 0/1 are enabled by default and the tunnel service is present"
     else
-        result FAIL "USB4 boot argument is active, but the Thunderbolt tunnel service is absent"
+        result FAIL "ASUS USB4/TB4 mask is enabled, but the Thunderbolt tunnel service is absent"
     fi
 elif grep -q 'X1EUsb4' "$LOGS/ioreg.txt" 2>/dev/null; then
-    result SKIP "X1EUsb4 is loaded inert; select the native GPU USB4/TB4 entry to test port 0/1"
+    result SKIP "X1EUsb4 is loaded but USB4 Port 0/1 are disabled in this boot"
 else
     result FAIL "X1EUsb4 is not present in this kernel collection"
 fi
@@ -866,10 +876,17 @@ info "Boot time: $(/usr/sbin/sysctl -n kern.boottime 2>/dev/null)"
 result WARN "Cross-boot RTC persistence requires a cold-boot check; run a lid close/open cycle for sleep/wake telemetry"
 
 section "ASUS fan and EC"
-capture fan-sysctl /usr/sbin/sysctl debug.x1e_ec_fans debug.x1e_fan1_rpm debug.x1e_fan2_rpm \
-    debug.x1e_tsens_max_mc debug.x1e_tsens
-FAN1="$(sed -n 's/^debug\.x1e_fan1_rpm: //p' "$LOGS/fan-sysctl.txt" 2>/dev/null | head -n 1)"
-FAN2="$(sed -n 's/^debug\.x1e_fan2_rpm: //p' "$LOGS/fan-sysctl.txt" 2>/dev/null | head -n 1)"
+capture_pipe fan-sysctl /bin/bash -c '
+    for sample in 1 2 3 4 5; do
+        printf "=== sample %s ===\n" "$sample"
+        /usr/sbin/sysctl debug.x1e_ec_fans debug.x1e_fan1_rpm debug.x1e_fan2_rpm \
+            debug.x1e_tsens_max_mc debug.x1e_tsens
+        [ "$sample" = 5 ] || sleep 1
+    done'
+FAN1="$(awk '/^debug\.x1e_fan1_rpm:/ {v=$2; if (v ~ /^[0-9]+$/) good=v}
+              END {if (good != "") print good}' "$LOGS/fan-sysctl.txt" 2>/dev/null)"
+FAN2="$(awk '/^debug\.x1e_fan2_rpm:/ {v=$2; if (v ~ /^[0-9]+$/) good=v}
+              END {if (good != "") print good}' "$LOGS/fan-sysctl.txt" 2>/dev/null)"
 TEMP_MC="$(sed -n 's/^debug\.x1e_tsens_max_mc: //p' "$LOGS/fan-sysctl.txt" 2>/dev/null | head -n 1)"
 [ -z "$TEMP_MC" ] || info "SoC maximum temperature: ${TEMP_MC} mC"
 case "${FAN1:-}" in

@@ -2,7 +2,7 @@
 
 适用机型：ASUS Vivobook S 15 S5507QAD（Snapdragon X Elite X1E-78-100，32 GB，2880×1620，无触控屏）。
 
-UniXNU 菜单第 1 项是默认的 Windows，第 2 项是 Ubuntu。验证 macOS 时选第 3 项 **macOS 27.3.1 26C91 (native GPU)**；失败时选第 4 项 **CPU graphics 60 Hz** 对照。第 5 项 **native GPU, USB4/TB4** 只用于 SoC USB4 Port 0/1 验证。每次只改变一个外部条件，方便定位问题。
+UniXNU 菜单第 1 项是默认的 Windows，第 2 项是 Ubuntu。验证 macOS 时选第 3 项 **macOS 27.3.1 26C91 (native GPU, USB4/TB4)**；它通过 ASUS 板级默认值启用 USB4 Port 0/1。失败时选第 4 项 **CPU graphics 60 Hz**，该降级项显式使用 `x1e-usb4=0`。每次只改变一个外部条件，方便定位问题。
 
 > 本清单是后续对照与推进的唯一跟踪文档：先看第 0 节确认与上游 Yoga 的差距，再按 0.1 的优先级推进；每完成一轮实机验证，更新对应勾选与状态。
 
@@ -26,17 +26,17 @@ UniXNU 菜单第 1 项是默认的 Windows，第 2 项是 Ubuntu。验证 macOS 
 | 扬声器 / 麦克风 | ✅ 四扬声器 + 麦克风 | ✅ 2 扬声器 / ✅ 麦克风 | 单 WSA 总线 2 声道（ASUS 特有）；麦克风非零采样与扬声器发声已实测。视频播放期另有 `HALS_IOThread ... workgroup -1`，需与画面失败分开取证，不能仅凭该行判定无声（P1） |
 | 电池 | ✅ 健康/循环/80% 上限 | ✅ 健康/循环 | 2027-01-01 实测电池/SMC/80% 上限/PowerLog PASS；RTC 跨启动持久化待冷启动验证（P2） |
 | OV02C10 摄像头 | ✅ Photo Booth + FaceTime | ✅ Photo Booth / AVFoundation | 无快门/隐私灯 GPIO；FaceTime 未单独测试（P2） |
-| Hexagon NPU | 🔧 | ⏳ 已构建，待实机 | 26C91 组合 KC 已包含惰性 `X1ECdspNpu`；Linux 已交叉构建 `x1e-npud`、`x1e-ane-stat`、`x1e-aned`、`libcdsprpc.dylib` 与 Hexagon skeleton，QEMU 数值回归 PASS；ASUS 配套固件/DSP 文件已按阶段脚本准备（P1） |
-| 4K 视频硬解 | ✅ H.264/HEVC/VP9/AV1 | 🔧 | **HEVC 4K 10-bit、H.264 1080/4K × CABAC/CAVLC、4K CAVLC POC0 重排样片均已实机硬解通过**；原流即使在 `async=1` 下仍停在 submitted、p20 `ebd=1/fbd=0`，同步首帧假设已排除（CW-0038，P0） |
+| Hexagon NPU | 🔧 | 🔧 前台 bring-up 已通 | 实机 CDSP 已到 `stage=11 glinkUp=1 rootPdStage=5`，`x1e-npud` 曾报告 `online hmx=1`、`arch=0x73/hvx=1024/vtcm=8192KB/mhz=1401`。CDSP RootPD 启动竞态已修复；Apple ANE 服务接管与 NPU 活跃态睡眠仍未测试（P1） |
+| 4K 视频硬解 | ✅ H.264/HEVC/VP9/AV1 | 🔧 原 H.264 流仍失败 | HEVC 4K 10-bit 已连续解码 4440 帧；H.264 1080p/4K、CABAC/CAVLC 与 POC0 重排对照曾通过。原 H.264 High 文件提交首帧后仍无输出、`ebd=1/fbd=0`；已部署 no-VUI/no-HRD/video_format=5 单变量样片定位（P0） |
 | USB-C DP 外接显示 | ✅ 三口 4K/144 Hz | ✅ | 用户确认 USB-C DP 显示正常；剩余问题是稳定性、内容完整性与外部 4K/DPU 2560×1840 上限，另开待办（P2） |
 | HDMI（PS185HDM / DP2） | ➖（Yoga 无） | ✅ | ASUS 特有：稳定 KC 下用户实测动态插入 HDMI 已出画面；现有 DP2 passthrough 链路可用。新增诊断 HPD 候选未启动，不影响显示本身 |
 | 单线触控显示器 | ✅ | ➖/⏳ | 无触控硬件；外接触控未测（P3） |
-| 雷电 / USB4 | 🔧 40 Gb/s | ⏳ 已构建，待实机 | 26C91 组合 KC 已包含惰性 `X1EUsb4`；USB4/TB4 独立菜单项使用 `x1e-usb4=3`，只允许 ASUS SoC Port 0/1；真实 40 Gb/s / 隧道 NVMe / USB4 DP 待实机（P1） |
+| 雷电 / USB4 | 🔧 40 Gb/s | 🔧 控制器/总线已枚举 | 可选 USB4/TB4 启动项已实机显示两路 Thunderbolt/USB4 Bus（最多 40 Gb/s）；新构建把 Port 0/1 掩码 `0x3` 设为 ASUS 默认并在 CPU 降级项关闭。真实 USB4 NVMe、USB4 DP 与睡眠唤醒仍待接设备验证（P1） |
 | 睡眠 / 唤醒 | ⏳ | ✅ s2idle | 2026-12-22 实测合盖/定时唤醒；2027-01-01 本轮未做睡眠测试（s2idle count=0）；外接 USB/DP 唤醒待做（P2） |
 | iPhone 镜像 / 随航 / 接力 | ⏳ | ⏳ | 未验证（P3） |
 | iOS/iPadOS App Store | ⏳ FairPlay `-42004` | ⏳ 同样受限 | 上游 #19（P3） |
-| ASUS 风扇 / EC | ➖（Yoga EC 已验证） | ⏳ 已构建，待实机 | 复用 `X1EI2CHID` 的 GENI I²C 总线，在同一条 0x00B94000 总线上每秒只读查询 0x76 EC 的 fan 1/2；协议 host test 通过，待下一次实机验证 `debug.x1e_ec_fans` 与 `debug.x1e_fan{1,2}_rpm`（P1，ASUS 特有） |
-| TF 卡控制器 | ➖（Yoga 无） | 🔧 | ASUS 特有。稳定 KC 下 USB 树无 Genesys `1507:1889`；`X1EUsbXhci@02000000` 当前 boot 累计 72 条 command failure/USBSTS 0x18。Linux `xhci-hcd.3.auto` 同卡可枚举，根因需转向 DWC3 power-state/quirks 与 macOS handoff（P1） |
+| ASUS 风扇 / EC | ➖（Yoga EC 已验证） | 🔧 硬件已通，修正待回归 | 实机已读到 fan1≈2580–2640、fan2≈2280–2340 RPM；约半数轮询短暂 NACK。最新构建已接入 `asus_ec_fan_merge_reads()`，保留最近有效值两个失败拍、第三拍才过期，待重启确认 `-1` 抖动消失（P1，ASUS 特有） |
+| TF 卡控制器 | ➖（Yoga 无） | 🔧 部分枚举 | ASUS 特有。macOS USB2 TF 控制器上已出现 `IOUSBHostDevice` 未命名节点且 `UsbEnumerationState=1`，但 Genesys `1507:1889` 描述符和存储卷仍未完成；不要再按“完全无设备”判断（P1） |
 | USB-A ×2 | ➖（Yoga 无） | 🔧 待回归 | ASUS 特有 |
 | 隐私 / 定位 / 录屏 | 未列 | ✅ | 已修复，需回归 |
 | Apple Account / App Store | 未列 | 🔧 | FairPlay KC 已消除旧 `-43004/-8004`；当前直接登录在本地 token-key 阶段失败（`-7007`、`continuation-key token is missing`），续期 401；BAA `Code=-1` 是本地无 SEP bridge 的必然结果，不得绕过认证。先抓登录全过程并核对钥匙串/Data Protection（P1） |
@@ -52,17 +52,18 @@ UniXNU 菜单第 1 项是默认的 Windows，第 2 项是 Ubuntu。验证 macOS 
 | 优先级 | 项目 | 当前状态 | 下一步 / 验收 |
 | :---: | --- | --- | --- |
 | P0 | GPU Native 新 KC 回归 | **第五轮实机通过**：稳定 KC `b1689afb...` 下脚本完整运行 18m37s，之后正常使用并 clean shutdown/MACH Reboot；无 panic/硬复位 | 保持稳定基线，后续 KC 改动必须单变量 |
-| P0 | 本地 HDR/SDR 视频播放 | 历史 HEVC/H.264 矩阵通过；最新 QuickTime 实机中，4K H.264 创建了 VPU AVC 会话并提交首帧但未收到 decoded，HEVC 未到达 daemon，且 `AudiovisualThumb` 打开 VideoToolbox user client 时被 MACF 拒绝 | 新 KC 已为 QuickTime/QuickLook/VTDecoder 指定辅助进程补充 `NativeSandboxGrantProcess`；重启后按桌面 `下一步怎么做.md` 在 QuickTime 试 H.264/HEVC 再跑 all，读取 `+dec/dsta/dfrm/decoded` 与 p20 `ebd/fbd` |
+| P0 | Windows 11 回归 | **正常**。此前“自动修复后黑屏”已确认是 Windows 开启了仅外屏模式，并非分区、BCD 或更新损坏 | 不再作为故障项；保留 BCD 备份即可 |
+| P0 | 本地 HDR/SDR 视频播放 | HEVC 4K 10-bit 可稳定硬解并显示 Dolby Vision；通用 H.264 矩阵通过，但原 H.264 High 流在提交首帧后无 decoded、`ebd=1/fbd=0` | 用已部署的 no-VUI/no-HRD/video_format=5 三件单变量样片定位 SPS/VUI 组合；同时做 NPU 开/停的同文件 A/B |
 | P1 | AirDrop / AWDL（SoC，用户优先） | 软件 AWDL 驱动已在 KC 中；已部署 `awdl=1` 并修正验收脚本 | 默认项启动后查 `ifconfig awdl0`、`sysctl debug.x1e_wifi_awdl_stats`；确认 Wi-Fi 仍关联后与 iPhone/Mac 做发现和互传 |
-| P1 | USB4 / TB4（SoC，用户优先） | 组合 KC 已带惰性 `X1EUsb4`，USB4 菜单项 `x1e-usb4=3`，usb4 host 测试全过 | 选第 5 项启动，确认 `debug.x1e_usb4_status boot_mask=0x3`、`SPThunderboltDataType` 与 USB-C DP 回归；再接 USB4 NVMe/TB 设备 |
-| P1 | NPU / CDSP（SoC，用户优先） | 惰性 `X1ECdspNpu` 已编入 26C91 KC；Linux 用户态与 Hexagon skeleton 已构建，host/QEMU 全部 PASS；ASUS 固件/DSP 待离线装入 p17 | 先跑桌面 `x1e-npu-bringup.command`；验收 `stage=11 glinkUp=1 rootPdStage=5`、`x1e-ane-stat` online/HMX，再评估 `x1e-aned` 接管 |
+| P1 | USB4 / TB4（SoC，用户优先） | 两路控制器/Thunderbolt 服务已实机枚举；当前构建将 USB4 合并进默认 Native GPU 项，并修正 xHCI 侧错误的端口掩码校验 | 默认第 3 项启动后确认 `boot_mask=0x3`、普通 USB-A/USB-C DP 与 Wi-Fi/蓝牙回归，再接 USB4 NVMe/TB 设备 |
+| P1 | NPU / CDSP（SoC，用户优先） | 前台 `x1e-npud` 已实测 `online/hmx=1`；RootPD 启动竞态已修复，日志持久化到 `~/Library/Logs/X1E/` | 验证默认重建 KC 上的 bring-up；随后做 HEVC/NPU 同文件开-停 A/B，再决定是否自动接管 Apple ANE 服务 |
 | P1 | 蓝牙配对、持久化与重连 | 第四轮实测控制器 On、地址有效、扫描可用；当前 boot 无 `STATUS 712`，该旧计数误报已修正。配对 iPhone 后仍不能连接 | 重启后先开 `log stream`，执行“配对→断开→重连”；验收 Connected、LinkKey、当前 boot 712=0；若仍无 Connect/Pair XPC，查 BluetoothUI→bluetoothd |
 | P1 | USB 控制器回归（A×2 / TF / C×2） | 稳定 KC 下无 Genesys `1507:1889`；TF xHCI 每约 7.4 秒报 controller command failure/USBSTS 0x18，当前 boot 72 条 | 对照 Linux `xhci-hcd.3.auto` 的 power-state/quirk 行为，修 macOS controller halt/command failure；不要再把 PTN3222 供电时序当作唯一根因 |
 | P1 | ASUS HDMI（DP2 / PS185HDM） | **用户实机通过**：动态插入 HDMI 已显示画面；现有 DP2 passthrough 可用 | 保持稳定；仅继续记录分辨率、长时间稳定性与热插拔回归，不启用候选 HPD 线程 |
 | P1 | Apple Account 登录与持久化 | FairPlay 已加载且 `-43004/-8004` 消失；直接登录在本地 token-key 阶段失败（`-7007`、continuation-key missing）并收到续期 401。BAA `Code=-1` 是本地 bridge 设计结果 | 先抓 `akd/appleaccountd/SecurityAgent/AuthKit/AppleAccount` live log，核对 `diskutil apfs list`、`fdesetup status`、`security list-keychains/default-keychain` 与 keychain/Data Protection 写失败；不得伪造身份或绕过认证 |
 | P1 | USB-C DP 外接显示 | 已实测可用；用户确认显示正常 | 仅做稳定性与内容完整性回归；单独评估解除 2560×1840 DPU 上限以支持 4K |
 | P1 | 麦克风 | **2027-01-01 实机 PASS**：脚本捕获到非零采样，CoreAudio 设备可见 | 已通过；建议在 QuickTime/语音备忘录做一次用户侧听感确认 |
-| P1 | ASUS 风扇/EC（macOS） | macOS 只读 EC kext 已构建进组合 KC：与键盘共用同一 GENI 总线，host 协议测试通过；同时复用 `debug.x1e_tsens_max_mc` 提供 SoC 温度 | 重启后运行 `x1e-verify-all.command`，验收两路 RPM；观察键盘/触控板回归后再考虑轮询频率或写入控制 |
+| P1 | ASUS 风扇/EC（macOS） | 硬件只读已实机通过；最新构建已接入短时 NACK 合并（保留两个失败拍、第三拍过期），验证脚本同时连续采样 5 次 | 下一次重启确认 `valid=0x3` 稳定、`-1` 抖动消失，并回归 SoC 温度、键盘与触控板 |
 | P2 | 睡眠外设唤醒 | s2idle 已实测（`count=35 aborts=0`）；2027-01-01 本轮未做睡眠测试（count=0） | 外接 USB/DP 唤醒与外接显示回归 |
 | P1 | 键盘 Setup Assistant 每次启动弹出 | 第四轮当前 boot 未发现 KSA 进程或本机启动日志；旧验证的跨启动误报已在当前 boot 过滤中修正 | 下一次重启继续确认 KSA 不出现；再重启一次并读回三域键未丢，不能只以一次启动判定持久化 |
 | P1 | Wi-Fi 自动连接 / WPA3 | 2027-01-01 实测开机后已自动关联已知网络（DHCP BOUND、FT_PSK） | WPA3 回归；保留 `wifi-summary.txt` |

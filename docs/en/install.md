@@ -278,9 +278,8 @@ On reboot:
 
 1. Entry 1, **Windows Boot Manager**, is the default selection.
 2. Entry 2, **Ubuntu Linux**, chainloads its existing ESP bootloader.
-3. Entry 3, **macOS 27 (native GPU)**, is the hardware-verified macOS target.
-4. Entry 4, **macOS 27 (CPU graphics, 60 Hz)**, is the fallback.
-5. Entry 5, **macOS 27 (native GPU, USB4/TB4)**, is the opt-in USB4 profile.
+3. Entry 3, **macOS 27.3.1 26C91 (native GPU, USB4/TB4)**, is the hardware-verified macOS target; the ASUS board default enables USB4 Port 0/1 without adding a boot argument.
+4. Entry 4, **macOS 27.3.1 26C91 (CPU graphics 60 Hz)**, is the fallback and explicitly passes `x1e-usb4=0`.
 
 If a new KC does not reach the desktop, restore the last known-good KC/ADT/trustcache from Linux instead of repeatedly writing other partitions.
 
@@ -377,7 +376,7 @@ sudo /usr/local/libexec/x1e-enable-remote.sh
 ### Known limitations / not yet validated
 
 - **Apple Account / App Store sign-in**: the signed local MobileActivation bridge (`x1e-absentd`, installed through `k27-deny-exec`) is in the default build and keeps `mobileactivationd` running; interactive Apple Account sign-in and local Find My Mac enabling were verified on ASUS on 2026-12-22 (see the ASUS status notes). The bridge returns clean local errors for BAA/DCRT/UCRT/attestation and is not a SEP bypass; App Store sign-in was also verified (possible display/UI anomalies remain under investigation) and advanced SEP/OIC-backed Activation Lock/lost-mode attestation remains limited.
-- **USB4 / Thunderbolt 4**: the combined 26C91 KC now includes `X1EUsb4` built with `X1E_USB4=1`; the default entry leaves it inert (`X1EUsb4RawMask=0`). The opt-in `macos-usb4` entry uses `x1e-usb4=3` and permits only ASUS SoC ports 0/1. Its raw command line is 933 bytes and 959/1000 after the maximum dynamic RTC suffix; real USB4 storage, USB4 DP and 40 Gb/s device validation remain pending.
+- **USB4 / Thunderbolt 4**: the combined 26C91 KC now includes `X1EUsb4` built with `X1E_USB4=1`. On ASUS, the default entry enables board mask `0x3` (SoC ports 0/1) when `x1e-usb4` is absent, while the CPU fallback explicitly uses `x1e-usb4=0`. The default command line is 972 raw bytes, or 998/1000 bytes with the maximum dynamic RTC suffix; real USB4 storage, USB4 DP and 40 Gb/s device validation remain pending.
 - **Hexagon NPU / CDSP**: the combined 26C91 KC now contains an inert `X1ECdspNpu`. On Linux, `tools/cdsp-npu/build.sh` builds both the Hexagon v73 skeleton and `libcdsprpc.dylib`, `x1e-npud`, `x1e-ane-stat`, and `x1e-aned`. Host/autostart and QEMU numeric regressions pass; first hardware bring-up uses the desktop `x1e-npu-bringup.command` to start only a foreground `x1e-npud`.
 - **Upstream Metal frontend features**: the AIR compiler pool, disk pack cache, dynamic threadgroup specialization and A740 blit/UCHE changes were rebuilt into the ASUS Linux GPU bundle from merged NativeMetal/Mesa sources (Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`) and loaded by WindowServer on `26B8125`; the Weather depth-mip rebuild adds TILE6_3 depth/stencil mip support, its five-level probe passes and Weather launches cleanly; logged-in Photos gallery/UI validation and ASUS performance benchmarks are still pending.
 

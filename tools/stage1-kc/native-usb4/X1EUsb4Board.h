@@ -16,13 +16,25 @@ namespace x1e_usb4 {
 
 #if X1E_MACHINE_ASUS_VIVOBOOK_S15
 static constexpr uint32_t kBoardPortMask = 0x3u;
+static constexpr bool kEnableUsb4ByDefault = true;
 #define X1E_USB4_BOARD_NAME "ASUS Vivobook S 15"
 static constexpr uint32_t kBoardDeviceNameFirstWord = 0x41535553u; // "ASUS"
 #else
 static constexpr uint32_t kBoardPortMask = 0x7u;
+static constexpr bool kEnableUsb4ByDefault = false;
 #define X1E_USB4_BOARD_NAME "Yoga Slim 7x"
 static constexpr uint32_t kBoardDeviceNameFirstWord = 0x596f6761u; // "Yoga"
 #endif
 static constexpr const char *kBoardDeviceName = X1E_USB4_BOARD_NAME;
+
+static inline uint32_t bootPortMaskOrBoardDefault(uint32_t rawMask, bool hasBootArg)
+{
+    return (hasBootArg || !kEnableUsb4ByDefault) ? rawMask : kBoardPortMask;
+}
+
+static inline bool isValidBoardPortMask(uint32_t mask)
+{
+    return (mask & ~kBoardPortMask) == 0u;
+}
 
 } // namespace x1e_usb4

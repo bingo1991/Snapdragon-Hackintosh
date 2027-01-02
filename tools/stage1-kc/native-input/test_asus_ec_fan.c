@@ -68,5 +68,25 @@ int main(void)
     assert(asus_ec_fan_read(&io, 2u, &rpm) == 0);
     assert(rpm == 0xffffu);
 
+    uint32_t valid = 0x3u;
+    uint32_t misses[ASUS_EC_FAN_COUNT] = {0, 0};
+    int results[ASUS_EC_FAN_COUNT] = {0, 0};
+
+    assert(asus_ec_fan_merge_reads(valid, results, misses) == 0x3u);
+    assert(misses[0] == 0u && misses[1] == 0u);
+
+    results[0] = 1; /* GENI_I2C_NACK */
+    assert(asus_ec_fan_merge_reads(valid, results, misses) == 0x3u);
+    assert(misses[0] == 1u && misses[1] == 0u);
+
+    assert(asus_ec_fan_merge_reads(valid, results, misses) == 0x3u);
+    assert(misses[0] == 2u);
+    assert(asus_ec_fan_merge_reads(valid, results, misses) == 0x2u);
+    assert(misses[0] == ASUS_EC_FAN_STALE_POLLS);
+
+    results[0] = 0;
+    assert(asus_ec_fan_merge_reads(valid, results, misses) == 0x3u);
+    assert(misses[0] == 0u);
+
     return 0;
 }

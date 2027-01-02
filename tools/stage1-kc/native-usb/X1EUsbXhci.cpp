@@ -29,6 +29,7 @@
 #include "../native-display/X1EPlatformShared.h"
 #include "../native-display/QcomRpmh.h"
 #if X1E_USB4_HANDOFF
+#include "../native-usb4/X1EUsb4Board.h"
 #include "../native-usb4/X1EUsb4Reservation.h"
 #endif
 #if X1E_USB4_PORT2
@@ -2225,10 +2226,11 @@ bool X1EUsbManager::start(IOService *provider)
     uint16_t validSids[kControllerCount] = {};
     uint32_t validCount = 0;
 #if X1E_USB4_HANDOFF
-    uint32_t portMask = 0;
-    PE_parse_boot_argn("x1e-usb4", &portMask, sizeof(portMask));
-    gUsb4PortMask = ((portMask & ~0x5u) == 0u) ? portMask : 0u;
-    gExcludedBus = x1e_usb4::reserveAtBoot(portMask) ? x1e_usb4::kReservedBus : 0;
+    uint32_t portMask = 0u;
+    const bool hasBootMask = PE_parse_boot_argn("x1e-usb4", &portMask, sizeof(portMask));
+    portMask = x1e_usb4::bootPortMaskOrBoardDefault(portMask, hasBootMask);
+    gUsb4PortMask = x1e_usb4::isValidBoardPortMask(portMask) ? portMask : 0u;
+    gExcludedBus = x1e_usb4::reserveAtBoot(gUsb4PortMask) ? x1e_usb4::kReservedBus : 0;
     gBootIdle = false;
 #if X1E_USB4_PORT2
     bootState = gExcludedBus ? x1e_usb4::BootState::Excluded : x1e_usb4::BootState::Unavailable;

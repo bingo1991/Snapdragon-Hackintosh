@@ -6,8 +6,18 @@ set -euo pipefail
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/usr/local/libexec"
 
 if [ "$(id -u)" -ne 0 ]; then
-    exec sudo "$0" "$@"
+    user_home="${HOME:-/Users/$(id -un)}"
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    export X1E_NPU_RUN_LOG="${X1E_NPU_RUN_LOG:-$user_home/Library/Logs/X1E/npu-bringup-$stamp.log}"
+    exec sudo -E "$0" "$@"
 fi
+
+RUN_LOG="${X1E_NPU_RUN_LOG:-/var/log/x1e-npu-bringup.log}"
+mkdir -p "$(dirname "$RUN_LOG")"
+touch "$RUN_LOG"
+chmod 0644 "$RUN_LOG"
+exec > >(tee -a "$RUN_LOG") 2>&1
+printf 'NPU bring-up log: %s\n' "$RUN_LOG"
 
 NPUD=/usr/local/bin/x1e-npud
 NPUD_STAT=/usr/local/bin/x1e-ane-stat
@@ -60,12 +70,19 @@ case "$stage" in
         ;;
 esac
 
-stats="$(sysctl -n debug.x1e_cdsp_stats)"
+stats=""
+for _ in $(seq 1 30); do
+    stats="$(sysctl -n debug.x1e_cdsp_stats)"
+    case "$stats" in
+        *'stage=11 glinkUp=1'*'rootPdStage=5'*) break ;;
+    esac
+    sleep 1
+done
 case "$stats" in
     *'stage=11 glinkUp=1'*'rootPdStage=5'*) ;;
     *)
         sysctl debug.x1e_cdsp_pas_status debug.x1e_cdsp_stats
-        echo 'CDSP transport did not reach stage=11 / GLINK UP / Root PD ready.' >&2
+        echo 'CDSP transport did not reach stage=11 / GLINK UP / Root PD ready within 30 seconds.' >&2
         exit 1
         ;;
 esac
@@ -73,6 +90,47 @@ esac
 sysctl -w debug.x1e_cdsp_irq=1
 sysctl -w debug.x1e_cdsp_coherent=1
 echo "$stats"
-echo 'CDSP transport is ready. Starting x1e-npud in the foreground; keep this window open.'
-echo 'Press Ctrl-C to stop x1e-npud. Run x1e-ane-stat from another Terminal to inspect it.'
-exec "$NPUD"
+echo 'CDSP transport is ready. Starting x1e-npud and waiting for the NPU to become online.'
+
+"$NPUD" &
+npud_pid=$!
+
+cleanup() {
+    if kill -0 "$npud_pid" 2>/dev/null; then
+        kill -TERM "$npud_pid" 2>/dev/null || true
+        wait "$npud_pid" 2>/dev/null || true
+    fi
+}
+trap cleanup INT TERM
+
+ready=0
+for _ in $(seq 1 60); do
+    if ! kill -0 "$npud_pid" 2>/dev/null; then
+        set +e
+        wait "$npud_pid"
+        rc=$?
+        set -e
+        echo "x1e-npud exited before becoming online (rc=$rc)."
+        echo "Log: $RUN_LOG"
+        exit "${rc:-1}"
+    fi
+    if "$NPUD_STAT" 2>/dev/null | grep -q '^npud  : online .*hmx=1 '; then
+        ready=1
+        break
+    fi
+    sleep 1
+done
+
+if [ "$ready" -ne 1 ]; then
+    echo 'x1e-npud did not report online/HMX within 60 seconds.'
+    "$NPUD_STAT" || true
+    sysctl debug.x1e_cdsp_pas_status debug.x1e_cdsp_stats || true
+    echo "Log: $RUN_LOG"
+    cleanup
+    exit 4
+fi
+
+echo 'NPU is online and HMX is ready. Keep this window open while using NPU services.'
+echo 'Press Ctrl-C to stop x1e-npud.'
+"$NPUD_STAT"
+wait "$npud_pid"

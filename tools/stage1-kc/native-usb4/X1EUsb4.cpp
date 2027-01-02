@@ -2,7 +2,8 @@
 /*
  * X1EUsb4.cpp: Lenovo Yoga Slim 7x (X1E80100) USB4 Host Router 驱动。
  *
- * x1e-usb4 默认值为 0。R1 构建按位启用可用 USB4 口（Yoga 为 1/2/4，ASUS 仅 Port 0/1 即 1/2），
+ * x1e-usb4 在 Yoga 上默认值为 0；ASUS 板级拓扑只有 Port 0/1，因此在没有显式 boot-arg 时默认启用 0x3。
+ * boot-arg 仍可覆盖默认值，包括用 x1e-usb4=0 明确关闭。R1 构建按位启用可用 USB4 口，
  * 自动处理插拔并与 DP 交接端口。早期 U1 探测构建仅接受 Port 0。
  * debug.x1e_usb4_status 只读取缓存。硬件调试入口需单独编译 X1E_USB4_LAB=1。
  */
@@ -1103,11 +1104,12 @@ bool X1EUsb4::start(IOService *provider)
 {
     if (!IOService::start(provider)) return false;
 
-    gRawMask = 0u;
-    PE_parse_boot_argn("x1e-usb4", &gRawMask, sizeof(gRawMask));
+    uint32_t rawMask = 0u;
+    const bool hasBootMask = PE_parse_boot_argn("x1e-usb4", &rawMask, sizeof(rawMask));
+    gRawMask = bootPortMaskOrBoardDefault(rawMask, hasBootMask);
 #if X1E_USB4_R1
     // R1/R2 允许全三口掩码 bits[2:0] (1=Port 0, 2=Port 1, 4=Port 2)，拒绝越界位
-    gAllowedMask = ((gRawMask & ~kBoardPortMask) == 0u) ? gRawMask : 0u;
+    gAllowedMask = isValidBoardPortMask(gRawMask) ? gRawMask : 0u;
 #else
     gAllowedMask = experimentMask(gRawMask);
 #endif

@@ -278,9 +278,8 @@ sudo efibootmgr --bootnext <UniXNU 四位編號>
 
 1. 第 1 項 **Windows Boot Manager** 是預設選取項目。
 2. 第 2 項 **Ubuntu Linux** 由原 ESP 檔案鏈式啟動。
-3. 第 3 項 **macOS 27 (native GPU)** 是目前實機驗證的 macOS 目標。
-4. 第 4 項 **macOS 27 (CPU graphics, 60 Hz)** 是回退。
-5. 第 5 項 **macOS 27 (native GPU, USB4/TB4)** 是可選 USB4 設定。
+3. 第 3 項 **macOS 27.3.1 26C91 (native GPU, USB4/TB4)** 是目前實機驗證的 macOS 目標；ASUS 板級預設值直接啟用 USB4 Port 0/1，不再新增開機參數。
+4. 第 4 項 **macOS 27.3.1 26C91 (CPU graphics 60 Hz)** 是回退，並明確傳入 `x1e-usb4=0`。
 
 若新 KC 進不到桌面，直接從 Linux 還原上一份穩定 KC/ADT/trustcache，不要反覆改寫其他分割區。
 
@@ -377,7 +376,7 @@ sudo /usr/local/libexec/x1e-enable-remote.sh
 ### 已知限制 / 尚未在預設建置驗證
 
 - **Apple Account / App Store 登入**：已簽章的本機 MobileActivation 橋接（`x1e-absentd`，透過 `k27-deny-exec` 安裝）已進入預設建置，可使 `mobileactivationd` 保持執行；ASUS 已於 2026-12-22 實測互動式 Apple Account 登入成功並在本機啟用尋找我的 Mac（見 ASUS 狀態說明）。橋接對 BAA/DCRT/UCRT/證明請求回傳乾淨的本機錯誤，不是 SEP 繞過；App Store 登入也已驗證（可能有顯示/UI 類 bug，待排查），依賴 SEP/OIC 的進階啟用鎖/遺失模式證明仍不完整。
-- **USB4 / Thunderbolt 4**：26C91 組合 KC 已用 `X1E_USB4=1` 編入 `X1EUsb4`，預設項維持惰性（`X1EUsb4RawMask=0`）；可選 `macos-usb4` 項使用 `x1e-usb4=3`，只允許 ASUS SoC Port 0/1。此參數原始 933 位元組，加上最大動態 RTC 後為 959/1000；真實 USB4 儲存、USB4 DP 與 40 Gb/s 裝置驗證仍待完成。
+- **USB4 / Thunderbolt 4**：26C91 組合 KC 已用 `X1E_USB4=1` 編入 `X1EUsb4`；ASUS 預設項在缺少 `x1e-usb4` 參數時啟用板級遮罩 `0x3`（SoC Port 0/1），CPU 回退項明確 `x1e-usb4=0`。預設項原始 972 位元組，加最大動態 RTC 後為 998/1000 位元組；真實 USB4 儲存、USB4 DP 與 40 Gb/s 裝置驗證仍待完成。
 - **Hexagon NPU / CDSP**：26C91 組合 KC 已包含預設惰性的 `X1ECdspNpu`。Linux 的 `tools/cdsp-npu/build.sh` 同時建置 Hexagon v73 skeleton 與 `libcdsprpc.dylib`、`x1e-npud`、`x1e-ane-stat`、`x1e-aned`；host/autostart 與 QEMU 數值回歸通過，首次實機由桌面 `x1e-npu-bringup.command` 只啟動前景 `x1e-npud`。
 - **上游新 Metal 前端功能**：AIR 編譯池、磁碟 pack 快取、動態 threadgroup 特化與 A740 blit/UCHE 改動已從合併後的 NativeMetal/Mesa 原始碼重建進 ASUS Linux GPU bundle（Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`），並在 `26B8125` 上由 WindowServer 載入；天氣深度 mip 重建加入 TILE6_3 深度/模板 mip 支援，5 級探針通過且天氣可正常啟動；已登入工作階段中的 Photos 圖庫/UI 驗證與 ASUS 效能跑分仍待完成。
 

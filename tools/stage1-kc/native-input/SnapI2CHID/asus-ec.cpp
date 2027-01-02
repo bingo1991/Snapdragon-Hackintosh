@@ -21,6 +21,7 @@ struct X1EAsusEcState {
     uint64_t polls;
     uint64_t ok;
     uint64_t failures[ASUS_EC_FAN_COUNT];
+    uint32_t misses[ASUS_EC_FAN_COUNT];
     int32_t last_result[ASUS_EC_FAN_COUNT];
     uint64_t last_poll_us;
     uint64_t last_ok_us;
@@ -86,6 +87,7 @@ static int x1eEcFansSysctl(struct sysctl_oid *, void *, int, struct sysctl_req *
         for (uint32_t i = 0; i < ASUS_EC_FAN_COUNT; i++) {
             copy.rpm[i] = __atomic_load_n(&gAsusEcState.rpm[i], __ATOMIC_RELAXED);
             copy.failures[i] = __atomic_load_n(&gAsusEcState.failures[i], __ATOMIC_RELAXED);
+            copy.misses[i] = __atomic_load_n(&gAsusEcState.misses[i], __ATOMIC_RELAXED);
             copy.last_result[i] = __atomic_load_n(&gAsusEcState.last_result[i], __ATOMIC_RELAXED);
         }
         __atomic_thread_fence(__ATOMIC_ACQUIRE);
@@ -96,18 +98,21 @@ static int x1eEcFansSysctl(struct sysctl_oid *, void *, int, struct sysctl_req *
     const uint64_t nowUs = uptimeUs(abs);
     const uint64_t ageMs = copy.last_poll_us && nowUs >= copy.last_poll_us
                          ? (nowUs - copy.last_poll_us) / 1000u : UINT64_MAX;
+    const uint64_t ageOkMs = copy.last_ok_us && nowUs >= copy.last_ok_us
+                           ? (nowUs - copy.last_ok_us) / 1000u : UINT64_MAX;
     const char *last1 = copy.polls ? asusEcResultName(copy.last_result[0]) : "pending";
     const char *last2 = copy.polls ? asusEcResultName(copy.last_result[1]) : "pending";
     char buf[512];
     const int n = snprintf(
         buf, sizeof(buf),
         "enabled=%u disabled=%u valid=%#x polls=%llu ok=%llu "
-        "fan1=%u fail1=%llu last1=%s fan2=%u fail2=%llu last2=%s age_ms=%llu",
+        "fan1=%u fail1=%llu miss1=%u last1=%s "
+        "fan2=%u fail2=%llu miss2=%u last2=%s age_ms=%llu age_ok_ms=%llu",
         copy.enabled, copy.disabled, copy.valid_mask,
         (unsigned long long)copy.polls, (unsigned long long)copy.ok,
-        copy.rpm[0], (unsigned long long)copy.failures[0], last1,
-        copy.rpm[1], (unsigned long long)copy.failures[1], last2,
-        (unsigned long long)ageMs);
+        copy.rpm[0], (unsigned long long)copy.failures[0], copy.misses[0], last1,
+        copy.rpm[1], (unsigned long long)copy.failures[1], copy.misses[1], last2,
+        (unsigned long long)ageMs, (unsigned long long)ageOkMs);
     return SYSCTL_OUT(req, buf, (size_t)n + 1u);
 }
 
@@ -134,6 +139,8 @@ static void asusEcConfigure(bool enabled)
     __atomic_store_n(&gAsusEcState.enabled, enabled ? 1u : 0u, __ATOMIC_RELAXED);
     __atomic_store_n(&gAsusEcState.disabled, 0u, __ATOMIC_RELAXED);
     __atomic_store_n(&gAsusEcState.valid_mask, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&gAsusEcState.misses[0], 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&gAsusEcState.misses[1], 0u, __ATOMIC_RELAXED);
     asusEcEndUpdate();
 }
 
@@ -193,22 +200,23 @@ void SnapI2CHIDBus::pollAsusEcFans(uint64_t nowUs)
     bool fatal = false;
     bool badReply = false;
     bool changed = false;
+    bool validChanged = false;
     int results[ASUS_EC_FAN_COUNT] = {0, 0};
     uint16_t rpm[ASUS_EC_FAN_COUNT] = {0, 0};
     const uint32_t previous[ASUS_EC_FAN_COUNT] = {
         __atomic_load_n(&gAsusEcState.rpm[0], __ATOMIC_RELAXED),
         __atomic_load_n(&gAsusEcState.rpm[1], __ATOMIC_RELAXED),
     };
+    const uint32_t previousValid =
+        __atomic_load_n(&gAsusEcState.valid_mask, __ATOMIC_RELAXED);
 
     asusEcBeginUpdate();
     const uint64_t polls = __atomic_load_n(&gAsusEcState.polls, __ATOMIC_RELAXED) + 1u;
     __atomic_store_n(&gAsusEcState.polls, polls, __ATOMIC_RELAXED);
-    uint32_t valid = 0;
     for (uint32_t i = 0; i < ASUS_EC_FAN_COUNT; i++) {
         results[i] = asus_ec_fan_read(&io, (uint8_t)(i + 1u), &rpm[i]);
         __atomic_store_n(&gAsusEcState.last_result[i], results[i], __ATOMIC_RELAXED);
         if (results[i] == 0) {
-            valid |= 1u << i;
             __atomic_store_n(&gAsusEcState.rpm[i], rpm[i], __ATOMIC_RELAXED);
             __atomic_store_n(&gAsusEcState.ok,
                              __atomic_load_n(&gAsusEcState.ok, __ATOMIC_RELAXED) + 1u,
@@ -225,11 +233,25 @@ void SnapI2CHIDBus::pollAsusEcFans(uint64_t nowUs)
                 fatal = true;
         }
     }
+    uint32_t misses[ASUS_EC_FAN_COUNT] = {
+        __atomic_load_n(&gAsusEcState.misses[0], __ATOMIC_RELAXED),
+        __atomic_load_n(&gAsusEcState.misses[1], __ATOMIC_RELAXED),
+    };
+    const uint32_t valid = asus_ec_fan_merge_reads(previousValid, results, misses);
+    uint32_t freshValid = 0;
+    if (results[0] == 0)
+        freshValid |= 1u;
+    if (results[1] == 0)
+        freshValid |= 2u;
+    __atomic_store_n(&gAsusEcState.misses[0], misses[0], __ATOMIC_RELAXED);
+    __atomic_store_n(&gAsusEcState.misses[1], misses[1], __ATOMIC_RELAXED);
     __atomic_store_n(&gAsusEcState.valid_mask, valid, __ATOMIC_RELAXED);
     __atomic_store_n(&gAsusEcState.last_poll_us, nowUs, __ATOMIC_RELAXED);
-    if (valid) {
+    if (freshValid) {
         __atomic_store_n(&gAsusEcState.last_ok_us, nowUs, __ATOMIC_RELAXED);
     }
+    validChanged = valid != previousValid;
+    changed = changed || validChanged;
     asusEcEndUpdate();
 
     if (badReply)
@@ -252,11 +274,16 @@ void SnapI2CHIDBus::pollAsusEcFans(uint64_t nowUs)
         setProperty("X1EAsusECState", valid ? "ready" : "waiting");
     }
     for (uint32_t i = 0; i < ASUS_EC_FAN_COUNT; i++) {
-        if ((valid & (1u << i)) && rpm[i] != previous[i])
+        if ((freshValid & (1u << i)) && rpm[i] != previous[i])
             setProperty(i ? "X1EAsusFan2RPM" : "X1EAsusFan1RPM", (uint32_t)rpm[i], 32);
     }
-    if (changed || polls == 1u)
+    if (changed || polls == 1u) {
+        const uint32_t shown[ASUS_EC_FAN_COUNT] = {
+            (valid & 1u) ? rpm[0] : previous[0],
+            (valid & 2u) ? rpm[1] : previous[1],
+        };
         IOLog(LOG_PREFIX "ASUS EC fan1=%u RPM fan2=%u RPM valid=%#x result=%s/%s\n",
-              rpm[0], rpm[1], valid,
+              shown[0], shown[1], valid,
               asusEcResultName(results[0]), asusEcResultName(results[1]));
+    }
 }

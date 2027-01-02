@@ -36,3 +36,26 @@ const char *asus_ec_fan_result_name(int result)
     default: return "transfer";
     }
 }
+
+uint32_t asus_ec_fan_merge_reads(uint32_t previous_valid,
+                                 const int results[ASUS_EC_FAN_COUNT],
+                                 uint32_t misses[ASUS_EC_FAN_COUNT])
+{
+    uint32_t valid = 0;
+
+    for (uint32_t i = 0; i < ASUS_EC_FAN_COUNT; i++) {
+        const uint32_t bit = 1u << i;
+        if (results[i] == 0) {
+            valid |= bit;
+            misses[i] = 0;
+            continue;
+        }
+
+        if (misses[i] < UINT32_MAX)
+            misses[i]++;
+        if (misses[i] < ASUS_EC_FAN_STALE_POLLS)
+            valid |= previous_valid & bit;
+    }
+
+    return valid;
+}
