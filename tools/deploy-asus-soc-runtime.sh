@@ -27,6 +27,7 @@ fi
 for path in \
   "$KC_DIR/kc-x1e.macho" \
   "$KC_DIR/kc-x1e.macho.adt" \
+  "$KC_DIR/kc-x1e.macho.adt.2" \
   "$KC_DIR/kc-x1e.macho.trustcache" \
   "$KC_DIR/kc-x1e.macho.gpuaddon" \
   "$CONFIG" \
@@ -53,6 +54,7 @@ dst="$ESP/EFI/UniXNU"
 install -d -m 0755 "$dst/Payloads"
 install -m 0644 "$KC_DIR/kc-x1e.macho" "$dst/Payloads/kc-x1e.macho"
 install -m 0644 "$KC_DIR/kc-x1e.macho.adt" "$dst/Payloads/kc-x1e.macho.adt"
+install -m 0644 "$KC_DIR/kc-x1e.macho.adt.2" "$dst/Payloads/kc-x1e.macho.adt.2"
 install -m 0644 "$KC_DIR/kc-x1e.macho.trustcache" "$dst/Payloads/kc-x1e.macho.trustcache"
 install -m 0644 "$KC_DIR/kc-x1e.macho.gpuaddon" "$dst/Payloads/kc-x1e.macho.gpuaddon"
 install -m 0644 "$CONFIG" "$dst/unixnu.toml"
@@ -65,6 +67,7 @@ cmp_hash() {
 }
 cmp_hash "$KC_DIR/kc-x1e.macho" "$dst/Payloads/kc-x1e.macho"
 cmp_hash "$KC_DIR/kc-x1e.macho.adt" "$dst/Payloads/kc-x1e.macho.adt"
+cmp_hash "$KC_DIR/kc-x1e.macho.adt.2" "$dst/Payloads/kc-x1e.macho.adt.2"
 cmp_hash "$KC_DIR/kc-x1e.macho.trustcache" "$dst/Payloads/kc-x1e.macho.trustcache"
 cmp_hash "$KC_DIR/kc-x1e.macho.gpuaddon" "$dst/Payloads/kc-x1e.macho.gpuaddon"
 cmp_hash "$CONFIG" "$dst/unixnu.toml"

@@ -6,7 +6,7 @@
 
 本分支的核心最佳化是：**從系統碟建構到使用者空間編譯都不需要另一台 Apple Silicon Mac**。以下只有已在 ASUS 或其 Linux 宿主確認的結果才標為「實測」，並區分「已建置/宿主模擬」與「未移植」。
 
-> **2027-01-02 目前基線**：內建 NVMe 已執行完整 macOS 27.3.1 `26C91`。目前 Linux 版面為 p12 ESP、p14/p15 Windows、p16 保留的 27.2、**p17 目前 macOS Data、p18 iSC、p19 Ubuntu**、p20/p21 恢復分割槽；下文的 p19/p20 歷史記錄沿用了舊 27.2 的編號，不能作為目前版面。
+> **2027-01-02 目前基線**：內建 NVMe 已執行完整 macOS 27.3.1 `26C91`。目前 Linux 版面為 p12 ESP、p14/p15 Windows、**p16 主要工作區（186.3 GiB）、p17 版本升級驗證區（48.4 GiB）、p18 iSC、p19 Ubuntu**、p20/p21 恢復分割槽；p16 使用獨立 APFS container/volume UUID，與 p17 不衝突。選單為 Windows（預設）、Ubuntu、p16 主要系統、p17 驗證系統、退出、重新啟動，不再保留 CPU 繪圖項；下文的 p19/p20 歷史記錄沿用了舊 27.2 的編號，不能作為目前版面。
 >
 > SoC 級優先項已進入同一個組合 KC（`109 fileset / 14 native kexts`，最新 EC/video-audit/USB4-default 建置 SHA-256 `1e3b874c...`）：軟體 AWDL 由預設項 `awdl=1` 啟用；`X1ECdspNpu` 在 PAS bring-up 前保持惰性，`X1EUsb4` 已編入並在 ASUS 預設項啟用板級遮罩 `0x3`（SoC Port 0/1），CPU 回退項明確使用 `x1e-usb4=0`。ASUS EC 唯讀風扇遙測複用 `X1EI2CHID` 的同一條 0x00B94000 GENI I²C 匯流排，每秒查詢 0x76 的 fan 1/2；VideoToolbox 服務同時為 QuickTime/QuickLook 的指定媒體輔助程序補充沙盒存取。NPU 的 Hexagon skeleton 與 4 個 arm64 Mach-O 工具均由 Linux 建置；host/QEMU 數值回歸、USB4 host 與 EC 協定測試通過，ASUS 也已實測 USB4 控制器枚舉和前台 NPU online/HMX；新重編的預設啟動設定仍待重開機回歸。
 

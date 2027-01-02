@@ -1,0 +1,27 @@
+--- a/DarwinBootPkg/Driver/DarwinBoot.c
++++ b/DarwinBootPkg/Driver/DarwinBoot.c
+@@ -955,6 +955,7 @@ Boot (
+   UINTN                           OutsideCapacity;
+   UINTN                           OutsideCount;
+   UINT64                          OutsideBytes;
++  BOOLEAN                         AlternateAdt;
+   DARWIN_LOADER_INPUT             Inputs[DARWIN_INPUT_COUNT];
+ 
+   (VOID)This;
+@@ -980,6 +981,7 @@ Boot (
+   }
+   AppendRtcOffsetArgument (CommandLine, sizeof (CommandLine));
+   mBootLog = BootCmdlineHas (CommandLine, "x1e-dboot-log=1");
++  AlternateAdt = BootCmdlineHas (CommandLine, "adt=2");
+   Root = NULL;
+   Image = NULL;
+   Tree = NULL;
+@@ -1009,6 +1011,9 @@ Boot (
+   CopyMem (TreePath, Request->KernelPath, Length);
+   StrCatS (TreePath, Length / sizeof (CHAR16) + 11, L".adt");
++  if (AlternateAdt) {
++    StrCatS (TreePath, Length / sizeof (CHAR16) + 11, L".2");
++  }
+   Status = ReadFile (Root, TreePath, SIZE_16MB, &Tree, &TreeSize);
+   if (EFI_ERROR (Status)) { goto Fail; }
+   Offset = 0;

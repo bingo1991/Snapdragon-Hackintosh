@@ -34,6 +34,7 @@ python3 "$ROOT/tools/check-unixnu-cmdline.py" "$CONFIG"
 PAYLOADS=(
   kc-x1e.macho
   kc-x1e.macho.adt
+  kc-x1e.macho.adt.2
   kc-x1e.macho.trustcache
   kc-x1e.macho.gpuaddon
 )

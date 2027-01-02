@@ -6,7 +6,7 @@
 
 本分支的核心优化点是：**从系统盘构造到用户态构建都不依赖额外的 Apple Silicon Mac**。本页只把在 ASUS 或 Linux 宿主上验证过的结果标为“实测”，把“已构建/宿主模拟通过”和“未移植”明确区分开。
 
-> **2027-01-02 当前基线**：内置 NVMe 已运行完整 macOS 27.3.1 `26C91`。当前 Linux 布局为 p12 ESP、p14/p15 Windows、p16 保留的 27.2、**p17 当前 macOS Data、p18 iSC、p19 Ubuntu**、p20/p21 恢复分区；下文的 p19/p20 历史记录把旧 27.2 分区编号沿用了下来，不能当作现布局。
+> **2027-01-02 当前基线**：内置 NVMe 已运行完整 macOS 27.3.1 `26C91`。当前 Linux 布局为 p12 ESP、p14/p15 Windows、**p16 主工作区（186.3 GiB）、p17 版本升级验证区（48.4 GiB）、p18 iSC、p19 Ubuntu**、p20/p21 恢复分区；p16 使用独立 APFS container/volume UUID，与 p17 不冲突。菜单为 Windows（默认）、Ubuntu、p16 主系统、p17 验证系统、退出、重启，不再保留 CPU 渲染项；下文的 p19/p20 历史记录把旧 27.2 分区编号沿用了下来，不能当作现布局。
 >
 > SoC 级优先项已进入同一组合 KC（`109 fileset / 14 native kexts`，最新 EC/video-audit/USB4-default 构建 SHA-256 `1e3b874c...`）：软件 AWDL 由默认项 `awdl=1` 启用；`X1ECdspNpu` 在 PAS bring-up 前保持惰性，`X1EUsb4` 已编入并在 ASUS 默认项启用板级掩码 `0x3`（SoC Port 0/1），CPU 回退项显式使用 `x1e-usb4=0`。ASUS EC 只读风扇遥测复用 `X1EI2CHID` 的同一条 0x00B94000 GENI I²C 总线，每秒查询 0x76 的 fan 1/2；VideoToolbox 服务同时为 QuickTime/QuickLook 的指定媒体辅助进程补充沙盒访问。NPU 的 Hexagon skeleton 与 4 个 arm64 Mach-O 工具均由 Linux 构建；host/QEMU 数值回归、USB4 host 与 EC 协议测试通过，ASUS 也已实测 USB4 控制器枚举和前台 NPU online/HMX；新重编的默认启动配置仍待重启回归。
 
