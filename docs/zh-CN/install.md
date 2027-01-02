@@ -379,7 +379,8 @@ sudo /usr/local/libexec/x1e-enable-remote.sh
 ### 已知限制 / 尚未在默认构建验证
 
 - **Apple Account / App Store 登录**：已签名的本地 MobileActivation 桥接（`x1e-absentd`，通过 `k27-deny-exec` 安装）已进入默认构建，可使 `mobileactivationd` 保持运行；ASUS 已于 2026-12-22 实测交互式 Apple Account 登录成功并在本机启用查找我的 Mac（见 ASUS 状态说明）。桥接对 BAA/DCRT/UCRT/证明请求返回干净的本地错误，不是 SEP 绕过；App Store 登录也已验证（可能存在界面显示类 bug，待排查），依赖 SEP/OIC 的高级激活锁/丢失模式证明仍不完整。
-- **USB4 / 雷电 4**：已合并上游第二阶段并适配 ASUS 两个 USB-C 口（Port 0/1）。使用 `X1E_USB4=1` 构建；ASUS legacy 27.2 配置现在可以构建，驱动默认惰性加载（`X1EUsb4RawMask=0`）。USB4 使用可选 `macos-usb4` 菜单项（`x1e-usb4=3`，955/1000 字节）；真实 USB4 存储/DP/雷电硬件验证仍待完成。Yoga legacy 仍要求 26C60 配置。
+- **USB4 / 雷电 4**：26C91 组合 KC 已用 `X1E_USB4=1` 编入 `X1EUsb4`，默认项保持惰性（`X1EUsb4RawMask=0`）；可选 `macos-usb4` 项使用 `x1e-usb4=3`，仅允许 ASUS SoC Port 0/1。该参数原始 933 字节，加最大动态 RTC 后 959/1000；真实 USB4 存储、USB4 DP 与 40 Gb/s 设备验证仍待完成。
+- **Hexagon NPU / CDSP**：26C91 组合 KC 已包含默认惰性的 `X1ECdspNpu`。Linux 的 `tools/cdsp-npu/build.sh` 同时构建 Hexagon v73 skeleton 与 `libcdsprpc.dylib`、`x1e-npud`、`x1e-ane-stat`、`x1e-aned`；host/autostart 与 QEMU 数值回归通过，首次实机由桌面 `x1e-npu-bringup.command` 只启动前台 `x1e-npud`。
 - **上游新 Metal 前端功能**：AIR 编译池、磁盘 pack 缓存、动态 threadgroup 特化与 A740 blit/UCHE 改动已从合并后的 NativeMetal/Mesa 源码重建进 ASUS Linux GPU bundle（Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`），并在 `26B8125` 上由 WindowServer 加载；天气深度 mip 重建加入 TILE6_3 深度/模板 mip 支持，5 级探针通过且天气可正常启动；已登录会话中的 Photos 图库/UI 验证与 ASUS 性能跑分仍待完成。
 
 ## 11. 恢复与排错

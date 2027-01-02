@@ -6,6 +6,10 @@
 
 本分支的核心优化点是：**从系统盘构造到用户态构建都不依赖额外的 Apple Silicon Mac**。本页只把在 ASUS 或 Linux 宿主上验证过的结果标为“实测”，把“已构建/宿主模拟通过”和“未移植”明确区分开。
 
+> **2027-01-02 当前基线**：内置 NVMe 已运行完整 macOS 27.3.1 `26C91`。当前 Linux 布局为 p12 ESP、p14/p15 Windows、p16 保留的 27.2、**p17 当前 macOS Data、p18 iSC、p19 Ubuntu**、p20/p21 恢复分区；下文的 p19/p20 历史记录把旧 27.2 分区编号沿用了下来，不能当作现布局。
+>
+> SoC 级优先项已进入同一组合 KC（`109 fileset / 14 native kexts`，SHA-256 `0e0ed494...`）：软件 AWDL 由默认项 `awdl=1` 启用；`X1ECdspNpu` 与 `X1EUsb4` 默认惰性加载；独立 USB4 项使用 `x1e-usb4=3`，只启用 ASUS SoC Port 0/1。NPU 的 Hexagon skeleton 与 4 个 arm64 Mach-O 工具（`libcdsprpc.dylib`、`x1e-npud`、`x1e-ane-stat`、`x1e-aned`）均由 Linux 构建；host/QEMU 数值回归与 USB4 host 测试通过，真实 AWDL/USB4/PAS 时序仍待下一次实机启动。固件与 `dsp/` 使用本机 Windows DriverStore 的 `qcnspmcdm_ext_cdsp8380` 包，首轮 NPU 只在前台运行 `x1e-npud`，不自动切换 Apple ANE 服务。
+
 ## 1. 当前结论
 
 <p align="center">

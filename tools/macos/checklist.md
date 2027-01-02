@@ -2,7 +2,7 @@
 
 适用机型：ASUS Vivobook S 15 S5507QAD（Snapdragon X Elite X1E-78-100，32 GB，2880×1620，无触控屏）。
 
-UniXNU 菜单第 1 项是默认的 Windows，第 2 项是 Ubuntu。验证 macOS 时选第 3 项 **macOS 27 (native GPU)**；如果这一步失败，再选第 4 项 **macOS 27 (CPU graphics, 60 Hz)** 做对照。每次只改变一个外部条件，方便定位问题。
+UniXNU 菜单第 1 项是默认的 Windows，第 2 项是 Ubuntu。验证 macOS 时选第 3 项 **macOS 27.3.1 26C91 (native GPU)**；失败时选第 4 项 **CPU graphics 60 Hz** 对照。第 5 项 **native GPU, USB4/TB4** 只用于 SoC USB4 Port 0/1 验证。每次只改变一个外部条件，方便定位问题。
 
 > 本清单是后续对照与推进的唯一跟踪文档：先看第 0 节确认与上游 Yoga 的差距，再按 0.1 的优先级推进；每完成一轮实机验证，更新对应勾选与状态。
 
@@ -22,16 +22,16 @@ UniXNU 菜单第 1 项是默认的 Windows，第 2 项是 Ubuntu。验证 macOS 
 | USB（xHCI） | ✅ | 🔧 | 2027-01-01 实测 4 个 X1E xHCI 全部启动；TF 卡未枚举、无 USB 设备记录（P1）；USB-A×2 待插设备回归 |
 | Wi-Fi（WCN7850） | ✅ WPA2/WPA3 + 自动连接 | ✅ 扫描/关联可用 | 2027-01-01 实测开机后已自动关联（DHCP BOUND、FT_PSK）；WPA3 待回归（P1） |
 | 蓝牙（WCN7850） | ✅ | 🔧 | 第四轮实测控制器 `State: On`、地址有效、扫描可用；当前 boot 未见 `STATUS 712`，旧验证的跨 boot 计数为误报。用户实测 iPhone 配对后仍不能连接，下一步抓完整“配对→断开→重连”并定位 Connect/Pair XPC 缺口（P1） |
-| 隔空投送 AirDrop | ✅ | 🔧 | 2027-01-01 实测 `awdl0` 缺失，不可用（P2） |
+| 隔空投送 AirDrop | ✅ | 🔧 已构建/部署 | 26C91 KC 已包含 `X1EWifiAwdl`；默认项与 USB4 项已加 `awdl=1`，验证脚本已接受该别名；`awdl0`、AirDrop 发现与传输待下一次实机验证（P1） |
 | 扬声器 / 麦克风 | ✅ 四扬声器 + 麦克风 | ✅ 2 扬声器 / ✅ 麦克风 | 单 WSA 总线 2 声道（ASUS 特有）；麦克风非零采样与扬声器发声已实测。视频播放期另有 `HALS_IOThread ... workgroup -1`，需与画面失败分开取证，不能仅凭该行判定无声（P1） |
 | 电池 | ✅ 健康/循环/80% 上限 | ✅ 健康/循环 | 2027-01-01 实测电池/SMC/80% 上限/PowerLog PASS；RTC 跨启动持久化待冷启动验证（P2） |
 | OV02C10 摄像头 | ✅ Photo Booth + FaceTime | ✅ Photo Booth / AVFoundation | 无快门/隐私灯 GPIO；FaceTime 未单独测试（P2） |
-| Hexagon NPU | 🔧 | ⏳ blocked | 当前 27.2 legacy KC 根本不构建/加载 `X1ECdspNpu`，且缺 `dsp/` 固件、用户态 daemon 与 27.3/26C60 前提；保持 blocked（P3） |
+| Hexagon NPU | 🔧 | ⏳ 已构建，待实机 | 26C91 组合 KC 已包含惰性 `X1ECdspNpu`；Linux 已交叉构建 `x1e-npud`、`x1e-ane-stat`、`x1e-aned`、`libcdsprpc.dylib` 与 Hexagon skeleton，QEMU 数值回归 PASS；ASUS 配套固件/DSP 文件已按阶段脚本准备（P1） |
 | 4K 视频硬解 | ✅ H.264/HEVC/VP9/AV1 | 🔧 | **HEVC 4K 10-bit、H.264 1080/4K × CABAC/CAVLC、4K CAVLC POC0 重排样片均已实机硬解通过**；原流即使在 `async=1` 下仍停在 submitted、p20 `ebd=1/fbd=0`，同步首帧假设已排除（CW-0038，P0） |
 | USB-C DP 外接显示 | ✅ 三口 4K/144 Hz | ✅ | 用户确认 USB-C DP 显示正常；剩余问题是稳定性、内容完整性与外部 4K/DPU 2560×1840 上限，另开待办（P2） |
 | HDMI（PS185HDM / DP2） | ➖（Yoga 无） | ✅ | ASUS 特有：稳定 KC 下用户实测动态插入 HDMI 已出画面；现有 DP2 passthrough 链路可用。新增诊断 HPD 候选未启动，不影响显示本身 |
 | 单线触控显示器 | ✅ | ➖/⏳ | 无触控硬件；外接触控未测（P3） |
-| 雷电 / USB4 | 🔧 40 Gb/s | ⏳ | KC 未启用 `X1E_USB4`；2027-01-01 实测 tunnel 服务不存在（符合预期，P2） |
+| 雷电 / USB4 | 🔧 40 Gb/s | ⏳ 已构建，待实机 | 26C91 组合 KC 已包含惰性 `X1EUsb4`；USB4/TB4 独立菜单项使用 `x1e-usb4=3`，只允许 ASUS SoC Port 0/1；真实 40 Gb/s / 隧道 NVMe / USB4 DP 待实机（P1） |
 | 睡眠 / 唤醒 | ⏳ | ✅ s2idle | 2026-12-22 实测合盖/定时唤醒；2027-01-01 本轮未做睡眠测试（s2idle count=0）；外接 USB/DP 唤醒待做（P2） |
 | iPhone 镜像 / 随航 / 接力 | ⏳ | ⏳ | 未验证（P3） |
 | iOS/iPadOS App Store | ⏳ FairPlay `-42004` | ⏳ 同样受限 | 上游 #19（P3） |
@@ -53,6 +53,9 @@ UniXNU 菜单第 1 项是默认的 Windows，第 2 项是 Ubuntu。验证 macOS 
 | :---: | --- | --- | --- |
 | P0 | GPU Native 新 KC 回归 | **第五轮实机通过**：稳定 KC `b1689afb...` 下脚本完整运行 18m37s，之后正常使用并 clean shutdown/MACH Reboot；无 panic/硬复位 | 保持稳定基线，后续 KC 改动必须单变量 |
 | P0 | 本地 HDR/SDR 视频播放 | HEVC、四段 H.264 矩阵与 POC0 重排样片均通过；原流异步仍失败，排除同步首帧，只剩 5-bit 宽度/PPS/VUI+HRD 差异 | 部署 `novui`、`no-hrd`、`videoformat5` 等单变量 SPS 对照件并读回 fsync/p20 |
+| P1 | AirDrop / AWDL（SoC，用户优先） | 软件 AWDL 驱动已在 KC 中；已部署 `awdl=1` 并修正验收脚本 | 默认项启动后查 `ifconfig awdl0`、`sysctl debug.x1e_wifi_awdl_stats`；确认 Wi-Fi 仍关联后与 iPhone/Mac 做发现和互传 |
+| P1 | USB4 / TB4（SoC，用户优先） | 组合 KC 已带惰性 `X1EUsb4`，USB4 菜单项 `x1e-usb4=3`，usb4 host 测试全过 | 选第 5 项启动，确认 `debug.x1e_usb4_status boot_mask=0x3`、`SPThunderboltDataType` 与 USB-C DP 回归；再接 USB4 NVMe/TB 设备 |
+| P1 | NPU / CDSP（SoC，用户优先） | 惰性 `X1ECdspNpu` 已编入 26C91 KC；Linux 用户态与 Hexagon skeleton 已构建，host/QEMU 全部 PASS；ASUS 固件/DSP 待离线装入 p17 | 先跑桌面 `x1e-npu-bringup.command`；验收 `stage=11 glinkUp=1 rootPdStage=5`、`x1e-ane-stat` online/HMX，再评估 `x1e-aned` 接管 |
 | P1 | 蓝牙配对、持久化与重连 | 第四轮实测控制器 On、地址有效、扫描可用；当前 boot 无 `STATUS 712`，该旧计数误报已修正。配对 iPhone 后仍不能连接 | 重启后先开 `log stream`，执行“配对→断开→重连”；验收 Connected、LinkKey、当前 boot 712=0；若仍无 Connect/Pair XPC，查 BluetoothUI→bluetoothd |
 | P1 | USB 控制器回归（A×2 / TF / C×2） | 稳定 KC 下无 Genesys `1507:1889`；TF xHCI 每约 7.4 秒报 controller command failure/USBSTS 0x18，当前 boot 72 条 | 对照 Linux `xhci-hcd.3.auto` 的 power-state/quirk 行为，修 macOS controller halt/command failure；不要再把 PTN3222 供电时序当作唯一根因 |
 | P1 | ASUS HDMI（DP2 / PS185HDM） | **用户实机通过**：动态插入 HDMI 已显示画面；现有 DP2 passthrough 可用 | 保持稳定；仅继续记录分辨率、长时间稳定性与热插拔回归，不启用候选 HPD 线程 |
@@ -64,15 +67,12 @@ UniXNU 菜单第 1 项是默认的 Windows，第 2 项是 Ubuntu。验证 macOS 
 | P1 | 键盘 Setup Assistant 每次启动弹出 | 第四轮当前 boot 未发现 KSA 进程或本机启动日志；旧验证的跨启动误报已在当前 boot 过滤中修正 | 下一次重启继续确认 KSA 不出现；再重启一次并读回三域键未丢，不能只以一次启动判定持久化 |
 | P1 | Wi-Fi 自动连接 / WPA3 | 2027-01-01 实测开机后已自动关联已知网络（DHCP BOUND、FT_PSK） | WPA3 回归；保留 `wifi-summary.txt` |
 | P1 | macOS 27.3.1 (26C91) 离线升级 | 完整 26C91 系统盘已构建并写入独立 U 盘：Apple 26C91 System/Data/Preboot/VM/Update、真实 iSC、ASUS Data 层与最新 26C91 KC；主机/设备 APFS 与哈希验证通过（CW-0040），尚未实机启动 | 固件 USB 菜单启动，默认 Native GPU；失败则切 CPU 并取 p20；通过后再决定是否部署内置盘 |
-| P2 | AirDrop / AWDL | 2027-01-01 实测 `awdl0` 缺失（FAIL） | 与 Mac 互传；检查 `awdl0` |
 | P2 | 视频声音 workgroup | 播放/系统音期间 `HALS_IOThread.mm:796 Failed to start the workgroup -1` 持续出现；当前未找到可审慎套用的 HAL 修复，扬声器本身此前可发声 | 下一轮在真实播放中采集音频 diag、workgroup 计数与听感；确认是否为独立阻断后再做单变量 HAL/KC 实验 |
-| P2 | USB4 / TB4 | 未启用；2027-01-01 实测 tunnel 服务不存在（符合预期） | 用 `X1E_USB4=1` 构建 + 40 Gb/s 设备 |
 | P2 | 电池 RTC 持久化 | 健康可读，跨启动写入未接；2027-01-01 电池/SMC/80% 上限 PASS，RTC 待冷启动验证 | 接 `IONVRAMController` 或等价方案 |
 | P2 | FaceTime | 未单独测试；2027-01-01 实测 X1ECamera 服务存在 | 用 X1E Camera 跑 FaceTime |
 | P2 | Photos 图库缩略图 | 照片/壁纸已通过；旧 GPU bundle 期间出现 Weather 崩溃与 `nsattributedstringagent` 异常；新 HDR bundle 已构建 | 部署新 bundle 后同时验证 HDR 视频、Weather 与 Photos 缩略图，避免多轮重启 |
 | P2 | 显示模式收敛（多余档位） | **第四轮实机通过**：恰好 1440×810、1600×900、2880×1620 三档；1920×1080 / 2048×1152 / 2304×1296 均不存在 | 保持回归 |
 | P2 | 新 GPU bundle 重建与部署 | HDR Metal bundle 已加载，但黑屏仍存在，不能仅凭 bundle/trustcache 正确就判定视频修复 | 与 P0 视频项同轮读取 daemon 日志后再选择 GPU/guest 合成修复，并回归 Weather/Photos |
-| P3 | NPU / CDSP | **blocked**：当前 27.2 legacy KC 不构建/加载 `X1ECdspNpu`（门槛 27.3/26C60），runtime 只支持 26C*，缺 `dsp/` 与用户态 daemon | 先按 D-016 做 27.3/26C60 离线升级并单独回归；不从 27.2 主线里混做（路线 2 移植风险高） |
 | P3 | iPhone 镜像 / 随航 / 接力 | 未验证 | 登录 Apple Account 后测试 |
 | P3 | iOS/iPadOS App Store | FairPlay `-42004` | 跟上游 #19 |
 | P3 | 单线触控显示器 | 无触控硬件 | 外接触控屏可选 |

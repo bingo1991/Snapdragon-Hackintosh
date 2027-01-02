@@ -6,6 +6,10 @@ Status date: 2026-12-30. Target: **ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32
 
 The core optimization of this fork is that **neither system-disk construction nor userland builds require an extra Apple Silicon Mac**. “Measured” below means verified on ASUS or its Linux host; “built/simulated” means compiled or host-tested but not yet confirmed on ASUS hardware.
 
+> **Current baseline, 2027-01-02**: internal NVMe now runs a complete macOS 27.3.1 `26C91`. The current Linux layout is p12 ESP, p14/p15 Windows, p16 preserved 27.2, **p17 active macOS Data, p18 iSC, p19 Ubuntu**, and p20/p21 recovery partitions. Historical p19/p20 references below retain the old 27.2 numbering and must not be read as the current layout.
+>
+> The user-prioritized SoC work is in one combined KC (`109 fileset members / 14 native kexts`, SHA-256 `0e0ed494...`): software AWDL is enabled by `awdl=1` in the default entry; `X1ECdspNpu` and `X1EUsb4` load inert by default; the separate USB4 entry uses `x1e-usb4=3` and activates only ASUS SoC ports 0/1. Linux builds the Hexagon skeleton and all four arm64 Mach-O tools (`libcdsprpc.dylib`, `x1e-npud`, `x1e-ane-stat`, `x1e-aned`). Host/QEMU numeric checks and USB4 host tests pass; real AWDL/USB4/PAS timing still awaits the next hardware boot. Firmware and `dsp/` come from the installed Windows DriverStore package `qcnspmcdm_ext_cdsp8380`; first-stage NPU runs `x1e-npud` in the foreground and does not switch Apple's ANE services.
+
 ## 1. Current status
 
 <p align="center">

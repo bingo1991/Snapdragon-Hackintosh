@@ -552,10 +552,10 @@ if [ -r "$LOGS/wifi-networksetup.txt" ] && grep -q 'not associated' "$LOGS/wifi-
     info "Legacy networksetup airport API is unavailable on this driver; using ipconfig getsummary instead."
 fi
 if [ -r "$LOGS/wifi-awdl.txt" ] && grep -q 'flags=' "$LOGS/wifi-awdl.txt" 2>/dev/null; then
-    if echo "$BOOT_ARGS" | grep -q 'x1e-awdl=1'; then
-        result PASS "awdl0 exists and x1e-awdl=1"
+    if echo "$BOOT_ARGS" | grep -Eq '(^|[[:space:]])(x1e-awdl|awdl)=1([[:space:]]|$)'; then
+        result PASS "awdl0 exists and AWDL is enabled by boot argument"
     else
-        result FAIL "awdl0 exists but x1e-awdl=1 is absent"
+        result FAIL "awdl0 exists but neither x1e-awdl=1 nor awdl=1 is present"
     fi
 else
     result FAIL "awdl0 is absent (AirDrop/AWDL unavailable)"
@@ -808,19 +808,36 @@ fi
 # ---------------------------------------------------------------------------
 section "NPU/CDSP"
 capture npu-ps /bin/ps axww -o pid=,command=
-if grep -q 'X1ECdspNpu' "$LOGS/ioreg.txt" 2>/dev/null || grep -Eq '(^|[[:space:]])(x1e-aned|x1e_npud|x1e_npu_bench)([[:space:]]|$)' "$LOGS/npu-ps.txt" 2>/dev/null; then
-    result PASS "NPU/CDSP service or daemon is present"
+capture npu-stats /usr/sbin/sysctl debug.x1e_cdsp_pas debug.x1e_cdsp_pas_status debug.x1e_cdsp_fw debug.x1e_cdsp_stats
+if [ -x /usr/local/bin/x1e-ane-stat ]; then
+    capture npu-ane-stat /usr/local/bin/x1e-ane-stat --json
+fi
+if grep -q 'X1ECdspNpu' "$LOGS/ioreg.txt" 2>/dev/null; then
+    if [ -s "$LOGS/npu-ane-stat.txt" ] && grep -Eq '"online"[[:space:]]*:[[:space:]]*true' "$LOGS/npu-ane-stat.txt" 2>/dev/null; then
+        result PASS "X1ECdspNpu is loaded and x1e-npud reports the NPU online"
+    else
+        result PASS "X1ECdspNpu is loaded (inert until PAS bring-up or x1e-npud is requested)"
+    fi
+elif grep -Eq '(^|[[:space:]])(x1e-aned|x1e_npud|x1e_npu_bench)([[:space:]]|$)' "$LOGS/npu-ps.txt" 2>/dev/null; then
+    result WARN "An NPU daemon is running, but X1ECdspNpu was not found in the IORegistry snapshot"
 else
-    result FAIL "NPU/CDSP is not loaded/enabled in this build"
+    result FAIL "X1ECdspNpu is not loaded in this build"
 fi
 
 section "USB4 / Thunderbolt"
+capture usb4-status /usr/sbin/sysctl debug.x1e_usb4_status
 capture thunder /usr/sbin/system_profiler SPThunderboltDataType -detailLevel full
 capture thunder-ioreg /usr/sbin/ioreg -l -w0 -p IOThunderbolt
-if [ -s "$LOGS/thunder-ioreg.txt" ] && grep -q 'IOThunderbolt' "$LOGS/thunder-ioreg.txt" 2>/dev/null; then
-    result PASS "Thunderbolt/USB4 service is present"
+if echo "$BOOT_ARGS" | grep -Eq '(^|[[:space:]])x1e-usb4=[1-9][0-9]*([[:space:]]|$)'; then
+    if [ -s "$LOGS/thunder-ioreg.txt" ] && grep -q 'IOThunderbolt' "$LOGS/thunder-ioreg.txt" 2>/dev/null; then
+        result PASS "Thunderbolt/USB4 tunnel service is present with USB4 enabled"
+    else
+        result FAIL "USB4 boot argument is active, but the Thunderbolt tunnel service is absent"
+    fi
+elif grep -q 'X1EUsb4' "$LOGS/ioreg.txt" 2>/dev/null; then
+    result SKIP "X1EUsb4 is loaded inert; select the native GPU USB4/TB4 entry to test port 0/1"
 else
-    result FAIL "Thunderbolt/USB4 tunnel service is not present"
+    result FAIL "X1EUsb4 is not present in this kernel collection"
 fi
 
 section "Sleep, RTC and power management"
