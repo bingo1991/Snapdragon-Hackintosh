@@ -230,7 +230,7 @@ private:
         uint64_t first_lba = 0;
         uint64_t last_lba = 0;
     };
-    WriteRange write_ranges_[2] = {};
+    WriteRange write_ranges_[4] = {};
     unsigned write_range_count_ = 0;
     bool write_enabled_ = false;
     bool write_warned_ = false;
@@ -659,7 +659,7 @@ X1ENVMeBlock::discover_apfs_write_whitelist()
         }
         const uint64_t first = OSReadLittleInt64(e, 32);
         const uint64_t last = OSReadLittleInt64(e, 40);
-        if (first >= kSafeGapFirst && last <= kSafeGapLast && last > first && write_range_count_ < 2) {
+        if (first >= kSafeGapFirst && last <= kSafeGapLast && last > first && write_range_count_ < 4) {
             write_ranges_[write_range_count_].first_lba = first;
             write_ranges_[write_range_count_].last_lba = last;
             write_range_count_++;
