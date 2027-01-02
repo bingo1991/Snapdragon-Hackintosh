@@ -1283,18 +1283,47 @@ else
   python3 -B "$ROOT/tools/stage1-kc/desktop_payload.py" "$KC_OUT" --source "$OUT_EFI/kc-x1e-26C60-menubar.trustcache"
 fi
 
-# Keep the userspace XnuCpuMetal bundle trusted across rebuilds. The helper is
-# idempotent: if desktop_payload restored the clean 26C60 cache it prepends a
-# local owner module; if the CDHashes are already present it preserves it.
+# Keep the userspace GPU bundles trusted across rebuilds. Both bundles are
+# required by the native-GPU boot path: XnuCpuMetal is the fallback, while
+# NativeAdrenoMetalV2 is the accelerator that WindowServer selects when
+# x1e-native-metal=1.  Missing the latter makes the GPU driver initialize but
+# leaves WindowServer on the CPU shim with a black framebuffer.
+#
+# X1E_NATIVE_GPU_BUNDLE is intentionally explicit for clean external builds.
+# The normal in-tree locations are searched first for the main ASUS worktree.
 GPU_BUNDLE="${X1E_GPU_BUNDLE:-$ROOT/build/xnucpu-metal-linux/XnuCpuMetal.bundle}"
 if [ ! -d "$GPU_BUNDLE" ]; then
   GPU_BUNDLE="$ROOT/../deps/gpu/XnuCpuMetal.bundle"
 fi
+NATIVE_GPU_BUNDLE="${X1E_NATIVE_GPU_BUNDLE:-}"
+if [ -z "$NATIVE_GPU_BUNDLE" ]; then
+  for candidate in \
+    "$ROOT/build/stage4-native-metal/hdr-out/NativeAdrenoMetalV2.bundle" \
+    "$ROOT/build/stage4-native-metal/NativeAdrenoMetalV2.bundle" \
+    "$ROOT/build/photos-xr-current/NativeAdrenoMetalV2.bundle"
+  do
+    if [ -d "$candidate" ]; then
+      NATIVE_GPU_BUNDLE="$candidate"
+      break
+    fi
+  done
+fi
+GPU_BUNDLES=()
+[ ! -d "$GPU_BUNDLE" ] || GPU_BUNDLES+=("$GPU_BUNDLE")
+if [ -n "$NATIVE_GPU_BUNDLE" ]; then
+  [ -d "$NATIVE_GPU_BUNDLE" ] ||
+    { echo "X1E_NATIVE_GPU_BUNDLE is not a directory: $NATIVE_GPU_BUNDLE" >&2; exit 1; }
+  GPU_BUNDLES+=("$NATIVE_GPU_BUNDLE")
+fi
 TRUSTCACHE="$OUT_EFI/kc-x1e${KCONF_SUFFIX}.macho.trustcache"
-if [ -d "$GPU_BUNDLE" ] && [ -s "$TRUSTCACHE" ]; then
+if [ "${#GPU_BUNDLES[@]}" -gt 0 ] && [ -s "$TRUSTCACHE" ]; then
   GPU_TRUST_TMP="$WORK/kc-x1e${KCONF_SUFFIX}.macho.trustcache.gpu-tmp"
+  GPU_TRUST_ARGS=()
+  for bundle in "${GPU_BUNDLES[@]}"; do
+    GPU_TRUST_ARGS+=(--bundle "$bundle")
+  done
   python3 "$ROOT/tools/add-gpu-bundle-trustcache.py" \
-    --bundle "$GPU_BUNDLE" --original "$TRUSTCACHE" --output "$GPU_TRUST_TMP" \
+    "${GPU_TRUST_ARGS[@]}" --original "$TRUSTCACHE" --output "$GPU_TRUST_TMP" \
     > "$WORK/gpu-trustcache.log"
   if ! cmp -s "$GPU_TRUST_TMP" "$TRUSTCACHE"; then
     install -m 0644 "$GPU_TRUST_TMP" "$TRUSTCACHE"

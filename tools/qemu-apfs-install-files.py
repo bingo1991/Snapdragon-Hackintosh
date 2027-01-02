@@ -7,8 +7,10 @@ Each --file mapping has the form HOST=GUEST:MODE[:UID[:GID]], for example:
     --file tools/macos/x1e-smc-boot.sh=/usr/local/libexec/x1e-smc-boot.sh:0755 \
     --file tools/macos/com.x1e.smc-enable.plist=/Library/LaunchDaemons/com.x1e.smc-enable.plist:0644
 
-Existing destination files are preserved as NAME.before-x1e-files-20261218.
-Run as root when modifying a block device.
+Existing destination files are preserved as NAME.before-x1e-files-20261218 by
+default. Use --no-target-backup when the caller already keeps its backups on
+Linux and does not want generated backup files left inside the target APFS
+volume. Run as root when modifying a block device.
 """
 import argparse
 import hashlib
@@ -67,6 +69,10 @@ def main():
     ap.add_argument("--move", action="append", default=[], metavar="SRC=DEST")
     ap.add_argument("--move-optional", action="append", default=[], metavar="SRC=DEST",
                     help="like --move, but skip when SRC does not exist")
+    ap.add_argument("--no-target-backup", action="store_true",
+                    help="do not create NAME.before-x1e-files-20261218 inside target APFS")
+    ap.add_argument("--remove-generated-backups", action="store_true",
+                    help="remove NAME.before-x1e-files-20261218 files from allowed data trees")
     ap.add_argument("--apfs-module", type=Path, default=APFS_KO)
     ap.add_argument("--kernel", type=Path, default=KERNEL)
     args = ap.parse_args()
@@ -80,8 +86,8 @@ def main():
         if not any(src.startswith(p) for p in ALLOWED_PREFIXES) or not any(dst.startswith(p) for p in ALLOWED_PREFIXES):
             raise SystemExit(f"move path outside allowed macOS data locations: {spec}")
         moves.append((src, dst, optional))
-    if not mappings and not moves:
-        raise SystemExit("give at least one --file or --move mapping")
+    if not mappings and not moves and not args.remove_generated_backups:
+        raise SystemExit("give at least one --file, --move, or --remove-generated-backups")
     if args.image.is_block_device() and os.geteuid() != 0:
         raise SystemExit("run as root to modify a block device")
     for path in (args.image, args.apfs_module, args.kernel):
@@ -113,6 +119,10 @@ def main():
         (initramfs / "moves").write_text(
             "\n".join(f"{s}|{d}|{1 if opt else 0}" for s, d, opt in moves) + ("\n" if moves else "")
         )
+        (initramfs / "no-backup").write_text("1\n" if args.no_target_backup else "0\n")
+        (initramfs / "remove-backups").write_text(
+            "1\n" if args.remove_generated_backups else "0\n"
+        )
         manifest_lines = []
         expected = {}
         total = 0
@@ -141,6 +151,18 @@ mount -t ext4 /dev/vda /payload || { echo "X1E_FILE_INSTALL: payload mount faile
 insmod /apfs.ko || { echo "X1E_FILE_INSTALL: insmod failed"; poweroff -f; }
 mount -t apfs -o readwrite,vol=1 /dev/vdb /apfs || { echo "X1E_FILE_INSTALL: APFS mount failed"; poweroff -f; }
 
+if [ "$(cat /remove-backups)" = 1 ]; then
+  for root in /apfs/Applications /apfs/Library /apfs/usr/local \
+              /apfs/Users /apfs/private/etc /apfs/private/var; do
+    [ -e "$root" ] || continue
+    find "$root" -type f -name '*.before-x1e-files-20261218' 2>/dev/null |
+      while IFS= read -r backup; do
+        rm -f "$backup" || { echo "X1E_FILE_INSTALL: backup removal failed for $backup"; poweroff -f; }
+        echo "X1E_FILE_INSTALL: removed generated backup ${backup#/apfs}"
+      done
+  done
+fi
+
 while IFS='|' read -r src dst opt; do
   [ -n "$src" ] || continue
   if [ ! -e "/apfs$src" ]; then
@@ -161,7 +183,8 @@ while IFS='|' read -r guest rel mode uid gid; do
   src="/payload/$rel"
   dst="/apfs$guest"
   mkdir -p "$(dirname "$dst")" || { echo "X1E_FILE_INSTALL: mkdir failed for $dst"; poweroff -f; }
-  if [ -e "$dst" ] && [ ! -e "$dst.before-x1e-files-20261218" ]; then
+  if [ "$(cat /no-backup)" = 0 ] &&
+     [ -e "$dst" ] && [ ! -e "$dst.before-x1e-files-20261218" ]; then
     cp -p "$dst" "$dst.before-x1e-files-20261218" ||
       { echo "X1E_FILE_INSTALL: backup failed for $dst"; poweroff -f; }
   fi

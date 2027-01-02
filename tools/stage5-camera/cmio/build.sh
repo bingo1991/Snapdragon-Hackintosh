@@ -52,6 +52,9 @@ PYTHON
 fi
 "${CC[@]}" -include "$ids" -Wno-unused-parameter -framework Foundation -framework CoreMediaIO -framework CoreMedia -framework CoreVideo \
   -framework Accelerate -I"$ROOT/tools/stage5-camera" -o "$EXT/Contents/MacOS/$EXT_ID" "$SRC/X1ECameraExtension.m"
+"${CC[@]}" -framework AVFoundation -framework CoreImage -framework ImageIO \
+  -framework CoreMedia -framework CoreVideo -framework CoreGraphics -framework Foundation \
+  -o "$OUT/x1e-avcapture-test" "$SRC/avcapture-test.m"
 
 cat > "$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -107,5 +110,5 @@ cat > "$OUT/c5-ext.entitlements" <<EOF
   </array>
 </dict></plist>
 EOF
-file "$APP/Contents/MacOS/X1ECameraInstaller" "$EXT/Contents/MacOS/$EXT_ID"
+file "$APP/Contents/MacOS/X1ECameraInstaller" "$EXT/Contents/MacOS/$EXT_ID" "$OUT/x1e-avcapture-test"
 echo "built $APP"

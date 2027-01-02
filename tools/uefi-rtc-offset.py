@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Read the Qualcomm UEFI RTCInfo offset_gps variable and print the Unix RTC offset."""
+"""Read the Qualcomm UEFI RTCInfo offset_gps variable for diagnostics.
+
+The offset can be rewritten by firmware when the PMIC RTC counter is reset.
+Do not bake this observation into a persistent unixnu.toml boot argument;
+the kernel reads the live SDAM 0x72 offset when x1e-rtc-offset is absent.
+"""
 from __future__ import annotations
 
 import argparse
@@ -31,7 +36,7 @@ def main() -> int:
     offset_gps = struct.unpack_from("<I", data, 4)[0]
     offset_unix = (offset_gps + GPS_TO_UNIX) & 0xFFFFFFFF
     print(f"RTCInfo offset_gps={offset_gps} unix_offset={offset_unix}")
-    print(f"add to boot args: x1e-rtc-offset={offset_unix}")
+    print("diagnostic-only: do not persist this value in unixnu.toml")
     return 0
 
 
