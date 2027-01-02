@@ -118,7 +118,8 @@ if [ -z "$BOOT_ARGS" ]; then
     BOOT_ARGS="$(/usr/sbin/nvram boot-args 2>/dev/null || true)"
 fi
 BOOT_EPOCH="$(/usr/sbin/sysctl -n kern.boottime 2>/dev/null |
-    sed -nE 's/.*sec = ([0-9]+).*/\1/p')"
+    sed -nE 's/^[^0-9]*sec[[:space:]]*=[[:space:]]*([0-9]+).*/\1/p' |
+    head -n 1)"
 BOOT_UTC=""
 BOOT_DATE=""
 BOOT_TIME_UTC=""
@@ -421,9 +422,12 @@ if [ "${VT_DEC_REQUESTS:-0}" -gt 0 ]; then
         result FAIL "VideoToolbox requested a paravirtual decoder, but x1e-vt-encoderd never started it (requests=${VT_DEC_REQUESTS})"
     fi
 fi
-capture log-video /usr/bin/log show --last 15m --timezone UTC --style compact --info \
-    --predicate 'process == "x1e-vt-encoderd" OR process == "VTDecoderXPCService" OR eventMessage CONTAINS[c] "X1EVideoParavirt" OR eventMessage CONTAINS[c] "x1e-vpu" OR eventMessage CONTAINS[c] "VPU33" OR eventMessage CONTAINS[c] "UsingHardwareAcceleratedVideoDecoder" OR eventMessage CONTAINS[c] "nm_v2_batch_commit" OR eventMessage CONTAINS[c] "iosurface_unsupported"'
+capture_pipe log-video /usr/bin/log show --last 15m --timezone UTC --style compact --info \
+    --predicate 'process == "x1e-vt-encoderd" OR process == "VTDecoderXPCService" OR process == "QuickTime Player" OR process == "AudiovisualThumb" OR eventMessage CONTAINS[c] "X1EVideoParavirt" OR eventMessage CONTAINS[c] "AppleVideoToolboxParavirtualizationUserClient" OR eventMessage CONTAINS[c] "failed MACF" OR eventMessage CONTAINS[c] "x1e-vpu" OR eventMessage CONTAINS[c] "VPU33" OR eventMessage CONTAINS[c] "UsingHardwareAcceleratedVideoDecoder" OR eventMessage CONTAINS[c] "nm_v2_batch_commit" OR eventMessage CONTAINS[c] "iosurface_unsupported"'
 filter_boot_log "$LOGS/log-video.txt" "$LOGS/log-video-boot.txt"
+if grep -q 'AppleVideoToolboxParavirtualizationUserClient failed MACF' "$LOGS/log-video-boot.txt" 2>/dev/null; then
+    result FAIL "QuickTime/QuickLook media helper was denied VideoToolbox user-client access by MACF"
+fi
 
 # ---------------------------------------------------------------------------
 # Bluetooth
@@ -902,7 +906,7 @@ section "Targeted unified logs"
 log_show log-mobileactivationd 'process == "mobileactivationd" OR process == "akd" OR process == "identityservicesd" OR process == "appleaccountd"'
 log_show log-x1e 'eventMessage CONTAINS[c] "x1e" OR process CONTAINS[c] "x1e" OR process CONTAINS[c] "X1E"'
 log_show log-bluetooth-wifi '(process == "sharingd" AND (eventMessage CONTAINS[c] "AirDrop" OR eventMessage CONTAINS[c] "failed")) OR (process == "airportd" AND (eventMessage CONTAINS[c] "AWDL" OR eventMessage CONTAINS[c] "failed" OR eventMessage CONTAINS[c] "error")) OR (process == "bluetoothd" AND (eventMessage CONTAINS[c] "Pairing failed" OR eventMessage CONTAINS[c] "Failed to connect" OR eventMessage CONTAINS[c] "LinkKey"))'
-log_show log-video 'process == "x1e-vt-encoderd" OR eventMessage CONTAINS[c] "X1EVideo" OR eventMessage CONTAINS[c] "VPU33" OR eventMessage CONTAINS[c] "VideoToolbox" OR eventMessage CONTAINS[c] "nm_v2_batch_commit" OR eventMessage CONTAINS[c] "iosurface_unsupported"'
+log_show log-video 'process == "x1e-vt-encoderd" OR process == "QuickTime Player" OR process == "AudiovisualThumb" OR eventMessage CONTAINS[c] "X1EVideo" OR eventMessage CONTAINS[c] "VPU33" OR eventMessage CONTAINS[c] "VideoToolbox" OR eventMessage CONTAINS[c] "failed MACF" OR eventMessage CONTAINS[c] "nm_v2_batch_commit" OR eventMessage CONTAINS[c] "iosurface_unsupported"'
 
 section "Summary"
 mark "summary"
