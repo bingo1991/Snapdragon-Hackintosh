@@ -781,6 +781,10 @@ private:
     uint32_t fDpuFlipMode = 0;          // boot-arg x1e-dpu-flip: 0=off, 1=CB4 S1 only, 2=zero-copy VIG0/1 flip
     bool fDpuScaleEnabled = false;      // boot-arg x1e-dpu-scale: DPU VIG0/1 scaler for non-native internal surfaces
     bool fDpuSmmuReady = false;
+    uint64_t fConsoleHoldUntil = 0;     // boot-arg x1e-console-hold=<seconds>: release to WindowServer after the deadline
+    uint32_t fConsoleHoldSeconds = 0;
+    bool fConsoleHoldLogged = false;
+    bool fConsoleHoldReleasedLogged = false;
     bool fDpuCursorReady = false;       // G4c: DMA_0/DMA_1 hardware cursor active
     bool fDpuCursorLeftOn = false;
     bool fDpuCursorRightOn = false;
@@ -5250,6 +5254,18 @@ bool XnuDisplay::start(IOService *provider)
     }
     fDpuCtlLock = IOLockAlloc();
     fDpu90HzCall = thread_call_allocate(x1eDpu90HzThreadCall, this);
+    {
+        if (PE_parse_boot_argn("x1e-console-hold", &fConsoleHoldSeconds, sizeof(fConsoleHoldSeconds)) &&
+            fConsoleHoldSeconds != 0) {
+            uint64_t holdDelta = 0;
+            nanoseconds_to_absolutetime(static_cast<uint64_t>(fConsoleHoldSeconds) * 1000000000ULL, &holdDelta);
+            fConsoleHoldUntil = mach_absolute_time() + holdDelta;
+            setProperty("X1EConsoleHoldSeconds", (unsigned long long)fConsoleHoldSeconds, 32);
+            setProperty("X1EConsoleHoldActive", kOSBooleanTrue);
+            IOLog("XnuDisplay: diagnostic console hold enabled for %u s; WindowServer will present afterward\n",
+                  fConsoleHoldSeconds);
+        }
+    }
     if (fDpu90HzMode == 1u)
         fDpu90HzPending = true;
     fVBLHold = 0;
@@ -7374,7 +7390,13 @@ void XnuDisplay::program_hardware_gated()
     }
     // Layer 1 is the independent cursor. The largest surface is the desktop; cursor-only swaps leave its scanout unchanged.
     uint8_t layers = at<uint8_t>(swap, kSwapLayers);
-    if (layers & 2) {
+    const bool consoleHeld = fConsoleHoldUntil != 0 && mach_absolute_time() < fConsoleHoldUntil;
+    if (fConsoleHoldUntil != 0 && !consoleHeld && !fConsoleHoldReleasedLogged) {
+        fConsoleHoldReleasedLogged = true;
+        setProperty("X1EConsoleHoldActive", kOSBooleanFalse);
+        IOLog("XnuDisplay: diagnostic console hold released; presenting WindowServer frames\n");
+    }
+    if (!consoleHeld && (layers & 2)) {
         memcpy(fCursorSwapRaw, swap, sizeof(fCursorSwapRaw));
         if (IOSurface *cs = at<IOSurface *>(swap, kSwapMainSurface + 8)) {
             fCursorSurfW = static_cast<uint32_t>(ioSurfaceWidth(cs));
@@ -7411,6 +7433,20 @@ void XnuDisplay::program_hardware_gated()
     // under a quarter of 2944x1840, so its frames were ignored and the screen froze on the previous mode. Cursor surfaces are
     // at most 256x256 (65,536 px), far below 2944*1840/16 = 338,560 px.
     if (surface && area * 16 >= static_cast<uint64_t>(fRenderWidth) * fRenderHeight) {
+        if (consoleHeld) {
+            // Diagnostic boots need the verbose framebuffer console as a persistent
+            // progress display while WindowServer and Metal initialize. Drop only the
+            // frames inside the requested window, then hand the next swap to the normal
+            // copy/flip path so a working desktop is not kept permanently offscreen.
+            if (!fConsoleHoldLogged) {
+                fConsoleHoldLogged = true;
+                IOLog("XnuDisplay: console hold accepted first WindowServer main swap offscreen\n");
+            }
+            fCurrentSwapIsMain = false;
+            fSwapDoneTime = mach_absolute_time();
+            swap_complete_gated();
+            return;
+        }
 #if X1E_MACHINE_ASUS_VIVOBOOK_S15
         if (!fPanel)
             updateAsusScaledModeRefreshGated(static_cast<uint32_t>(ioSurfaceWidth(surface)),
