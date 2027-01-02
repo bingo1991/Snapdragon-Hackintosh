@@ -53,3 +53,4 @@
 0054-x1e-cs-native4k-skip-published-only.patch
 0055-x1e-quiet-early-boot-screen.patch
 0056-x1e-iokit-ioresources-start-trace.patch
+0057-x1e-shutdown-intent-poweroff.patch

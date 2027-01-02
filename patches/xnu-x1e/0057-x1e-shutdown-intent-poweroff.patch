@@ -1,0 +1,150 @@
+Subject: [PATCH] x1e: use IOPM shutdown intent for PSCI power-off
+
+macOS launchd requests both UI restart and UI shutdown with reboot(2)
+flags 0x0.  The IOPM root domain knows which operation loginwindow asked
+for through its "System Shutdown" property, but our X1E PSCI backend only
+looked at RB_HALT, so shutdown followed the restart path and its timeout
+forced SYSTEM_RESET.  Preserve the IOPM intent, normalize the final
+platform transition to kPEHaltCPU, and use a short halt fallback timeout
+while keeping the existing boot-arg override.
+
+diff --git a/iokit/Kernel/IOPMrootDomain.cpp b/iokit/Kernel/IOPMrootDomain.cpp
+--- a/iokit/Kernel/IOPMrootDomain.cpp
++++ b/iokit/Kernel/IOPMrootDomain.cpp
+@@ -540,6 +540,9 @@ static UInt32           gSleepOrShutdownPending = 0;
+ static UInt32           gWillShutdown = 0;
+ static UInt32           gPagingOff = 0;
+ static UInt32           gSleepWakeUUIDIsSet = false;
++#if defined(BCM2837)
++static volatile int      gX1ESystemShutdownRequested = 0;
++#endif
+ static uint32_t         gAggressivesState = 0;
+ uint32_t                gHaltTimeMaxLog;
+ 
+@@ -996,6 +999,14 @@ rootDomainShutdown( void )
+ 	return gRootDomain->shutdownSystem();
+ }
+ 
++#if defined(BCM2837)
++extern "C" int
++x1e_system_shutdown_requested(void)
++{
++	return gX1ESystemShutdownRequested;
++}
++#endif
++
+ static void
+ halt_log_putc(char c)
+ {
+@@ -8571,19 +8582,25 @@ IOPMrootDomain::handlePowerStateChangeEvent(
+ 	case kPowerEventSystemShutdown:
+ 		DLOG("power event %u args %p 0x%llx\n", event, OBFUSCATE(arg0), arg1);
+ 		if (kOSBooleanTrue == (OSBoolean *) arg0) {
++#if defined(BCM2837)
++			gX1ESystemShutdownRequested = 1;
++#endif
+ 			/* We set systemShutdown = true during shutdown
+ 			 *  to prevent sleep at unexpected times while loginwindow is trying
+ 			 *  to shutdown apps and while the OS is trying to transition to
+ 			 *  complete power of.
+ 			 *
+ 			 *  Set to true during shutdown, as soon as loginwindow shows
+ 			 *  the "shutdown countdown dialog", through individual app
+ 			 *  termination, and through black screen kernel shutdown.
+ 			 */
+ 			systemShutdown = true;
+ 		} else {
+ 			/*
+ 			 *  A shutdown was initiated, but then the shutdown
+ 			 *  was cancelled, clearing systemShutdown to false here.
+ 			 */
++#if defined(BCM2837)
++			gX1ESystemShutdownRequested = 0;
++#endif
+ 			systemShutdown = false;
+ 		}
+ 		break;
+diff --git a/iokit/Kernel/IOPlatformExpert.cpp b/iokit/Kernel/IOPlatformExpert.cpp
+--- a/iokit/Kernel/IOPlatformExpert.cpp
++++ b/iokit/Kernel/IOPlatformExpert.cpp
+@@ -336,6 +336,7 @@ IOPlatformExpert::getPhysicalRangeAllocator(void)
+ 
+ #if defined(BCM2837)
+ extern "C" void x1e_reboot_mark(const char *stage);
++extern "C" int x1e_system_shutdown_requested(void);
+ #endif
+ 
+ int (*PE_halt_restart)(unsigned int type) = NULL;
+@@ -1010,6 +1011,13 @@ PEHaltRestartInternal(unsigned int type, uint32_t details)
+ 	uint32_t          timeout = kShutdownTimeout;
+ 	static boolean_t  panic_begin_called = FALSE;
+ 
++#if defined(BCM2837)
++	if (type == kPERestartCPU && x1e_system_shutdown_requested()) {
++		printf("[x1e-reboot] IOPM shutdown intent: restart request normalized to power-off\n");
++		type = kPEHaltCPU;
++	}
++#endif
++
+ 	if (type == kPEHaltCPU || type == kPERestartCPU || type == kPEUPSDelayHaltCPU) {
+ 		/* If we're in the panic path, the locks and memory allocations required below
+ 		 *  could fail. So just try to reboot instead of risking a nested panic.
+diff --git a/osfmk/arm/arm_init.c b/osfmk/arm/arm_init.c
+--- a/osfmk/arm/arm_init.c
++++ b/osfmk/arm/arm_init.c
+@@ -1119,5 +1119,6 @@ cpu_idle_exit(boolean_t from_reset)
+ #if defined(BCM2837)
+ extern int (*PE_halt_restart)(unsigned int type);
+ extern void (* volatile x1e_klog_flush_fn)(void);
++extern int x1e_system_shutdown_requested(void);
+ #define X1E_PE_HALT_CPU    0
+ #define X1E_PE_RESTART_CPU 1
+@@ -1125,7 +1126,7 @@ extern void (* volatile x1e_klog_flush_fn)(void);
+ 
+ static thread_call_t x1e_reset_call;
+ static thread_call_t x1e_shutdown_wd_call;
+-static uint32_t x1e_shutdown_wd_secs = 45;
++static uint32_t x1e_shutdown_wd_secs = 12;
+ static volatile int x1e_reboot_is_halt = 0;
+ static volatile const char *x1e_reboot_last_stage = "none";
+ 
+@@ -1140,6 +1141,10 @@ static volatile const char *x1e_reboot_last_stage = "none";
+ static void
+ x1e_shutdown_wd_cb(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
+ {
++	if (x1e_system_shutdown_requested()) {
++		x1e_reboot_is_halt = 1;
++	}
++
+ 	uint32_t allow_halt_reboot = 0;
+ 	(void)PE_parse_boot_argn("x1e-halt-timeout-reboot", &allow_halt_reboot, sizeof(allow_halt_reboot));
+ 	/* 关机请求超时默认只能转入 PSCI SYSTEM_OFF，禁止擅自复写成重启 */
+@@ -1168,10 +1173,16 @@ x1e_shutdown_wd_cb(__unused thread_call_param_t p0, __unused thread_call_param_t p1)
+ void
+ x1e_reboot_arm_watchdog(int is_halt)
+ {
+-	x1e_reboot_is_halt = is_halt ? 1 : 0;
++	int shutdown_requested = x1e_system_shutdown_requested();
++	x1e_reboot_is_halt = (is_halt || shutdown_requested) ? 1 : 0;
++	if (shutdown_requested && !is_halt) {
++		printf("[x1e-reboot] IOPM shutdown intent overrides reboot(2) flags=0\n");
++	}
+ 
+-	/* 关机默认给予 45 秒以完成 APFS 数据卷卸载，避免 15 秒过短截断清理流程 */
+-	uint32_t secs = is_halt ? 45u : 30u;
++	/* Shutdown has already passed the full VFS unmount/process teardown pass.
++	 * Keep a short safety window for the final system-volume cleanup, then
++	 * power off instead of leaving the user on a blank wallpaper. */
++	uint32_t secs = x1e_reboot_is_halt ? 12u : 30u;
+ 	PE_parse_boot_argn("x1e-shutdown-timeout", &secs, sizeof(secs));
+ 	if (secs == 0 || x1e_shutdown_wd_call == NULL) {
+ 		return;
+@@ -1186,7 +1196,7 @@ x1e_reboot_arm_watchdog(int is_halt)
+ 	uint64_t deadline = 0;
+ 	clock_interval_to_deadline(secs, NSEC_PER_SEC, &deadline);
+ 	thread_call_enter_delayed(x1e_shutdown_wd_call, deadline);
+-	printf("[x1e-reboot] armed %s watchdog (%u s)\n", is_halt ? "halt" : "reboot", secs);
++	printf("[x1e-reboot] armed %s watchdog (%u s)\n", x1e_reboot_is_halt ? "halt" : "reboot", secs);
+ }
+ 
+ static thread_call_t x1e_boot_wd_call;
