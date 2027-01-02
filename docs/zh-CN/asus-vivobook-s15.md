@@ -2,13 +2,23 @@
 
 **简体中文** · [繁體中文](../zh-TW/asus-vivobook-s15.md) · [English](../en/asus-vivobook-s15.md)
 
-状态日期：2026-12-30。目标机：**ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / 无触摸屏 / 主动散热**。
+状态日期：2027-01-02。目标机：**ASUS Vivobook S 15 S5507QAD / X1E-78-100 / 32 GB / 2880×1620 OLED / 无触摸屏 / 主动散热**。
 
 本分支的核心优化点是：**从系统盘构造到用户态构建都不依赖额外的 Apple Silicon Mac**。本页只把在 ASUS 或 Linux 宿主上验证过的结果标为“实测”，把“已构建/宿主模拟通过”和“未移植”明确区分开。
 
 > **2027-01-02 当前基线**：内置 NVMe 已运行完整 macOS 27.3.1 `26C91`。当前 Linux 布局为 p12 ESP、p14/p15 Windows、**p16 主工作区（186.3 GiB）、p17 版本升级验证区（48.4 GiB）、p18 iSC、p19 Ubuntu**、p20/p21 恢复分区；p16 使用独立 APFS container/volume UUID，与 p17 不冲突。菜单为 Windows（默认）、Ubuntu、p16 主系统、p17 验证系统、退出、重启，不再保留 CPU 渲染项；下文的 p19/p20 历史记录把旧 27.2 分区编号沿用了下来，不能当作现布局。
 >
-> SoC 级优先项已进入同一组合 KC（`109 fileset / 14 native kexts`，最新 EC/video-audit/USB4-default 构建 SHA-256 `1e3b874c...`）：软件 AWDL 由默认项 `awdl=1` 启用；`X1ECdspNpu` 在 PAS bring-up 前保持惰性，`X1EUsb4` 已编入并在 ASUS 默认项启用板级掩码 `0x3`（SoC Port 0/1），CPU 回退项显式使用 `x1e-usb4=0`。ASUS EC 只读风扇遥测复用 `X1EI2CHID` 的同一条 0x00B94000 GENI I²C 总线，每秒查询 0x76 的 fan 1/2；VideoToolbox 服务同时为 QuickTime/QuickLook 的指定媒体辅助进程补充沙盒访问。NPU 的 Hexagon skeleton 与 4 个 arm64 Mach-O 工具均由 Linux 构建；host/QEMU 数值回归、USB4 host 与 EC 协议测试通过，ASUS 也已实测 USB4 控制器枚举和前台 NPU online/HMX；新重编的默认启动配置仍待重启回归。
+> SoC 级优先项已进入同一组合 KC（`109 fileset / 14 native kexts`；关机修复后最新 SHA-256 `f955791a...`）：软件 AWDL 由 `awdl=1` 启用；`X1ECdspNpu` 配合前台 `x1e-npud` 已在 p16 实机 online/HMX；`X1EUsb4` 已编入并在 ASUS 默认项启用板级掩码 `0x3`（SoC Port 0/1）。ASUS EC 只读风扇遥测复用 `X1EI2CHID` 的 0x00B94000 GENI I²C 总线，实测 fan1/fan2 两组转速有效。USB-C DP 已实测 `3840×2160@60`，USB4 枚举两条 Thunderbolt/USB4 总线；p16 主工作区已完成 `x1e-verify-all`。GUI 关机现按 IOPM System Shutdown 意图转入 `PSCI SYSTEM_OFF`，关机兜底 12 秒，待下一次实机关机确认。
+
+## 双分区工作模型（固定方案）
+
+| 角色 | 分区 | 固化规则 |
+| --- | --- | --- |
+| 主工作区 | p16，186.3 GiB，26C91 | 所有日常修改、构建用户态、离线写入和回归都在 p16 进行；允许被下一版 27.3.x 原位升级 |
+| 升级验证区 | p17，48.4 GiB，26C91 | 保留已验证的系统状态；自动化部署默认只读使用，只有明确升级验证时才允许整容器备份后替换 |
+| 引导隔离 | ESP `EFI/UniXNU` | p16 与 p17 使用不同 APFS container/System/Data/卷组 UUID；两者共享同一 KC/trustcache/GPU addon，以主 `.adt` 与验证 `.adt.2`（`adt=2`）分别匹配 |
+
+每次修改先在 p16 验证；p17 用于确认基线可启动或在 p16 回归失败时对照。常规 KC 构建默认读取 p16 的受保护环境文件，p17 的受保护环境文件只用于验证项或版本升级。此机制不改变 Windows/Ubuntu、GPT 或 `BootOrder`。
 
 ## 1. 当前结论
 
@@ -22,11 +32,11 @@
 
 | 项目 | 证据等级 | 当前结论 |
 | --- | :---: | --- |
-| GPU Native 进桌面 | ASUS 实测 | 默认第 1 项已进入桌面，图形加速工作 |
+| GPU Native 进桌面 | ASUS 实测 | 菜单第 3 项（p16 主工作区）已进入桌面，Native Metal 图形加速工作 |
 | 32 GB 内存 | ASUS 实测 | 系统信息识别 32 GB |
 | 2880×1620 OLED 与显示模式 | ASUS 实测 | 物理面板 2880×1620@120；保留三档：默认 1440×810 精确 2× HiDPI（2880×1620 backing）、1600×900（3200×1800 backing）与原生 2880×1620 1×（不缩放，可能需在「系统设置 > 显示器 > 高级…」勾选「显示所有分辨率」）；1920×1080、2048×1152、2304×1296 及 1366×768/1280×720/2560×1440/2732×1536 不提供；LaunchAgent 默认值为 `--ensure 1440 810` |
 | 可见设备名称与 CPU 品牌 | ASUS 实测 | “关于本机”大标题与系统信息“芯片”已显示 ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100；兼容性机型为无刘海的 MacBookPro17,1 |
-| 内部 NVMe p19/p20 启动 | ASUS 实测 | p19 APFS 根盘、p20 iSC；p1–p18 未移动 |
+| 内部 NVMe p16/p17/p18 启动 | ASUS 实测 | p16 为 186.3 GiB 26C91 主工作区，p17 为原 48.4 GiB 升级验证区，p18 为 iSC/日志环；p16/p17 UUID 独立 |
 | 键盘与指针 | ASUS 实测 | GENI I²C 流修复后基础键盘与指针可用；触控板手势已手动验证正常；Fn 亮度/音量键与键盘背光已手动验证正常 |
 | TimeSync / clocksyncd | ASUS 实测 | WindowServer/TimeSync 正常初始化；联网后系统时间、时区与状态栏时间正确。冷启动通过 PMK8350 `RTC_RW` 计数 + UEFI `RTCInfo` 偏移只读获取时间（缺失/非法时回退 2026-12-02 UTC 固定基准） |
 | 电池健康 | ASUS 实测 | `system_profiler SPPowerDataType` 显示 `Condition: Normal`、`Maximum Capacity: 84%`、循环 54；`powerd` 可无写入错误地把 `02:battery-health` 写入易失 CHRP NVRAM 代理。跨启动持久化仍需 `IONVRAMController` |
@@ -34,15 +44,15 @@
 | 音频 | ASUS 实测 | 单 WSA 总线、2× WSA884x、GPIO12 复位与 2 声道已生效；CoreAudio 默认输入/输出可见（2 通道、48 kHz），扬声器实机有声；WCD9385 MIC BIAS3 已驱动内置 DMIC 对，启动自检返回非零采样（`pk=577`，`nz=58367`） |
 | 摄像头 | ASUS 实测 | OV02C10 → CSIPHY4 → CSID0 → IFE0 实机取流正常；传感器 HFLIP/VFLIP 将画面校正 180°，本地预览正向；X1E Camera CMIO 扩展已批准（`[activated enabled]`），`system_profiler SPCameraDataType` 列出 `X1E FaceTime HD Camera`（OV02C10），Photo Booth / AVFoundation 预览已于 2026-12-21 手动验证正常，`x1e-camsnap` 直采约 4 秒 ~60 帧（~15 fps，AE 正常）；FaceTime 本身尚未单独测试 |
 | Photos / 壁纸设置 | ASUS 实测 | Photos Color XR GPU bundle 已从合并后的 NativeMetal/Mesa 源码带重新生成的 Photos XR 补丁重建（cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`），并安装到 p19 `/Library/GPUBundles/NativeAdrenoMetalV2.bundle`；trustcache 已更新，保留旧模块并仅加入新 CDHash；WindowServer 已在 `26B8125` 加载新 bundle 且 GPU 重置为 0，已登录会话中的图库缩略图视觉验证仍待完成 |
-| USB-C×2 / USB-A×2 / TF | 部分验证 | ASUS DWC3 与 USB4 Port 0/1 拓扑均已实现；USB4/TB4 配置已实机显示两条 Thunderbolt/USB4 总线，最高标示 40 Gb/s。最新 KC 默认启用板级掩码 `0x3`，CPU 降级项保留 `x1e-usb4=0`。普通 USB-C DP、USB-A 与接入 USB4 NVMe/雷电设备仍待回归；TF 只到未命名的 `UsbEnumerationState=1` 节点，未完成 Genesys `1507:1889` 枚举 |
+| USB-C×2 / USB-A×2 / TF | 部分实测 | USB4 默认启用 Port 0/1，实机显示两条 Thunderbolt/USB4 总线并最高标示 40 Gb/s；USB-C DP 已验证 `3840×2160@60`。TF 只到未命名的 `UsbEnumerationState=1` 节点，未完成 Genesys `1507:1889` 枚举；USB-A 外设回归待补 |
 | ASUS 风扇/EC | 硬件读取已通过，稳定修正已编入 | Linux 通过 `/dev/i2c-7` 读取 I2C `0x76` EC；macOS 日志反复报告风扇 1≈2580–2640 RPM、风扇 2≈2280–2340 RPM。约半数轮询出现短暂 NACK，最新 KC 已接入合并逻辑：保留最近有效值两个失败拍，第三拍才过期。`debug.x1e_ec_fans` 与键盘/触控板仍需重启回归 |
 | 隐私管理、定位、录屏权限 | ASUS 实测 | 移除对 `/usr/libexec/dasd` 的错误禁用后，隐私与安全性页面可直接打开，定位/录屏等权限项可管理。2026-12-23 locationd 日志显示系统级定位服务被关闭；备份 `/tmp/locationd-backup-093123` 后，向 `/var/db/locationd/Library/Preferences/ByHost/com.apple.locationd.<locationd-UUID>.plist` 写入 `LocationServicesEnabled=true` 并重启 locationd，天气从 `denied` 变为 `notDetermined` 并弹出定位授权提示。2026-12-23 10:29 已部署并验证 Apple80211 事件 15 扫描缓存修复：locationd 记录 `scanCache resultCount 25` 和 `@ClxWifi Fix ... acc 40.00`（此前为 `usableAps=0`/`nofix`）；天气应用层权限仍需登录桌面授予 |
 | WorkBuddy、天气等 App | 部分处理 | Photos 可启动并保持运行；天气的 VFX 深度 mip 崩溃已由 TILE6_3 深度/模板 mip GPU bundle 修复，天气可启动并保持运行（探针 5 级 mip 全部通过）；天气定位方面，已开启系统级定位服务，天气现弹出 `notDetermined` 定位授权提示；Apple80211 事件 15 扫描缓存修复已构建、部署并验证（locationd 记录 `scanCache resultCount 25`、`usableAps 11`、`@ClxWifi Fix ... acc 40.00`）；天气应用层权限仍需登录桌面授予；本 ASUS 镜像未安装 WorkBuddy |
 | Apple Account / App Store 登录 | ASUS 实测 | 2026-12-22 交互式 Apple Account 登录成功（`LinkQuality : 100`，`apsd` 收到 APNs 推送，`akd`/`accountsd` 保存账户），并在本机启用了查找我的 Mac（`findmydeviced` 保存 FMM 账户与 token，`CP_IsActivationLockAllowed = 1`）。`k27-deny-exec` 保留已签名的本地桥接 `/usr/local/libexec/x1e-absentd` 提供 MobileActivation 状态并返回干净的本地 `com.apple.MobileActivation.ErrorDomain` 错误；这不是 SEP 绕过，App Store 登录也已验证（可能存在界面显示类 bug，待排查），依赖 SEP/OIC 的 BAA/激活锁证明仍不完整 |
 | 蓝牙 | ASUS 实测 | 安装 `x1e-bluetool` 替代 `com.apple.BlueTool` 并禁用 stock `BlueTool` 后，控制器报告 `State: On` 和有效地址；`bluetoothd` 已打开 `/dev/cu.BLTH`，BLE/Classic 扫描可发现附近设备。内核固件加载和 `/dev/cu.BLTH` 在用户态修复前已正常；Broadcom 多广播 VSC `0xFD4A`/`0xFD4B`/`0xFD4D` 已转换为标准 LE 广播 HCI，`bluetoothd` 广播启动成功 |
 | 睡眠/唤醒 | ASUS 实测 | 2026-12-22 已实测 s2idle：合盖进入 s2idle，开盖或 30 秒定时器可唤醒回桌面；`machdep.x1e_sleep` 达到 `count=35 aborts=0 last_reason=lid(3)`（实测 `last_ms=6302`，定时唤醒 `30010 ms`）。默认参数启用 `x1e-sleep=1` 与 `idle-psci=0`；外设唤醒尚未覆盖 |
-| 启动速度 / 失败恢复 | ASUS 实测 | 2026-12-22：`cs-native4k-skip=1` 将 p20 中 `map_and_slide_2_np pid=1` 从 27.72 s 提前到 3.28 s，launchd boot-mode 距内核 `boottime` 约 2.4 s，SSH 约在 `boottime` 后 20 s 可达；`x1e-boot-wdog=300` 武装软件 watchdog 与 SBSA GWDT，`x1e-display-ready` 在 WindowServer 稳定后解除；hold 测试（`x1e-boot-wdog=60 x1e-boot-wdog-hold=1`）经 PSCI reset 自动回到 Ubuntu。默认 `macos` 参数 997/1000 字节 |
-| 外接显示 | 待验证 | USB-C DP 输出回归仍待完成 |
+| 启动速度 / 失败恢复 | ASUS 实测 | `cs-native4k-skip=1` 与软件/SBSA watchdog 保持启用。当前 p16 主项参数为 986/1000 字节（含最大动态 RTC），p17 验证项为 992/1000 字节 |
+| 外接显示 | USB-C 实测；HDMI 待测 | USB-C DP 已验证 `3840×2160@60`；HDMI 尚未完成外接显示实测 |
 
 > [!NOTE]
 > `radio request failed: -19` 是系统第一次请求开启无线电时 `en0` 还没注册的启动竞态。驱动之后仍会打印 `radio on applied` 并进入 stage 4；它不是 Wi‑Fi 硬件已损坏的证据。
@@ -242,7 +252,7 @@ ASUS 的 aarch64 Ubuntu 使用 DVM 原生 `toolchains/linux-aarch64`；EDK2 `Gen
 ### 音频、Wi-Fi 与相机
 
 - **上游同步基线**：`sqlsec/Snapdragon-Hackintosh` 的 `c0d3d98`（35 个新提交已合并到本地 `dev`；ASUS 启动验证 KC SHA-256 `a266af62e630f558046d726c4768f0f3dff123a12ed693c97d45c829885ae1b0`）。本 fork 沿用其 HID 锁序修复、Metal 前端提交/回调修复、Adreno CP 修复、电池/SMC 脚本、可选的 3 端口 USB4/Thunderbolt 4 驱动（`X1E_USB4=1`、启动参数 `x1e-usb4=7`）、圆角工具以及 Metal AIR 编译器 pool/pack cache/A740 blit 改动；USB4 尚未在 ASUS 实机验证；新的上游 Metal 前端功能已于 2026-12-23 重建进 ASUS GPU bundle 并由 WindowServer 加载（见下方 Metal bundle 条目）。音频、显示和相机则保留上游实现，同时把 ASUS 的硬件差异隔离在机器配置宏中，避免维护一份分叉协议栈。
-- **已按 ASUS 适配并纳入 KC 的模块**：`X1ECamera` 使用 OV02C10、CSIPHY4、完整 CSID0→IFE0 路径、单个 2.8 V 供电轨，并移除 Yoga 的机械快门/LED 假设；ASUS 模组相对 Yoga 旋转 180°，驱动在传感器内同时启用 HFLIP/VFLIP（`XWin=2/YWin=2/0x3820=0xB0`），因此预览、CMIO 与 AVFoundation 共用正确方向且 Bayer 相位不变。宿主测试在 Yoga 与 ASUS 配置下均为 `30/30 passed`。相机作为最后一个 native fileset；地址由确定性槽位分配器决定，不再要求与历史构建逐地址一致。默认 GPU 启动项启用 `x1e-camera=3`，CPU 回退项不启用相机，保留安全恢复入口。
+- **已按 ASUS 适配并纳入 KC 的模块**：`X1ECamera` 使用 OV02C10、CSIPHY4、完整 CSID0→IFE0 路径、单个 2.8 V 供电轨，并移除 Yoga 的机械快门/LED 假设；ASUS 模组相对 Yoga 旋转 180°，驱动在传感器内同时启用 HFLIP/VFLIP（`XWin=2/YWin=2/0x3820=0xB0`），因此预览、CMIO 与 AVFoundation 共用正确方向且 Bayer 相位不变。宿主测试在 Yoga 与 ASUS 配置下均为 `30/30 passed`。相机作为最后一个 native fileset；地址由确定性槽位分配器决定，不再要求与历史构建逐地址一致。p16 主区与 p17 验证项均启用 `x1e-camera=3`。
 - **已移植的 Photos/壁纸兼容层**：上游 Photos Color XR 补丁已针对合并后源码生成的 ASUS 前端重新生成，并在 Linux 重建为独立 GPU bundle（Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`），安装到 p19 `/Library/GPUBundles/NativeAdrenoMetalV2.bundle`；trustcache 已更新，保留旧模块并仅加入新 CDHash。当前 `26B8125` 与上游 `26C60` 都会启用受限 XR 路径，其他系统构建自动回退原路径。WindowServer 已在启动时加载该 bundle 且 GPU 重置为 0；已登录会话中的 Photos 图库缩略图视觉验证仍待完成。
 - **暂缓引入的上游项**：Hexagon NPU/CDSP 运行时仍仅适用于上游 `26C60`/27.3（`X1ECdspService.cpp` 校验 26C60 内核 banner/IOSurfaceRoot 布局，脚本要求 build 26C60），因此未在当前 27.2 `26B8125` KC 中启用；ASUS 的 CDSP 固件路径适配（`ASUSTeK/vivobook-s15` 与 Windows `CDSP/` dsp 文件）已准备好，供未来 27.3 构建使用。26C60 实验内核配置和只适用于 Yoga 面板的 Dynamic Island/90 Hz 代码也暂缓。上游 `0047-dev-no-assertions` 在 ASUS 上两次进入 launchd 阶段后停滞，补丁保留在仓库中但默认不启用，需单独回归后再决定。
 - `tools/stage5-wifi/build-supplicant-macos.sh`：在 Linux 交叉编译 macOS arm64 `wpa_supplicant`，并随 addon 提供离线安装脚本。

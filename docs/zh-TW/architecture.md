@@ -24,10 +24,10 @@ UniXNU 選單使用以下順序：
 
 1. `Windows Boot Manager`：預設項目，繼續鏈式啟動原 ESP 上的 Windows 引導器。
 2. `Ubuntu Linux`：繼續鏈式啟動原 ESP 上的 Ubuntu 引導器。
-3. `macOS 27 (native GPU)`：目前 ASUS 實機驗證的桌面路徑。
-4. `macOS 27 (CPU graphics, 60 Hz)`：60 幀回退與除錯路徑。
-5. `macOS 27 (native GPU, USB4/TB4)`：可選 USB4 設定，需先以 `X1E_USB4=1` 建置。
-6. 退出至韌體啟動管理員與重新啟動操作。
+3. `macOS 27.3.1 26C91 (p16 primary, native GPU, USB4/TB4)`：目前 ASUS 主要工作區。
+4. `macOS 27.3.1 26C91 (p17 verification, native GPU, USB4/TB4)`：保留的升級驗證區，使用獨立 `.adt.2`。
+5. 退出至韌體開機管理員。
+6. 重新啟動。
 
 ## 機型適配層
 
@@ -54,7 +54,7 @@ UniXNU 選單使用以下順序：
 
 | 目錄 | 驅動程式 | ASUS 狀態 |
 | --- | --- | --- |
-| `native-nvme/` | X1ENVMeBlock | 實測：p19 APFS、p20 iSC、寫入白名單與日誌環 |
+| `native-nvme/` | X1ENVMeBlock | 實測：p16/p17 APFS、p18 iSC、寫入白名單與日誌環 |
 | `native-display/` | X1EGopDisplay | 實測：無瀏海並進入桌面；預設 1440×810 精確 2× HiDPI 已通過；提供 1440×810、1600×900 與原生 2880×1620 三檔 |
 | `native-gpu/` | X1EAdreno* + NativeAdrenoMetalV2 | 實測：GPU Native 桌面與圖形加速；Linux 重建的 Photos Color XR bundle 支援照片與 WindowServer |
 | `native-input/` | X1EI2CHID | 實測：ASUS 基本鍵盤/指標可用；觸控板手勢、Fn 亮度/音量鍵與鍵盤背光已人工驗證正常（2026-12-21） |

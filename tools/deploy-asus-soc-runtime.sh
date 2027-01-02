@@ -43,6 +43,18 @@ do
 done
 
 python3 "$ROOT/tools/check-unixnu-cmdline.py" "$CONFIG"
+if [[ -n "${X1E_PRIMARY_ENV:-}" || -n "${X1E_VERIFICATION_ENV:-}" ]]; then
+  [[ -n "${X1E_PRIMARY_ENV:-}" && -n "${X1E_VERIFICATION_ENV:-}" ]] || {
+    echo "set both X1E_PRIMARY_ENV and X1E_VERIFICATION_ENV for the dual-target check" >&2
+    exit 1
+  }
+  python3 "$ROOT/tools/check-asus-dual-target.py" \
+    --config "$CONFIG" \
+    --primary-env "$X1E_PRIMARY_ENV" \
+    --verification-env "$X1E_VERIFICATION_ENV" \
+    --primary-adt "$KC_DIR/kc-x1e.macho.adt" \
+    --verification-adt "$KC_DIR/kc-x1e.macho.adt.2"
+fi
 
 stamp="$(date -u +%Y%m%d-%H%M%S)"
 esp_backup="$PROJECT/x1e-27.3.1-26C91/backups/UniXNU-pre-soc-deploy-$stamp"

@@ -24,10 +24,10 @@ The UniXNU menu uses:
 
 1. `Windows Boot Manager`: default entry, chainloaded from its existing ESP file.
 2. `Ubuntu Linux`: chainloaded from its existing ESP file.
-3. `macOS 27 (native GPU)`: the ASUS hardware-verified desktop path.
-4. `macOS 27 (CPU graphics, 60 Hz)`: reduced-rate fallback and diagnostic path.
-5. `macOS 27 (native GPU, USB4/TB4)`: optional USB4 profile, enabled after building with `X1E_USB4=1`.
-6. Firmware boot-manager exit and restart actions.
+3. `macOS 27.3.1 26C91 (p16 primary, native GPU, USB4/TB4)`: the current ASUS primary workspace.
+4. `macOS 27.3.1 26C91 (p17 verification, native GPU, USB4/TB4)`: preserved upgrade-verification container with a separate `.adt.2`.
+5. Exit to the firmware boot manager.
+6. Restart.
 
 ## Machine-specific layer
 
@@ -54,7 +54,7 @@ All drivers remain clean-room: Linux/Windows drivers and ACPI/device trees are s
 
 | Directory | Driver | ASUS status |
 | --- | --- | --- |
-| `native-nvme/` | X1ENVMeBlock | Measured: p19 APFS, p20 iSC, write whitelist and log ring |
+| `native-nvme/` | X1ENVMeBlock | Measured: p16/p17 APFS, p18 iSC, write whitelist and log ring |
 | `native-display/` | X1EGopDisplay | Measured: no notch and desktop; default 1440×810 exact 2× HiDPI passes; 1440×810, 1600×900, and native 2880×1620 are exposed |
 | `native-gpu/` | X1EAdreno* + NativeAdrenoMetalV2 | Measured: GPU Native desktop and acceleration; the Linux-rebuilt Photos Color XR bundle supports Photos and WindowServer |
 | `native-input/` | X1EI2CHID | Measured: ASUS basic keyboard/pointer path; touchpad gestures, Fn brightness/volume keys and keyboard backlight manually verified normal (2026-12-21) |

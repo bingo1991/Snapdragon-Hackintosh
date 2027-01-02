@@ -220,7 +220,7 @@ sudo tools/apfs-repair-cloneinfo.py /dev/nvme0n1p19 --repair
 
 `build-bundle-linux.py` 從 NativeMetal `f884d7e` 匯出乾淨原始碼到建置目錄並整套套用 v59/compat/fix-*/weather 補丁，再重新產生 AIR/PM4/frontend 原始碼，透過 `deps/native-metal/tooling` 的 cargo + `llvm-objcopy` PAC 重新命名重建 arm64e `native-metal-v2-ffi` Rust 靜態庫，並用 Linux clang 編譯 C/C++/ObjC++ 單元；Mesa 只補缺失的 ir3/loop-fmad 修補並在變動時用 ninja 重編靜態庫。加上 `--photos-xr` 時會套用依 ASUS `&BGA/&RhA` 表面路徑調整的重新產生 Photos Color XR 修補。修補固定產生前端的 SHA-256 `caf844bf09ed9e04b801026d4201f5a347a7a994f93e3d62b8df3c04ac3e96db`，輸入不符時直接停止。此模式只對 macOS 27.2 `26B8125` 與 macOS 27.3 `26C60` 的系統照片/WindowServer 啟用，其他版本維持原路徑。2026-12-23 ASUS 天氣深度 mip 建置得到 Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`（二進位 SHA-256 `cecf488d1f0ffa00981ffd1b61a5d85f2c45c3e13476baf824d53e96582cc294`）與 trustcache SHA-256 `e670211cdafbc593be9abc9e0311c65620868ace4e8a432916eb85e6455135ac`；上一版前端建置已由 WindowServer 在開機時載入且 GPU 重設為 0，而天氣建置的探針/啟動驗證在主機失聯後仍待完成。
 
-安裝前先備份 p19 舊外掛與 `build/efi/kc-x1e.macho.trustcache`。確認 `.trustcache.new` 保留全部舊模組且只新增新外掛 CDHash 後，才替換 `build/efi/kc-x1e.macho.trustcache` 並部署 ESP；舊外掛備份不要留在 ESP。`NativeAdrenoMetalV2.bundle` 安裝到 Data 卷 `/Library/GPUBundles/`；`XnuCpuMetal.bundle` 要保留作 CPU 回退與 GPU 開機相依。
+安裝前先備份目標 macOS Data（主要工作區 p16）的舊外掛與 `build/efi/kc-x1e.macho.trustcache`。確認 `.trustcache.new` 保留全部舊模組且只新增新外掛 CDHash 後，才替換 `build/efi/kc-x1e.macho.trustcache` 並部署 ESP；舊外掛備份不要留在 ESP。`NativeAdrenoMetalV2.bundle` 安裝到主要區 Data 卷 `/Library/GPUBundles/`；`XnuCpuMetal.bundle` 要保留作 GPU 開機與診斷相依。
 
 ```bash
 # 僅在核對模組數量與 CDHash 後執行
@@ -278,8 +278,9 @@ sudo efibootmgr --bootnext <UniXNU 四位編號>
 
 1. 第 1 項 **Windows Boot Manager** 是預設選取項目。
 2. 第 2 項 **Ubuntu Linux** 由原 ESP 檔案鏈式啟動。
-3. 第 3 項 **macOS 27.3.1 26C91 (native GPU, USB4/TB4)** 是目前實機驗證的 macOS 目標；ASUS 板級預設值直接啟用 USB4 Port 0/1，不再新增開機參數。
-4. 第 4 項 **macOS 27.3.1 26C91 (CPU graphics 60 Hz)** 是回退，並明確傳入 `x1e-usb4=0`。
+3. 第 3 項 **macOS 27.3.1 26C91 (p16 primary, native GPU, USB4/TB4)** 是目前實機驗證的主要工作區；ASUS 板級預設值直接啟用 USB4 Port 0/1。
+4. 第 4 項 **macOS 27.3.1 26C91 (p17 verification, native GPU, USB4/TB4)** 保留原 p17 27.3.1 容器，使用獨立 `.adt.2` 作版本升級對照。
+5. 第 5/6 項為退出至韌體開機選單與重新啟動；目前內建選單不再提供 CPU 繪圖回退項。
 
 若新 KC 進不到桌面，直接從 Linux 還原上一份穩定 KC/ADT/trustcache，不要反覆改寫其他分割區。
 
@@ -330,7 +331,7 @@ sudo /usr/local/libexec/x1e-camera-setup.sh
 /usr/local/bin/x1e-avcapture-test 5 /tmp/camera.png 720
 ```
 
-目前 KC 已將 `X1ECamera` 作為最後一個 fileset 加入，預設 GPU 項的 `x1e-camera=3` 已允許取流；CPU 回退項保持不帶相機。驅動走 `OV02C10 → CSIPHY4 → CSID0 → IFE0`，不碰 Yoga 專用快門 GPIO99 與隱私燈 GPIO110，並以感測器 HFLIP/VFLIP 校正 ASUS 模組的 180° 安裝方向。實機取流與本機預覽已驗證；若使用 Photo Booth/FaceTime，仍須確認 `X1E Camera Extension` 已在「隱私與安全性」中核准。
+目前 KC 已將 `X1ECamera` 作為最後一個 fileset 加入，p16 主要區與 p17 驗證項均以 `x1e-camera=3` 允許取流。驅動走 `OV02C10 → CSIPHY4 → CSID0 → IFE0`，不碰 Yoga 專用快門 GPIO99 與隱私燈 GPIO110，並以感測器 HFLIP/VFLIP 校正 ASUS 模組的 180° 安裝方向。實機取流與本機預覽已驗證；若使用 Photo Booth/FaceTime，仍須確認 `X1E Camera Extension` 已在「隱私與安全性」中核准。
 
 ### 藍牙
 
@@ -376,13 +377,13 @@ sudo /usr/local/libexec/x1e-enable-remote.sh
 ### 已知限制 / 尚未在預設建置驗證
 
 - **Apple Account / App Store 登入**：已簽章的本機 MobileActivation 橋接（`x1e-absentd`，透過 `k27-deny-exec` 安裝）已進入預設建置，可使 `mobileactivationd` 保持執行；ASUS 已於 2026-12-22 實測互動式 Apple Account 登入成功並在本機啟用尋找我的 Mac（見 ASUS 狀態說明）。橋接對 BAA/DCRT/UCRT/證明請求回傳乾淨的本機錯誤，不是 SEP 繞過；App Store 登入也已驗證（可能有顯示/UI 類 bug，待排查），依賴 SEP/OIC 的進階啟用鎖/遺失模式證明仍不完整。
-- **USB4 / Thunderbolt 4**：26C91 組合 KC 已用 `X1E_USB4=1` 編入 `X1EUsb4`；ASUS 預設項在缺少 `x1e-usb4` 參數時啟用板級遮罩 `0x3`（SoC Port 0/1），CPU 回退項明確 `x1e-usb4=0`。預設項原始 972 位元組，加最大動態 RTC 後為 998/1000 位元組；真實 USB4 儲存、USB4 DP 與 40 Gb/s 裝置驗證仍待完成。
+- **USB4 / Thunderbolt 4**：26C91 組合 KC 已用 `X1E_USB4=1` 編入 `X1EUsb4`；ASUS 預設啟用板級遮罩 `0x3`（SoC Port 0/1），26C91 已實測兩條 Thunderbolt/USB4 匯流排最高 40 Gb/s。主項原始 960 位元組，加最大動態 RTC 後為 986/1000 位元組；p17 驗證項為 966/992 位元組。
 - **Hexagon NPU / CDSP**：26C91 組合 KC 已包含預設惰性的 `X1ECdspNpu`。Linux 的 `tools/cdsp-npu/build.sh` 同時建置 Hexagon v73 skeleton 與 `libcdsprpc.dylib`、`x1e-npud`、`x1e-ane-stat`、`x1e-aned`；host/autostart 與 QEMU 數值回歸通過，首次實機由桌面 `x1e-npu-bringup.command` 只啟動前景 `x1e-npud`。
 - **上游新 Metal 前端功能**：AIR 編譯池、磁碟 pack 快取、動態 threadgroup 特化與 A740 blit/UCHE 改動已從合併後的 NativeMetal/Mesa 原始碼重建進 ASUS Linux GPU bundle（Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`），並在 `26B8125` 上由 WindowServer 載入；天氣深度 mip 重建加入 TILE6_3 深度/模板 mip 支援，5 級探針通過且天氣可正常啟動；已登入工作階段中的 Photos 圖庫/UI 驗證與 ASUS 效能跑分仍待完成。
 
 ## 11. 還原與疑難排解
 
-- **黑畫面 / WindowServer 卡住**：回 Linux 還原穩定 KC/ADT/trustcache；可先用第 2 項 CPU 回退檢查根卷與使用者空間。
+- **黑畫面 / WindowServer 卡住**：回 Linux 還原穩定 KC/ADT/trustcache；可先進入第 4 項 p17 驗證區，確認既有的 26C91 根卷與使用者空間仍可用。
 - **iSC/日誌環不可用**：重新檢查 `tools/detect-disk-layout.py`，確認 p20 為 iSC 類型且相鄰 APFS。
 - **離線寫入後進不了使用者空間**：先在 Linux 執行 `tools/apfs-repair-cloneinfo.py --repair`。
 - **還原 ESP/開機項目**：使用 `tools/backup-boot.sh` 產生的 `RESTORE.md`；還原備份內容，不要移動既有分割區。

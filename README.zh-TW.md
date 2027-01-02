@@ -5,7 +5,7 @@
 <h1 align="center">Snapdragon Hackintosh — ASUS Vivobook S 15</h1>
 
 <p align="center">
-  <b>在 ASUS Vivobook S 15 上直接開機進入 macOS 27，全程只用 Linux，不需要 Apple Silicon Mac</b><br>
+  <b>在 ASUS Vivobook S 15 上直接開機進入 macOS 27.3.1 (26C91)，全程只用 Linux，不需要 Apple Silicon Mac</b><br>
   S5507QAD · X1E-78-100 · 32 GB · Adreno X1-85 · 2880×1620 OLED · 無觸控螢幕 · 主動散熱
 </p>
 
@@ -36,7 +36,7 @@
 原廠 UEFI → 內建 NVMe ESP 上的 UniXNU → DarwinBoot → XNU（EL1）+ ASUS 原生驅動 → launchd → WindowServer → 桌面
 ```
 
-macOS 位於內建 NVMe 上獨立的 APFS/iSC 分割區。既有 Ubuntu、Windows 與開機檔案不遷移也不改寫；儲存庫政策仍為一次性 `BootNext`，預設不修改 `BootOrder`。
+主要工作區位於內建 NVMe 的 p16（186.3 GiB APFS 26C91），p17（48.4 GiB）保留作版本升級驗證區，p18 為 iSC，p19 為 Ubuntu；p16/p17 使用互不衝突的 APFS UUID。既有 Ubuntu、Windows 與開機檔案不遷移也不改寫，指令碼也不會自動修改 `BootOrder`。
 
 ## 核心特性：不需要 Apple Silicon Mac
 
@@ -50,14 +50,22 @@ macOS 位於內建 NVMe 上獨立的 APFS/iSC 分割區。既有 Ubuntu、Window
 
 完整的 Linux-only 步驟、限制與 ASUS 本機工作流程見 [ASUS 移植與 Linux-only 工作流程](docs/zh-TW/asus-vivobook-s15.md)。所有建置、部署、日誌擷取和 QEMU 驗證都在 ASUS 自身的 Ubuntu 中完成。
 
+## 雙分割槽工作模型
+
+- **p16（186.3 GiB）= 唯一主要工作區**：日常建置、使用者空間更新、離線寫入與硬體回歸都在 p16，後續 27.3.x 可原位升級。
+- **p17（48.4 GiB）= 升級驗證分割槽**：保留已驗證的 26C91 基線；自動部署視為唯讀，只有明確升級驗證並在 Linux 完成整容器備份後才替換。
+- **UUID 與開機隔離**：p16/p17 使用不同的 APFS container、System、Data 與 volume-group UUID；共用同一套 KC/trustcache/GPU addon，主要區使用 `.adt`，p17 驗證項使用 `.adt.2`（`adt=2`）。
+- **工作流程**：先在 p16 修改與驗證；p17 確認基線仍可開機，或在 p16 回歸失敗時作為對照。一般 KC 建置預設使用 p16 環境，p17 環境只用於驗證項或正式升級。
+- **自動約束檢查**：`tools/check-asus-dual-target.py` 校驗選單順序、`.adt`/`.adt.2` 綁定、UUID 家族不重疊以及 ADT 與受保護環境一致，輸出不洩露 UUID。
+
 ## ASUS 目前狀態
 
 <p align="center">
-  <img src=".images/info.png" alt="ASUS Vivobook S 15 實機執行 macOS 27 的關於本機與系統資訊截圖" width="100%">
+  <img src=".images/info.png" alt="ASUS Vivobook S 15 實機執行 macOS 27.3.1 的關於本機與系統資訊截圖" width="100%">
 </p>
 
 <p align="center">
-  <sub>ASUS Vivobook S 15 實機執行 macOS 27：產品名稱與 Qualcomm CPU 已顯示；相容性「名稱」欄位暫時保留 MacBook Pro。</sub>
+  <sub>ASUS Vivobook S 15 實機執行 macOS 27.3.1 26C91：產品名稱與 Qualcomm CPU 已顯示；相容性「名稱」欄位暫時保留 MacBook Pro。</sub>
 </p>
 
 標記：**實測** = ASUS 實機確認；**建置/模擬** = 已編譯與宿主測試但尚未在 ASUS 確認；**待驗** = 尚未完成；**未移植** = 後續工作。
@@ -65,26 +73,26 @@ macOS 位於內建 NVMe 上獨立的 APFS/iSC 分割區。既有 Ubuntu、Window
 | 功能 | 狀態 | 說明 |
 | --- | :---: | --- |
 | Oryon CPU、3 叢集 12 核 | 實測 | 已進入 macOS 使用者空間與 WindowServer |
-| Adreno X1-85 GPU Native | 實測 | 預設第 1 項已可穩定進桌面，圖形加速可用 |
+| Adreno X1-85 GPU Native | 實測 | 選單第 3 項（p16 主要工作區）已可穩定進桌面，Native Metal 圖形加速可用 |
 | 32 GB 記憶體 | 實測 | 系統資訊顯示 32 GB |
 | 2880×1620 OLED 與顯示模式 | 實測 | 物理面板 2880×1620@120；預設 1440×810 精確 2× HiDPI（2880×1620 backing），並保留 1600×900（3200×1800 backing）與原生 2880×1620 1×；不提供 1920×1080、2048×1152、2304×1296 |
 | 可見裝置名稱與 CPU 品牌 | 實測 | 「關於本機」大標題與系統資訊「晶片」已顯示 ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100；相容性機型為無瀏海的 MacBookPro17,1 |
 | 鍵盤與指標基本輸入 | 實測 | 修正 GENI I²C 串流後，ASUS 0B05:4543 鍵盤與指標可用；觸控板手勢、Fn 亮度/音量鍵與鍵盤背光已人工驗證正常（2026-12-21） |
-| 內建 NVMe APFS/iSC 啟動 | 實測 | p19 根卷、p20 iSC/日誌環；p1–p18 不改動 |
+| 內建 NVMe APFS/iSC 啟動 | 實測 | p16 主要工作區（26C91）、p17 升級驗證區、p18 iSC/日誌環、p19 Ubuntu；獨立 APFS UUID |
 | TimeSync / clocksyncd | 實測 | WindowServer/TimeSync 已正常初始化，連網後日期、時區與狀態列時間正確；硬體 RTC 冷開機持久寫入仍未接入 |
 | Wi-Fi（WCN7850） | 實測 | 可掃描並關聯 5 GHz 網路；首次開機偶有 `en0`/radio 競態，重新啟動後可恢復 |
 | 音訊（2× WSA884x） | 實測 | 單 WSA 匯流排、2 聲道與共用重設 GPIO12 已生效；CoreAudio 預設輸入/輸出可見（2 聲道、48 kHz），實機揚聲器有聲；WCD9385 MIC BIAS3 已驅動，內建 DMIC 開機自測回傳非零取樣（`pk=577`、`nz=58367`） |
 | OV02C10 前鏡頭 | 實測 | 完整 CSID0 → IFE0 路徑已啟用，感測器 HFLIP/VFLIP 校正 180°；實機取流與本機預覽可用 |
-| Photos / 桌布設定 | 實測 | 上游 Photos Color XR 相容層已依 ASUS 路徑在 Linux 重建；macOS 27.2 `26B8125` 下瀏覽照片與更換桌布已通過 |
-| USB-C×2、USB-A×2、TF | 建置/模擬 | ASUS DWC3 拓撲已實作；完整周邊回歸待驗 |
-| ASUS 風扇/EC 遙測 | 已建置，待實機 | `X1EI2CHID` 共用鍵盤所在的 0x00B94000 GENI I²C 匯流排，唯讀查詢 0x76 EC 的兩路轉速並發佈 `debug.x1e_ec_fans`；host 協定測試通過 |
+| Photos / 桌布設定 | 實測 | Photos Color XR 與桌布設定已在 macOS 27.3.1 `26C91` 下可用 |
+| USB-C×2、USB-A×2、TF | 部分實測 | USB-C DP 與 USB4 Port 0/1 已驗證；TF PTN3222/Genesys `1507:1889` 枚舉仍未打通，USB-A 周邊回歸待補 |
+| ASUS 風扇/EC 遙測 | 實測 | `X1EI2CHID` 經 0x00B94000 GENI I²C 查詢 EC 0x76 的 fan1/fan2；26C91 實測兩組轉速有效 |
 | 隱私管理、定位、螢幕錄製權限 | 實測 | 移除對 `/usr/libexec/dasd` 的錯誤禁用後，隱私與安全性頁面可直接開啟，定位/螢幕錄製等權限可管理 |
 | WorkBuddy、天氣等 App | 待回歸 | Photos 與桌布鏈路已通過；其餘第三方/系統 App 需逐項複核 |
 | 藍牙（WCN7850） | 實測 | 安裝 `x1e-bluetool` 取代 stock `BlueTool` 後，控制器 `State: On` 且位址有效，`bluetoothd` 開啟 `/dev/cu.BLTH`，BLE/Classic 掃描可發現鄰近裝置 |
 | 睡眠/喚醒（s2idle） | 實測 | 2026-12-22 已實測闔蓋與定時器喚醒（`count=35 aborts=0`）；外接 USB/DP 喚醒待做 |
-| 外接顯示（USB-C DP） | 待驗 | 有輸出但不穩定/內容不全，尚未穩定 |
+| 外接顯示（USB-C DP / HDMI） | USB-C 實測；HDMI 待測 | USB-C DP 已驗證 `3840×2160@60`；HDMI 尚未完成外接顯示實測 |
 | Apple Account / App Store 登入 | 實測 | 已簽章的本機 MobileActivation 橋接 `x1e-absentd` 已進入預設建置；ASUS 上互動式 Apple Account 登入成功並在本機啟用尋找我的 Mac（2026-12-22）；橋接仍僅限本機、不是 SEP 繞過，App Store 登入也已驗證；SEP/OIC 證明仍受限，App Store 可能存在的顯示類問題待排查；iOS/iPadOS App 啟動仍受上游 FairPlay `-42004` 限制（#19） |
-| USB4 / Thunderbolt、上游新 Metal 前端 | USB4 未驗證；Metal 已重建並在 ASUS WindowServer 驗證 | 已同步上游 `c0d3d98` 原始碼（`X1E_USB4=1` 可選、預設關閉）；ASUS GPU bundle 已從合併後的 NativeMetal/Mesa 原始碼重建，包含 AIR 編譯池、pack 快取、動態 threadgroup 與 A740 blit/UCHE 改動（Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`），並在 `26B8125` 由 WindowServer 載入；已登入工作階段中的 Photos/UI 與跑分驗證仍待完成 |
+| USB4 / Thunderbolt、Native Metal | 實測 | ASUS 預設啟用 SoC Port 0/1（`0x3`）；26C91 實測兩條 Thunderbolt/USB4 匯流排最高 40 Gb/s，Adreno Native Metal 與 USB-C DP 已在 p16 系統工作 |
 
 > [!NOTE]
 > `radio request failed: -19` 是系統在 `en0` 尚未註冊前過早開啟 Wi‑Fi 所產生；驅動之後仍會到 stage 4，實際 Wi‑Fi 掃描與關聯已確認可用。這行代表首次開機競態，不是硬體故障。
@@ -103,14 +111,14 @@ tools/check-asus-env.sh
 ```
 
 5. 在 Linux 建置系統碟、開機程式與 KC，建置使用者空間，再離線寫入目標 APFS 分割區。完整指令見[安裝教學](docs/zh-TW/install.md)。
-6. 只向內建 NVMe ESP 寫入 `EFI/UniXNU/`，建立或沿用獨立開機項目並設定一次性 `BootNext`。第 1 項為 GPU Native，第 2 項為 CPU 回退，Ubuntu/Windows 保持可鏈式啟動。
+6. 只向內建 NVMe ESP 寫入 `EFI/UniXNU/`，建立或沿用獨立開機項目；指令碼不會自動修改 `BootOrder`。目前選單為 Windows（預設）、Ubuntu、macOS 26C91 p16 主要區、macOS 26C91 p17 驗證區、退出、重新啟動。
 
 ## 儲存庫結構
 
 | 路徑 | 內容 |
 | --- | --- |
 | [docs/zh-TW/asus-vivobook-s15.md](docs/zh-TW/asus-vivobook-s15.md) | ASUS 硬體差異、目前進度、Linux-only 完整方法、驗證指令與本機 Ubuntu 工作流程 |
-| [config/unixnu-asus-vivobook-s15-nvme.toml](config/unixnu-asus-vivobook-s15-nvme.toml) | 內盤 ESP 的 ASUS 選單（GPU 預設、CPU 回退、Ubuntu/Windows 鏈式啟動） |
+| [config/unixnu-asus-vivobook-s15-nvme.toml](config/unixnu-asus-vivobook-s15-nvme.toml) | 內盤 ESP 的 ASUS 選單（Windows 預設、Ubuntu、p16 主要區、p17 驗證區） |
 | [config/unixnu-asus-vivobook-s15.toml](config/unixnu-asus-vivobook-s15.toml) | ASUS 獨立媒體/復原選單 |
 | [config/machine.env.example](config/machine.env.example) | 本機設定範本；預設 `asus-vivobook-s15` |
 | [tools/stage1-kc/](tools/stage1-kc/) | X1E 原生 kext 與 ASUS 音訊/相機/輸入/USB 適配 |

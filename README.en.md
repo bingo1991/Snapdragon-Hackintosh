@@ -5,7 +5,7 @@
 <h1 align="center">Snapdragon Hackintosh — ASUS Vivobook S 15</h1>
 
 <p align="center">
-  <b>Boot macOS 27 directly on an ASUS Vivobook S 15, using Linux only and no Apple Silicon Mac</b><br>
+  <b>Boot macOS 27.3.1 (26C91) directly on an ASUS Vivobook S 15, using Linux only and no Apple Silicon Mac</b><br>
   S5507QAD · X1E-78-100 · 32 GB · Adreno X1-85 · 2880×1620 OLED · no touchscreen · active cooling
 </p>
 
@@ -36,7 +36,7 @@ Boot chain:
 Stock UEFI → UniXNU on the internal NVMe ESP → DarwinBoot → XNU (EL1) + ASUS native drivers → launchd → WindowServer → desktop
 ```
 
-macOS lives in separate APFS/iSC partitions on the internal NVMe. Existing Ubuntu, Windows and boot files are not migrated or rewritten. Repository policy remains one-shot `BootNext`; it does not change `BootOrder` by default.
+The primary workspace is p16 (186.3 GiB APFS 26C91), p17 (48.4 GiB) is retained for version-upgrade verification, p18 is iSC, and p19 is Ubuntu; p16 and p17 use independent APFS UUIDs. Existing Ubuntu, Windows and boot files are not migrated or rewritten, and scripts do not change `BootOrder` automatically.
 
 ## Core property: no Apple Silicon Mac required
 
@@ -50,14 +50,22 @@ The upstream guide depended on a Mac for system-disk creation and several userla
 
 The full Linux-only procedure, limits and local workflow are in [ASUS port and Linux-only workflow](docs/en/asus-vivobook-s15.md). All builds, deployment, log extraction and QEMU validation run on the ASUS's own Ubuntu installation.
 
+## Dual-partition work model
+
+- **p16 (186.3 GiB) is the only primary workspace**: routine builds, userland updates, offline writes and hardware regressions target p16, which may be upgraded in place to later 27.3.x releases.
+- **p17 (48.4 GiB) is the upgrade-verification partition**: it preserves the verified 26C91 baseline. Automated deployment treats it as read-only; replace it only during an explicit upgrade-verification run after a full Linux-side container backup.
+- **UUID and boot isolation**: p16 and p17 have distinct APFS container, System, Data and volume-group UUIDs. They share one KC/trustcache/GPU addon; the primary uses `.adt`, while the p17 verification entry uses `.adt.2` (`adt=2`).
+- **Workflow**: change and validate p16 first. p17 confirms that the baseline still boots and acts as a comparison if p16 regresses. Normal KC builds default to p16's environment; the p17 environment is for verification or intentional upgrades only.
+- **Automated contract check**: `tools/check-asus-dual-target.py` verifies menu order, `.adt`/`.adt.2` binding, disjoint UUID families and ADT-to-environment matching without printing UUID values.
+
 ## Current ASUS status
 
 <p align="center">
-  <img src=".images/info.png" alt="About This Mac and System Information on an ASUS Vivobook S 15 running macOS 27" width="100%">
+  <img src=".images/info.png" alt="About This Mac and System Information on an ASUS Vivobook S 15 running macOS 27.3.1" width="100%">
 </p>
 
 <p align="center">
-  <sub>ASUS Vivobook S 15 running macOS 27: the product name and Qualcomm CPU are visible; the compatibility Name field remains MacBook Pro for now.</sub>
+  <sub>ASUS Vivobook S 15 running macOS 27.3.1 26C91: the product name and Qualcomm CPU are visible; the compatibility Name field remains MacBook Pro for now.</sub>
 </p>
 
 Legend: **measured** = verified on ASUS hardware; **built/simulated** = compiled and host-tested but not yet verified on ASUS; **pending** = not yet tested; **not ported** = future work.
@@ -65,26 +73,26 @@ Legend: **measured** = verified on ASUS hardware; **built/simulated** = compiled
 | Feature | Status | Notes |
 | --- | :---: | --- |
 | Oryon CPU, 12 cores in 3 clusters | Measured | Reaches macOS user space and WindowServer |
-| Adreno X1-85 native GPU boot | Measured | Default entry 1 reaches the desktop with graphics acceleration |
+| Adreno X1-85 native GPU boot | Measured | Menu entry 3 (p16 primary workspace) reaches the desktop with Native Metal acceleration |
 | 32 GB memory | Measured | System Information reports 32 GB |
 | 2880×1620 OLED and display modes | Measured | Physical 2880×1620@120 panel; default 1440×810 exact 2× HiDPI (2880×1620 backing), plus 1600×900 (3200×1800 backing) and native 2880×1620 1×; 1920×1080, 2048×1152, and 2304×1296 are not exposed |
 | Visible device/CPU branding | Measured | The About This Mac title and System Information Chip field show ASUS Vivobook S 15 / Qualcomm Snapdragon X Elite X1E-78-100; the compatibility model is the notch-free MacBookPro17,1 |
 | Keyboard and basic pointer input | Measured | GENI I²C streaming fix makes the ASUS 0B05:4543 keyboard and pointer usable; touchpad gestures, Fn brightness/volume keys and keyboard backlight were manually verified normal (2026-12-21) |
-| Internal NVMe APFS/iSC boot | Measured | p19 root and p20 iSC/log ring; p1–p18 untouched |
+| Internal NVMe APFS/iSC boot | Measured | p16 primary workspace (26C91), p17 upgrade-verification partition, p18 iSC/log ring and p19 Ubuntu; independent APFS UUIDs |
 | TimeSync / clocksyncd | Measured | WindowServer/TimeSync initializes normally; after networking comes up, date, timezone and menu-bar time are correct. Persistent cold-boot hardware RTC storage is still pending |
 | Wi-Fi (WCN7850) | Measured | Scans and associates with a 5 GHz network; an occasional first-boot `en0`/radio race can require a restart |
 | Audio (2× WSA884x) | Measured | Single WSA bus, stereo and shared GPIO12 reset work; CoreAudio exposes default input/output devices (2 channels, 48 kHz), speakers are audible; WCD9385 MIC BIAS3 is driven and the internal DMIC boot self-test returned non-zero samples (`pk=577`, `nz=58367`) |
 | OV02C10 front camera | Measured | Full CSID0 → IFE0 capture works; sensor HFLIP/VFLIP correct the 180° orientation. Real capture and the local preview work |
-| Photos / Wallpaper settings | Measured | The upstream Photos Color XR layer was rebuilt on Linux for the ASUS GPU path; Photos browsing and wallpaper changes pass on macOS 27.2 `26B8125` |
-| USB-C×2, USB-A×2, TF controller | Built/simulated | ASUS DWC3 topology implemented; full peripheral regression pending |
-| ASUS fan/EC telemetry | Built, hardware pending | `X1EI2CHID` shares the keyboard's 0x00B94000 GENI I²C bus, performs read-only fan queries to the EC at 0x76, and publishes `debug.x1e_ec_fans`; the host protocol test passes |
+| Photos / Wallpaper settings | Measured | Photos Color XR and wallpaper changes work on macOS 27.3.1 `26C91` |
+| USB-C×2, USB-A×2, TF controller | Partly measured | USB-C DP and USB4 Port 0/1 are verified; TF PTN3222/Genesys `1507:1889` enumeration remains unresolved and USB-A regression is pending |
+| ASUS fan/EC telemetry | Measured | `X1EI2CHID` shares the 0x00B94000 GENI I²C bus and reads EC 0x76 fan1/fan2; both tachometers were valid on 26C91 |
 | Privacy, Location and Screen Recording settings | Measured | After removing the erroneous `/usr/libexec/dasd` deny-entry, Privacy & Security opens directly and its permission panes can be managed |
 | WorkBuddy, Weather and other apps | Needs regression | Photos and wallpaper now pass; remaining third-party/system apps need individual checks |
 | Bluetooth (WCN7850) | Measured | With `x1e-bluetool` installed instead of stock `BlueTool`, the controller reports `State: On` with a valid address, `bluetoothd` opens `/dev/cu.BLTH`, and BLE/Classic discovery finds nearby devices |
 | Sleep/wake (s2idle) | Verified | Lid and timer wake measured on 2026-12-22 (`count=35 aborts=0`); external USB/DP wake pending |
-| External display (USB-C DP) | Pending | Output unstable/incomplete; not yet stable |
+| External display (USB-C DP / HDMI) | USB-C measured; HDMI pending | USB-C DP verified at `3840×2160@60`; HDMI has not completed external-display validation |
 | Apple Account / App Store sign-in | Measured | The signed local MobileActivation bridge (`x1e-absentd`) is in the default build; interactive Apple Account sign-in succeeded and Find My Mac was enabled locally on ASUS (2026-12-22). The bridge remains local-only, not a SEP bypass; App Store sign-in was also verified; SEP/OIC-backed attestation remains limited and possible App Store display/UI anomalies remain to investigate; iOS/iPadOS app launch remains limited by upstream FairPlay `-42004` (#19) |
-| USB4 / Thunderbolt, new upstream Metal frontend | USB4 unvalidated; Metal rebuilt and WindowServer-verified on ASUS | Upstream `c0d3d98` source is merged (optional `X1E_USB4=1`, default off); the ASUS GPU bundle was rebuilt from merged NativeMetal/Mesa sources with the AIR compiler pool, pack cache, dynamic threadgroup and A740 blit/UCHE changes (Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`) and loaded by WindowServer on `26B8125`; logged-in Photos/UI and benchmark validation remain pending |
+| USB4 / Thunderbolt, Native Metal | Measured | ASUS enables SoC Port 0/1 by default (`0x3`); 26C91 verified two Thunderbolt/USB4 buses up to 40 Gb/s, while Adreno Native Metal and USB-C DP work on the p16 installation |
 
 > [!NOTE]
 > `radio request failed: -19` is logged when the system requests Wi‑Fi before `en0` has registered. The driver later reaches stage 4, and actual scanning and association are now verified; this line represents a first-boot race rather than a hardware failure.
@@ -103,14 +111,14 @@ tools/check-asus-env.sh
 ```
 
 5. On Linux, build the system disk, bootloader and KC, build userland, and write the target APFS partitions offline. See the [install guide](docs/en/install.md) for commands.
-6. Install only `EFI/UniXNU/` on the internal NVMe ESP, create or reuse a separate boot entry, and arm a one-shot `BootNext`. Entry 1 is native GPU, entry 2 is the CPU fallback, and Ubuntu/Windows remain chainloadable.
+6. Install only `EFI/UniXNU/` on the internal NVMe ESP and create/reuse the separate UniXNU entry; scripts do not change `BootOrder` automatically. The menu is Windows (default), Ubuntu, macOS 26C91 p16 primary, macOS 26C91 p17 verification, Exit, Restart.
 
 ## Repository layout
 
 | Path | Contents |
 | --- | --- |
 | [docs/en/asus-vivobook-s15.md](docs/en/asus-vivobook-s15.md) | ASUS hardware differences, status, full Linux-only method, verification commands and local Ubuntu workflow |
-| [config/unixnu-asus-vivobook-s15-nvme.toml](config/unixnu-asus-vivobook-s15-nvme.toml) | Internal-ESP ASUS menu (native GPU default, CPU fallback, Ubuntu/Windows chainload) |
+| [config/unixnu-asus-vivobook-s15-nvme.toml](config/unixnu-asus-vivobook-s15-nvme.toml) | Internal-ESP ASUS menu (Windows default, Ubuntu, p16 primary, p17 verification) |
 | [config/unixnu-asus-vivobook-s15.toml](config/unixnu-asus-vivobook-s15.toml) | ASUS standalone/recovery medium menu |
 | [config/machine.env.example](config/machine.env.example) | Per-machine template; defaults to `asus-vivobook-s15` |
 | [tools/stage1-kc/](tools/stage1-kc/) | Native X1E kexts and ASUS audio/camera/input/USB adaptations |

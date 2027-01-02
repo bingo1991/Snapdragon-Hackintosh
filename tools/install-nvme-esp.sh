@@ -31,6 +31,18 @@ esac
 
 CONFIG="$ROOT/config/unixnu-asus-vivobook-s15-nvme.toml"
 python3 "$ROOT/tools/check-unixnu-cmdline.py" "$CONFIG"
+if [[ -n "${X1E_PRIMARY_ENV:-}" || -n "${X1E_VERIFICATION_ENV:-}" ]]; then
+  [[ -n "${X1E_PRIMARY_ENV:-}" && -n "${X1E_VERIFICATION_ENV:-}" ]] || {
+    echo "set both X1E_PRIMARY_ENV and X1E_VERIFICATION_ENV for the dual-target check" >&2
+    exit 1
+  }
+  python3 "$ROOT/tools/check-asus-dual-target.py" \
+    --config "$CONFIG" \
+    --primary-env "$X1E_PRIMARY_ENV" \
+    --verification-env "$X1E_VERIFICATION_ENV" \
+    --primary-adt "$EFI_OUT/kc-x1e.macho.adt" \
+    --verification-adt "$EFI_OUT/kc-x1e.macho.adt.2"
+fi
 PAYLOADS=(
   kc-x1e.macho
   kc-x1e.macho.adt

@@ -220,7 +220,7 @@ sudo tools/apfs-repair-cloneinfo.py /dev/nvme0n1p19 --repair
 
 `build-bundle-linux.py` exports a clean NativeMetal `f884d7e` tree into the build directory and applies the full v59/compat/fix-*/weather stack, then regenerates the AIR/PM4/frontend sources, rebuilds the arm64e `native-metal-v2-ffi` Rust archive via `deps/native-metal/tooling` cargo + `llvm-objcopy` PAC renames, and compiles the C/C++/ObjC++ units with Linux clang. Mesa receives any missing ir3/loop-fmad patch and its static archives are rebuilt with ninja when changed. With `--photos-xr`, it applies the regenerated Photos Color XR patch adapted for the ASUS `&BGA/&RhA` surface path; the patch is pinned to the generated frontend SHA-256 `caf844bf09ed9e04b801026d4201f5a347a7a994f93e3d62b8df3c04ac3e96db` and fails closed on an unexpected input. This mode is enabled only for system Photos and WindowServer on macOS 27.2 build `26B8125` and macOS 27.3 build `26C60`; other systems keep the original path. The 2026-12-23 ASUS Weather depth-mip build produced Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab` (binary SHA-256 `cecf488d1f0ffa00981ffd1b61a5d85f2c45c3e13476baf824d53e96582cc294`) and trustcache SHA-256 `e670211cdafbc593be9abc9e0311c65620868ace4e8a432916eb85e6455135ac`; the prior frontend build was loaded by WindowServer at boot with zero GPU resets, while the Weather build's probe/launch validation was pending after the host became unreachable.
 
-Before installation, back up the old p19 plugin and `build/efi/kc-x1e.macho.trustcache`. Verify that `.trustcache.new` retains every old module and adds only the new plugin CDHash, then promote it to `build/efi/kc-x1e.macho.trustcache` and deploy the ESP. Do not leave old plugin backups on the ESP. `NativeAdrenoMetalV2.bundle` goes into `/Library/GPUBundles/` on the Data volume; keep `XnuCpuMetal.bundle` as the CPU fallback and GPU-boot dependency.
+Before installation, back up the old plugin on the target macOS Data volume (p16 primary) and `build/efi/kc-x1e.macho.trustcache`. Verify that `.trustcache.new` retains every old module and adds only the new plugin CDHash, then promote it to `build/efi/kc-x1e.macho.trustcache` and deploy the ESP. Do not leave old plugin backups on the ESP. `NativeAdrenoMetalV2.bundle` goes into `/Library/GPUBundles/` on the primary Data volume; keep `XnuCpuMetal.bundle` as the GPU-boot and diagnostic dependency.
 
 ```bash
 # Run only after reviewing the module count and CDHash
@@ -278,8 +278,9 @@ On reboot:
 
 1. Entry 1, **Windows Boot Manager**, is the default selection.
 2. Entry 2, **Ubuntu Linux**, chainloads its existing ESP bootloader.
-3. Entry 3, **macOS 27.3.1 26C91 (native GPU, USB4/TB4)**, is the hardware-verified macOS target; the ASUS board default enables USB4 Port 0/1 without adding a boot argument.
-4. Entry 4, **macOS 27.3.1 26C91 (CPU graphics 60 Hz)**, is the fallback and explicitly passes `x1e-usb4=0`.
+3. Entry 3, **macOS 27.3.1 26C91 (p16 primary, native GPU, USB4/TB4)**, is the hardware-verified primary workspace; the ASUS board default enables USB4 Port 0/1.
+4. Entry 4, **macOS 27.3.1 26C91 (p17 verification, native GPU, USB4/TB4)**, preserves the original p17 27.3.1 container with a separate `.adt.2` for upgrade comparisons.
+5. Entries 5 and 6 exit to the firmware boot menu and restart; the internal menu no longer carries a CPU-rendered fallback.
 
 If a new KC does not reach the desktop, restore the last known-good KC/ADT/trustcache from Linux instead of repeatedly writing other partitions.
 
@@ -287,7 +288,7 @@ If a new KC does not reach the desktop, restore the last known-good KC/ADT/trust
 
 ### Boot log
 
-Force power off, return to Ubuntu and read the 512 KiB ring at the end of p20:
+Force power off, return to Ubuntu and read the 512 KiB kernel-log ring at the end of p18 iSC:
 
 ```bash
 sudo tools/fetch-xnu-log.sh
@@ -330,7 +331,7 @@ sudo /usr/local/libexec/x1e-camera-setup.sh
 /usr/local/bin/x1e-avcapture-test 5 /tmp/camera.png 720
 ```
 
-The KC now includes `X1ECamera` as the final fileset. The default GPU entry already carries `x1e-camera=3`, while the CPU fallback stays camera-free. The driver follows `OV02C10 → CSIPHY4 → CSID0 → IFE0`, does not touch Yoga's shutter GPIO99 or privacy LED GPIO110, and uses sensor HFLIP/VFLIP to correct the ASUS module's 180° orientation. Real capture and local preview are verified; for Photo Booth/FaceTime, confirm that `X1E Camera Extension` is approved in Privacy & Security.
+The KC now includes `X1ECamera` as the final fileset. Both the p16 primary and p17 verification entries carry `x1e-camera=3`. The driver follows `OV02C10 → CSIPHY4 → CSID0 → IFE0`, does not touch Yoga's shutter GPIO99 or privacy LED GPIO110, and uses sensor HFLIP/VFLIP to correct the ASUS module's 180° orientation. Real capture and local preview are verified; for Photo Booth/FaceTime, confirm that `X1E Camera Extension` is approved in Privacy & Security.
 
 ### Bluetooth
 
@@ -376,13 +377,13 @@ sudo /usr/local/libexec/x1e-enable-remote.sh
 ### Known limitations / not yet validated
 
 - **Apple Account / App Store sign-in**: the signed local MobileActivation bridge (`x1e-absentd`, installed through `k27-deny-exec`) is in the default build and keeps `mobileactivationd` running; interactive Apple Account sign-in and local Find My Mac enabling were verified on ASUS on 2026-12-22 (see the ASUS status notes). The bridge returns clean local errors for BAA/DCRT/UCRT/attestation and is not a SEP bypass; App Store sign-in was also verified (possible display/UI anomalies remain under investigation) and advanced SEP/OIC-backed Activation Lock/lost-mode attestation remains limited.
-- **USB4 / Thunderbolt 4**: the combined 26C91 KC now includes `X1EUsb4` built with `X1E_USB4=1`. On ASUS, the default entry enables board mask `0x3` (SoC ports 0/1) when `x1e-usb4` is absent, while the CPU fallback explicitly uses `x1e-usb4=0`. The default command line is 972 raw bytes, or 998/1000 bytes with the maximum dynamic RTC suffix; real USB4 storage, USB4 DP and 40 Gb/s device validation remain pending.
+- **USB4 / Thunderbolt 4**: the combined 26C91 KC includes `X1EUsb4` built with `X1E_USB4=1`. On ASUS, board mask `0x3` (SoC ports 0/1) is enabled by default; 26C91 hardware validation found two Thunderbolt/USB4 buses up to 40 Gb/s. The primary command line is 960 raw bytes, or 986/1000 with the maximum dynamic RTC suffix; the p17 verification entry is 966/992 bytes.
 - **Hexagon NPU / CDSP**: the combined 26C91 KC now contains an inert `X1ECdspNpu`. On Linux, `tools/cdsp-npu/build.sh` builds both the Hexagon v73 skeleton and `libcdsprpc.dylib`, `x1e-npud`, `x1e-ane-stat`, and `x1e-aned`. Host/autostart and QEMU numeric regressions pass; first hardware bring-up uses the desktop `x1e-npu-bringup.command` to start only a foreground `x1e-npud`.
 - **Upstream Metal frontend features**: the AIR compiler pool, disk pack cache, dynamic threadgroup specialization and A740 blit/UCHE changes were rebuilt into the ASUS Linux GPU bundle from merged NativeMetal/Mesa sources (Photos XR cdhash `06095ac6cbd0e662831dfd2cf20f1cae5351aeab`) and loaded by WindowServer on `26B8125`; the Weather depth-mip rebuild adds TILE6_3 depth/stencil mip support, its five-level probe passes and Weather launches cleanly; logged-in Photos gallery/UI validation and ASUS performance benchmarks are still pending.
 
 ## 11. Recovery and troubleshooting
 
-- **Black screen / WindowServer stall**: return to Linux and restore the known-good KC/ADT/trustcache; entry 2 can first verify the disk and userland.
+- **Black screen / WindowServer stall**: return to Linux and restore the known-good KC/ADT/trustcache; boot entry 4 (p17 verification) can first confirm that the validated 26C91 disk and userland remain available.
 - **iSC/log ring unavailable**: re-check `tools/detect-disk-layout.py` and ensure p20 has the iSC type and sits next to APFS.
 - **Offline write prevents userland boot**: run `tools/apfs-repair-cloneinfo.py --repair` in Linux first.
 - **Restore ESP/entries**: use the `RESTORE.md` from `tools/backup-boot.sh`; restore backup contents without moving existing partitions.
