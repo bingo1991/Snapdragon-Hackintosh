@@ -77,7 +77,7 @@
 | OV02C10 前端摄像头 | 实测 | 完整 CSID0 → IFE0 路径已启用，传感器 HFLIP/VFLIP 校正 180°；实机取流和本地预览可用 |
 | Photos / 壁纸设置 | 实测 | 上游 Photos Color XR 兼容层按 ASUS 路径在 Linux 重建；macOS 27.2 `26B8125` 下照片浏览与更换壁纸已通过 |
 | USB-C×2、USB-A×2、TF 控制器 | 构建/模拟 | ASUS DWC3 拓扑已实现；完整外设回归待验证 |
-| ASUS 风扇/EC 遥测 | 未移植 | Yoga EC 读取已在 ASUS 构建中禁用，避免访问错误 I²C 地址 |
+| ASUS 风扇/EC 遥测 | 已构建，待实机 | `X1EI2CHID` 复用键盘所在的 0x00B94000 GENI I²C 总线，只读查询 0x76 EC 的两路转速并发布 `debug.x1e_ec_fans`；host 协议测试通过 |
 | 隐私管理、定位、录屏授权 | 实测 | 去除对 `/usr/libexec/dasd` 的错误禁用后，隐私与安全性页面可直接打开，定位/录屏等权限项可管理 |
 | WorkBuddy、天气等应用 | 待回归 | Photos 与壁纸链路已通过；其余第三方/系统应用需逐项复核 |
 | 蓝牙（WCN7850） | 实测 | 安装 `x1e-bluetool` 替代 stock `BlueTool` 后，控制器 `State: On` 且地址有效，`bluetoothd` 打开 `/dev/cu.BLTH`，BLE/Classic 扫描可发现附近设备 |

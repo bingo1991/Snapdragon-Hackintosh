@@ -862,10 +862,29 @@ info "Boot time: $(/usr/sbin/sysctl -n kern.boottime 2>/dev/null)"
 result WARN "Cross-boot RTC persistence requires a cold-boot check; run a lid close/open cycle for sleep/wake telemetry"
 
 section "ASUS fan and EC"
-if grep -Eqi 'X1EYogaEC|ASUS.*EC|X1EFan|fan(RPM|Speed)' "$LOGS/ioreg.txt" "$LOGS/sysctl-x1e.txt" 2>/dev/null; then
-    result PASS "An ASUS/Yoga EC or fan telemetry service is present"
+capture fan-sysctl /usr/sbin/sysctl debug.x1e_ec_fans debug.x1e_fan1_rpm debug.x1e_fan2_rpm \
+    debug.x1e_tsens_max_mc debug.x1e_tsens
+FAN1="$(sed -n 's/^debug\.x1e_fan1_rpm: //p' "$LOGS/fan-sysctl.txt" 2>/dev/null | head -n 1)"
+FAN2="$(sed -n 's/^debug\.x1e_fan2_rpm: //p' "$LOGS/fan-sysctl.txt" 2>/dev/null | head -n 1)"
+TEMP_MC="$(sed -n 's/^debug\.x1e_tsens_max_mc: //p' "$LOGS/fan-sysctl.txt" 2>/dev/null | head -n 1)"
+[ -z "$TEMP_MC" ] || info "SoC maximum temperature: ${TEMP_MC} mC"
+case "${FAN1:-}" in
+    ''|*[!0-9]*) FAN1_OK=0 ;;
+    *) FAN1_OK=1 ;;
+esac
+case "${FAN2:-}" in
+    ''|*[!0-9]*) FAN2_OK=0 ;;
+    *) FAN2_OK=1 ;;
+esac
+if grep -q 'debug\.x1e_ec_fans:.*valid=0x3' "$LOGS/fan-sysctl.txt" 2>/dev/null &&
+   [ "$FAN1_OK" = 1 ] && [ "$FAN2_OK" = 1 ]; then
+    result PASS "ASUS EC reports both fan tachometers (fan1=${FAN1} RPM, fan2=${FAN2} RPM)"
+elif grep -q 'debug\.x1e_ec_fans:.*enabled=0' "$LOGS/fan-sysctl.txt" 2>/dev/null; then
+    result WARN "ASUS EC fan polling is disabled by x1e-ec-fans=0"
+elif grep -q 'X1EAsusECState' "$LOGS/ioreg.txt" 2>/dev/null; then
+    result WARN "ASUS EC telemetry driver is present, but both fan readings are not valid yet"
 else
-    result FAIL "No ASUS fan/EC telemetry service is present"
+    result FAIL "No ASUS EC fan telemetry is present in this kernel collection"
 fi
 
 # ---------------------------------------------------------------------------

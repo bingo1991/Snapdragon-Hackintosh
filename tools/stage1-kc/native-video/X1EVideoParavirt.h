@@ -1663,6 +1663,15 @@ public:
         /* Chrome's GPU process, not its renderers. Zen's media decoder, not its web content, which has the same signature. */
         setProperty("NativeSandboxGrantDeveloper",
                     "EQHXZ8M8AV.com.google.Chrome.helper,9V5K9TP787.app.zen-browser.plugincontainer:rdd");
+        /*
+         * The current XNU native_sandbox_grant() path backs up sandbox policy
+         * for a service through process names. Grant only the local media
+         * helpers that consume this virtual VideoToolbox user client; do not
+         * use the "*" wildcard. Audit logs show AudiovisualThumb denied by
+         * MACF when QuickTime/QuickLook opens an H.265 preview.
+         */
+        setProperty("NativeSandboxGrantProcess",
+                    "QuickTime Player,AudiovisualThumb,QuickLookUIHelpe,QuickLookUIServi,com.apple.quickt,VTDecoderXPCServ");
         registerService(kIOServiceSynchronous);
         IOLog("X1EVideoParavirt: AppleVideoToolboxParavirtualizationDriver published\n");
         return true;

@@ -77,7 +77,7 @@ Legend: **measured** = verified on ASUS hardware; **built/simulated** = compiled
 | OV02C10 front camera | Measured | Full CSID0 → IFE0 capture works; sensor HFLIP/VFLIP correct the 180° orientation. Real capture and the local preview work |
 | Photos / Wallpaper settings | Measured | The upstream Photos Color XR layer was rebuilt on Linux for the ASUS GPU path; Photos browsing and wallpaper changes pass on macOS 27.2 `26B8125` |
 | USB-C×2, USB-A×2, TF controller | Built/simulated | ASUS DWC3 topology implemented; full peripheral regression pending |
-| ASUS fan/EC telemetry | Not ported | Yoga EC access is disabled in ASUS builds to avoid wrong I²C addresses |
+| ASUS fan/EC telemetry | Built, hardware pending | `X1EI2CHID` shares the keyboard's 0x00B94000 GENI I²C bus, performs read-only fan queries to the EC at 0x76, and publishes `debug.x1e_ec_fans`; the host protocol test passes |
 | Privacy, Location and Screen Recording settings | Measured | After removing the erroneous `/usr/libexec/dasd` deny-entry, Privacy & Security opens directly and its permission panes can be managed |
 | WorkBuddy, Weather and other apps | Needs regression | Photos and wallpaper now pass; remaining third-party/system apps need individual checks |
 | Bluetooth (WCN7850) | Measured | With `x1e-bluetool` installed instead of stock `BlueTool`, the controller reports `State: On` with a valid address, `bluetoothd` opens `/dev/cu.BLTH`, and BLE/Classic discovery finds nearby devices |

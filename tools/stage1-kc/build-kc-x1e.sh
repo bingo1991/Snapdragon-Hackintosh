@@ -645,6 +645,10 @@ for cname in ("geni-i2c", "hid-rdesc", "i2c-hid", "hid-keyboard", "hid-pointer",
     c_obj = hid_out / f"{cname}.o"
     compile_obj(hid_dir / f"{cname}.c", c_obj, extra_flags=hid_flags, is_c=True)
     hid_objs.append(str(c_obj))
+if os.environ.get("X1E_MACHINE") == "asus-vivobook-s15":
+    ec_obj = hid_out / "asus-ec-fan.o"
+    compile_obj(hid_dir / "asus-ec-fan.c", ec_obj, extra_flags=hid_flags, is_c=True)
+    hid_objs.append(str(ec_obj))
 (hid_out / "objects.json").write_text(json.dumps(hid_objs, indent=2) + "\n")
 (hid_out / "X1EI2CHID.json").write_text(json.dumps({
     "name": "X1EI2CHID",

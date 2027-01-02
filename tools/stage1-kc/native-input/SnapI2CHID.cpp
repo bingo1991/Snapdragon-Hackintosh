@@ -463,6 +463,12 @@ private:
     void noteProgress();
     void noteServices();
     void yieldToEventDriver();
+#if defined(X1E_MACHINE_ASUS_VIVOBOOK_S15) && X1E_MACHINE_ASUS_VIVOBOOK_S15
+    static int asusEcTransfer(void *ctx,
+                              const uint8_t *writeBuf, uint32_t writeLen,
+                              uint8_t *readBuf, uint32_t readLen);
+    void pollAsusEcFans(uint64_t nowUs);
+#endif
     uint32_t driverOpens() const;
     void noteMultitouch();
     bool multitouchWanted() const;
@@ -504,6 +510,13 @@ private:
      * it). thread_call_cancel_wait is private KPI, so stop() waits on this. */
     uint32_t fPublishing = 0;
     struct geni_i2c fBus;
+#if defined(X1E_MACHINE_ASUS_VIVOBOOK_S15) && X1E_MACHINE_ASUS_VIVOBOOK_S15
+    bool fEcPollEnabled = true;
+    bool fEcDisabled = false;
+    uint32_t fEcBadReplies = 0;
+    uint32_t fEcPublishedValid = 0;
+    uint64_t fEcNextPollUs = 0;
+#endif
     struct i2c_hid_config fCfg;
     struct i2c_hid_dev *fDev = nullptr;
     SnapI2CHIDDevice *fHID = nullptr;
@@ -861,6 +874,10 @@ OSDefineMetaClassAndStructors(SnapI2CHIDKeyboard, IOHIDEventService)
 OSDefineMetaClassAndStructors(SnapI2CHIDPointer, IOHIDEventService)
 OSDefineMetaClassAndStructors(SnapI2CHIDTouchscreen, IOHIDEventService)
 
+#if defined(X1E_MACHINE_ASUS_VIVOBOOK_S15) && X1E_MACHINE_ASUS_VIVOBOOK_S15
+#include "SnapI2CHID/asus-ec.cpp"
+#endif
+
 #include "SnapI2CHID/bus.cpp"
 
 #include "SnapI2CHID/ptp.cpp"
@@ -883,10 +900,16 @@ kern_return_t x1e_i2c_hid_start(kmod_info_t *, void *)
 {
     if (!gGeniBusLock)
         gGeniBusLock = IORecursiveLockAlloc();
+#if defined(X1E_MACHINE_ASUS_VIVOBOOK_S15) && X1E_MACHINE_ASUS_VIVOBOOK_S15
+    x1eAsusEcRegisterSysctls();
+#endif
     return gGeniBusLock ? KERN_SUCCESS : KERN_RESOURCE_SHORTAGE;
 }
 kern_return_t x1e_i2c_hid_stop(kmod_info_t *, void *)
 {
+#if defined(X1E_MACHINE_ASUS_VIVOBOOK_S15) && X1E_MACHINE_ASUS_VIVOBOOK_S15
+    x1eAsusEcUnregisterSysctls();
+#endif
     if (gHidIrqSysctlRegistered) {
 #if X1E_TRACKPAD_TEST
         sysctl_unregister_oid(&sysctl__debug_x1e_trackpad_test);

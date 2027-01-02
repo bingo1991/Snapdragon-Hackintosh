@@ -148,6 +148,15 @@ bool SnapI2CHIDBus::start(IOService *provider)
     (void)readU32("snapintosh,bus-hz", &fBusHz);
     (void)readU32("snapintosh,poll-us", &poll);
     (void)readU32("snapintosh,irq-policy", &fPolicy);
+#if defined(X1E_MACHINE_ASUS_VIVOBOOK_S15) && X1E_MACHINE_ASUS_VIVOBOOK_S15
+    {
+        uint32_t ecEnabled = 1u;
+        if (PE_parse_boot_argn("x1e-ec-fans", &ecEnabled, sizeof(ecEnabled)))
+            fEcPollEnabled = ecEnabled != 0u;
+        asusEcConfigure(fEcPollEnabled);
+        setProperty("X1EAsusECState", fEcPollEnabled ? "waiting" : "disabled");
+    }
+#endif
 
     /* Map GENI serial-engine page: prefer explicit snapintosh,geni-phys (u64) on X1E80100
      * where /arm-io ranges must remain a single 24-byte GIC entry, else fall back to reg[0]. */
@@ -618,6 +627,10 @@ void SnapI2CHIDBus::step(bool fromIrq)
             else if (dtUs < 2000u) fStepBuckets[3]++;
             else fStepBuckets[4]++;
         }
+#if defined(X1E_MACHINE_ASUS_VIVOBOOK_S15) && X1E_MACHINE_ASUS_VIVOBOOK_S15
+        if (fDev->state == I2C_HID_S_RUNNING && !fEcDisabled)
+            pollAsusEcFans(stepT1);
+#endif
         if (fPendingReports)
             flush = fPendingReports->beginFlush();
     }

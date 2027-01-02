@@ -77,7 +77,7 @@ macOS 位於內建 NVMe 上獨立的 APFS/iSC 分割區。既有 Ubuntu、Window
 | OV02C10 前鏡頭 | 實測 | 完整 CSID0 → IFE0 路徑已啟用，感測器 HFLIP/VFLIP 校正 180°；實機取流與本機預覽可用 |
 | Photos / 桌布設定 | 實測 | 上游 Photos Color XR 相容層已依 ASUS 路徑在 Linux 重建；macOS 27.2 `26B8125` 下瀏覽照片與更換桌布已通過 |
 | USB-C×2、USB-A×2、TF | 建置/模擬 | ASUS DWC3 拓撲已實作；完整周邊回歸待驗 |
-| ASUS 風扇/EC 遙測 | 未移植 | ASUS 建置已停用 Yoga EC，避免存取錯誤 I²C 位址 |
+| ASUS 風扇/EC 遙測 | 已建置，待實機 | `X1EI2CHID` 共用鍵盤所在的 0x00B94000 GENI I²C 匯流排，唯讀查詢 0x76 EC 的兩路轉速並發佈 `debug.x1e_ec_fans`；host 協定測試通過 |
 | 隱私管理、定位、螢幕錄製權限 | 實測 | 移除對 `/usr/libexec/dasd` 的錯誤禁用後，隱私與安全性頁面可直接開啟，定位/螢幕錄製等權限可管理 |
 | WorkBuddy、天氣等 App | 待回歸 | Photos 與桌布鏈路已通過；其餘第三方/系統 App 需逐項複核 |
 | 藍牙（WCN7850） | 實測 | 安裝 `x1e-bluetool` 取代 stock `BlueTool` 後，控制器 `State: On` 且位址有效，`bluetoothd` 開啟 `/dev/cu.BLTH`，BLE/Classic 掃描可發現鄰近裝置 |
